@@ -1,0 +1,22 @@
+{
+  "ndk": {
+    "version": "28.2.13676358",
+    "uri": "https://dl.google.com/android/repository/android-ndk-r28c-windows.zip",
+    "sha1": "086bba43ff2f5eb0e387b15c8278bb4e0d89ba1d"
+  },
+  "cmake": {
+    "version": "3.22.1",
+    "uri": "https://dl.google.com/android/repository/cmake-3.22.1-windows.zip",
+    "sha1": "292778f32a7d5183e1c49c7897b870653f2d2c1b"
+  },
+  "gradle": {
+    "sha256": "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78",
+    "version": "8.13",
+    "uri": "https://downloads.gradle.org/distributions/gradle-8.13-bin.zip"
+  },
+  "kotlin": {
+    "sha256": "a623871f1cd9c938946948b70ef9170879f0758043885bbd30c32f024e511714",
+    "version": "2.2.21",
+    "uri": "https://github.com/JetBrains/kotlin/releases/download/v2.2.21/kotlin-compiler-2.2.21.zip"
+  }
+}

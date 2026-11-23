@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
     private EditText save;
     private TextView log;
     private ImageView display;
-    private Button pick, samples, run, stopButton, read, write;
+    private Button pick, samples, run, nativeSample, stopButton, read, write;
     private AtomicBoolean stop;
     private boolean closed;
     private int totalImageBytes;
@@ -57,7 +57,8 @@ public final class MainActivity extends Activity {
         info.setText("Horizon Native Runtime\n受限解释器 · HNR 样本格式\n"
             + "样本存档、像素输出 · Android API " + Build.VERSION.SDK_INT
             + " · " + String.join(", ", Build.SUPPORTED_ABIS)
-            + " · 页字节数 " + Os.sysconf(OsConstants._SC_PAGESIZE));
+            + " · 页字节数 " + Os.sysconf(OsConstants._SC_PAGESIZE)
+            + "\n" + NativeRuntime.status());
         column.addView(info);
         labels = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new ArrayList<>());
         selection = new Spinner(this);
@@ -66,6 +67,7 @@ public final class MainActivity extends Activity {
         pick = button(column, "导入 NRO", view -> pickDocument());
         samples = button(column, "添加内置样本", view -> submit(this::addSamples));
         run = button(column, "运行所选程序", view -> runSelected());
+        nativeSample = button(column, "运行 JNI Homebrew 样本", view -> runNativeSample());
         stopButton = button(column, "停止", view -> { if (stop != null) stop.set(true); });
         display = new ImageView(this);
         display.setAdjustViewBounds(true);
@@ -99,6 +101,7 @@ public final class MainActivity extends Activity {
         selection.setEnabled(!active);
         boolean selected = !active && !ids.isEmpty();
         run.setEnabled(selected);
+        nativeSample.setEnabled(!active);
         read.setEnabled(selected);
         write.setEnabled(selected);
         stopButton.setEnabled(active && stop != null);
@@ -227,6 +230,25 @@ public final class MainActivity extends Activity {
                 event("exited", session, Integer.toString(code));
             } catch (RuntimeCore.Fault fault) {
                 event("STOPPED".equals(fault.getMessage()) ? "stopped" : "fault", session, fault.getMessage());
+            }
+        });
+    }
+
+    private void runNativeSample() {
+        String session = UUID.randomUUID().toString();
+        AtomicBoolean cancellation = new AtomicBoolean();
+        stop = cancellation;
+        display.setImageDrawable(null);
+        display.setVisibility(View.GONE);
+        submit(() -> {
+            event("running", session, NativeRuntime.SAMPLE);
+            try (InputStream image = getAssets().open(NativeRuntime.SAMPLE)) {
+                NativeRuntime.Result result = NativeRuntime.runBundled(image, cancellation);
+                event("exited", session, (result.nativeArm64 ? "arm64-native:" : "cpp-interpreter:") + result.code);
+            } catch (RuntimeCore.Fault fault) {
+                event("STOPPED".equals(fault.getMessage()) ? "stopped" : "fault", session, fault.getMessage());
+            } catch (IOException error) {
+                event("fault", session, "NATIVE_SAMPLE_IO");
             }
         });
     }

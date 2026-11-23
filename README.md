@@ -1,8 +1,12 @@
-# Horizon Native Runtime research baseline
+# Horizon Native Runtime
 
-Independent Windows host baseline and Android research APK for HNR's restricted fixture format. Native execution and general homebrew compatibility remain unavailable.
+Independent Android NRO compatibility research. Version 0.3 includes a Kotlin/JNI bridge and a C++ executor for a bundled register-only homebrew. The ARM64 path executes validated instructions using a write-then-execute mapping. The x86_64 version interprets the same subset in C++. The app also keeps the 0.2 fixture interpreter, program import, isolated saves and bitmap sample.
 
-Build and check the Android APK with `pwsh -NoProfile -File android/Build.ps1`. See `outputs/ANDROID-RESEARCH.md` for the pinned Android toolchain, build evidence and device verification status. The app has no Gradle or third-party library dependency.
+On Windows, the signed APK is built with `pwsh -NoProfile -File android/Build.ps1`. Prepare the pinned JDK, Android platform and Build Tools as listed in `outputs/ANDROID-RESEARCH.md`, and run `pwsh -NoProfile -File android/Setup-Native.ps1` for the pinned NDK, CMake and Kotlin compiler. The tools, signing files, caches and results are stored inside HNR. Use `android/` as the Android Studio Gradle project (Gradle 8.13, JDK 17 and SDK 36). Prepare the NRO assets with `android/Build.ps1 -AssetsOnly` before an IDE build.
+
+See `docs/M0-M4.md` for scope, upstream evaluation and the adapter boundary. See `outputs/ANDROID-NATIVE-PILOT.md` for actual execution evidence and device verification still due.
+
+## Original host research baseline
 
 Run `pwsh -NoProfile -File tests/Run.ps1` from this repository. PowerShell 7 compiles `src/Core.cs` through its bundled C# compiler; no package restore or SDK download. Outputs contain reproducible JSON evidence and our MIT-licensed synthetic NRO-shaped sample. The sample uses a deliberate custom entry at 0x80; no general NRO startup ABI is claimed.
 

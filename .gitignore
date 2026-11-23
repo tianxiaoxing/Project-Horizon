@@ -5,3 +5,6 @@ outputs/*.apk
 .gradle/
 **/build/
 local.properties
+android/.cxx/
+android/.kotlin/
+outputs/android-native-sha256.txt

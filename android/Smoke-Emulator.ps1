@@ -1,0 +1,82 @@
+$ErrorActionPreference = 'Stop'
+$hnrRoot = Split-Path $PSScriptRoot -Parent
+Push-Location $hnrRoot
+$env:ANDROID_HOME = Join-Path $hnrRoot 'work/android-tools'
+$env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
+$env:ANDROID_USER_HOME = (New-Item -ItemType Directory -Force 'work/hnr-emulator').FullName
+$env:ANDROID_AVD_HOME = (New-Item -ItemType Directory -Force 'work/hnr-emulator/avd').FullName
+$env:ANDROID_ADB_SERVER_PORT = '15037'
+$env:ADB_SERVER_SOCKET = 'tcp:127.0.0.1:15037'
+$env:TEMP = $env:TMP = (New-Item -ItemType Directory -Force 'work/hnr-emulator/tmp').FullName
+$adb = Join-Path $env:ANDROID_HOME 'platform-tools/adb.exe'
+$emulator = Join-Path $env:ANDROID_HOME 'emulator/emulator.exe'
+$avdData = (New-Item -ItemType Directory -Force "$env:ANDROID_AVD_HOME/HnrApi35.avd").FullName
+@"
+avd.ini.encoding=UTF-8
+path=$avdData
+target=android-35
+"@ | Set-Content -LiteralPath "$env:ANDROID_AVD_HOME/HnrApi35.ini" -Encoding ascii
+@"
+AvdId=HnrApi35
+abi.type=x86_64
+avd.ini.encoding=UTF-8
+disk.dataPartition.size=4G
+hw.cpu.arch=x86_64
+hw.cpu.ncore=4
+hw.gpu.enabled=yes
+hw.gpu.mode=swiftshader_indirect
+hw.keyboard=yes
+hw.lcd.density=240
+hw.lcd.height=1600
+hw.lcd.width=1000
+hw.ramSize=2048
+image.sysdir.1=system-images/android-35/default/x86_64/
+tag.id=default
+"@ | Set-Content -LiteralPath "$avdData/config.ini" -Encoding ascii
+$hnrConsole = 5676
+$serial = "emulator-$hnrConsole"
+$ports = @(Get-NetTCPConnection -State Listen -LocalPort $hnrConsole,5677,15037 -ErrorAction SilentlyContinue)
+if ($ports.Count) { throw 'HNR emulator/ADB port is already in use' }
+function RunAdb([string[]]$arguments) {
+    & $adb -P 15037 -s $serial @arguments
+    if ($LASTEXITCODE -ne 0) { throw "HNR simulator ADB exited $LASTEXITCODE" }
+}
+& $adb -P 15037 start-server
+if ($LASTEXITCODE) { throw 'Could not start HNR ADB server' }
+try {
+    $emuProcess = Start-Process -FilePath $emulator -ArgumentList @('-avd','HnrApi35','-port',"$hnrConsole",'-no-window','-no-snapshot','-no-audio','-no-boot-anim','-gpu','swiftshader_indirect') -WindowStyle Hidden -PassThru -RedirectStandardOutput 'work/hnr-emulator/stdout.txt' -RedirectStandardError 'work/hnr-emulator/stderr.txt'
+    $ready = $false
+    for ($attempt=0; $attempt -lt 90; $attempt++) {
+        if ((& $adb -P 15037 -s $serial shell getprop sys.boot_completed 2>$null) -eq '1') {
+            $ready = $true
+            break
+        }
+        if ($emuProcess.HasExited) { throw "HNR emulator exited $($emuProcess.ExitCode)" }
+        Start-Sleep -Seconds 2
+    }
+    if (!$ready) { throw 'HNR emulator failed to boot within 180s' }
+    RunAdb @('shell','getprop','ro.product.cpu.abi')
+    RunAdb @('shell','wm','dismiss-keyguard')
+    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-native-pilot.apk")
+    RunAdb @('shell','am','start','-W','-n','org.hnr.experimental/.MainActivity')
+    function SnapshotHnr {
+        RunAdb @('shell','uiautomator','dump','/data/local/tmp/hnr-smoke.xml') | Out-Null
+        [xml]((RunAdb @('shell','cat','/data/local/tmp/hnr-smoke.xml')) -join "`n")
+    }
+    $ui = SnapshotHnr
+    if (!$ui.SelectSingleNode("//*[contains(@text,'JNI 运行核心可用')]")) { throw 'JNI library did not load' }
+    $button = $ui.SelectSingleNode("//*[@text='运行 JNI HOMEBREW 样本' or @text='运行 JNI Homebrew 样本']")
+    if (!$button -or $button.bounds -notmatch '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') { throw 'No JNI sample control in Android UI' }
+    RunAdb @('shell','input','tap',"$(([int]$Matches[1]+[int]$Matches[3])/2 -as [int])","$(([int]$Matches[2]+[int]$Matches[4])/2 -as [int])")
+    $ui = SnapshotHnr
+    $result = $ui.SelectSingleNode("//*[contains(@text,'cpp-interpreter:42')]")
+    if (!$result) { throw 'Guest did not exit with 42 on the Android JNI path' }
+    $result.text
+} finally {
+    if ($emuProcess) {
+        & $adb -P 15037 -s $serial emu kill 2>$null
+        if (!$emuProcess.WaitForExit(10000)) { Stop-Process -Id $emuProcess.Id -ErrorAction SilentlyContinue }
+    }
+    & $adb -P 15037 kill-server
+}
+Pop-Location

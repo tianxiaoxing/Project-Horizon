@@ -1,8 +1,9 @@
+param([switch]$AssetsOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $toolsDir = Join-Path $root 'work/android-tools'
 $build = (New-Item -ItemType Directory -Force (Join-Path $root 'work/android-build')).FullName
-$output = Join-Path $root 'outputs/hnr-android-research.apk'
+$output = Join-Path $root 'outputs/hnr-android-native-pilot.apk'
 $lock = Get-Content (Join-Path $PSScriptRoot 'toolchain.lock.json') -Raw | ConvertFrom-Json
 foreach ($entry in @(@('jdk.zip', $lock.jdk.sha256), @('platform-36_r02.zip', $lock.platform.sha256), @('build-tools_r36_windows.zip', $lock.buildTools.sha256))) {
     if ((Get-FileHash (Join-Path $toolsDir $entry[0]) -Algorithm SHA256).Hash -ne $entry[1]) {
@@ -39,12 +40,28 @@ Run $java @('-cp',$testClasses,'org.hnr.experimental.SaveFixture',"$assets/exit4
 Run $java @('-cp',$testClasses,'org.hnr.experimental.FrameFixture',"$assets/exit42.nro","$assets/horizon-frame.nro")
 Run $java @('-cp',$testClasses,'org.hnr.experimental.CoreTest',"$assets/exit42.nro","$assets/exit7.nro")
 Run $java @('-cp',$testClasses,'org.hnr.experimental.MemoryTest',"$assets/exit42.nro","$assets/save42.nro","$assets/save7.nro")
-Run $javac @('-encoding','UTF-8','--release','11','-classpath',$jar,'-d',$classes,"$source/RuntimeCore.java","$source/MainActivity.java")
+& (Join-Path $PSScriptRoot 'Build-Native.ps1') -BuildDir $build
+if ($AssetsOnly) { return }
+$kotlinDir = Join-Path $root 'work/native-toolchain/kotlinc'
+$kotlinArchive = Join-Path $root 'work/native-toolchain/kotlin-official.zip'
+$nativeLock = Get-Content (Join-Path $PSScriptRoot 'native/toolchain.lock.json') -Raw | ConvertFrom-Json
+if ((Get-FileHash -LiteralPath $kotlinArchive -Algorithm SHA256).Hash -ne $nativeLock.kotlin.sha256) {
+    throw 'Kotlin compiler archive checksum mismatch'
+}
+$stdlib = Join-Path $kotlinDir 'lib/kotlin-stdlib.jar'
+Run $javac @('-encoding','UTF-8','--release','11','-classpath',$jar,'-d',$classes,"$source/RuntimeCore.java")
+Run $java @('-cp',"$kotlinDir/lib/*",'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
+    '-kotlin-home',$kotlinDir,'-jvm-target','11','-classpath',"$classes;$jar",
+    '-d',$classes,"$PSScriptRoot/kotlin/org/hnr/experimental/NativeRuntime.kt")
+Run $javac @('-encoding','UTF-8','--release','11','-classpath',"$classes;$jar;$stdlib",'-d',$classes,"$source/MainActivity.java")
 Run "$env:JAVA_HOME/bin/jar.exe" @('--create','--file',"$build/classes.jar",'-C',$classes,'.')
-Run $java @('-cp',"$bt/lib/d8.jar",'com.android.tools.r8.D8','--min-api','26','--lib',$jar,'--output',$build,"$build/classes.jar")
-Run "$bt/aapt2.exe" @('link','-o',"$build/unsigned.apk",'-I',$jar,'--manifest',"$PSScriptRoot/AndroidManifest.xml",'-A',$assets)
+Run $java @('-cp',"$bt/lib/d8.jar",'com.android.tools.r8.D8','--min-api','26','--lib',$jar,'--output',$build,"$build/classes.jar",$stdlib)
+$manifest = [xml](Get-Content (Join-Path $PSScriptRoot 'AndroidManifest.xml') -Raw)
+$manifest.DocumentElement.SetAttribute('package', 'org.hnr.experimental')
+$manifest.Save("$build/AndroidManifest.xml")
+Run "$bt/aapt2.exe" @('link','-o',"$build/unsigned.apk",'-I',$jar,'--manifest',"$build/AndroidManifest.xml",'-A',$assets)
 Push-Location $build
-try { Run "$env:JAVA_HOME/bin/jar.exe" @('--update','--file','unsigned.apk','classes.dex') }
+try { Run "$env:JAVA_HOME/bin/jar.exe" @('--update','--no-compress','--file','unsigned.apk','classes.dex','lib') }
 finally { Pop-Location }
 Run "$bt/zipalign.exe" @('-f','-P','16','4',"$build/unsigned.apk","$build/aligned.apk")
 $key = "$build/hnr-debug.p12"

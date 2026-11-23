@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application' version '8.11.1'
+    id 'org.jetbrains.kotlin.android' version '2.2.21'
+}
+
+android {
+    namespace 'org.hnr.experimental'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+    ndkVersion '28.2.13676358'
+
+    defaultConfig {
+        applicationId 'org.hnr.experimental'
+        minSdk 26
+        targetSdk 36
+        versionCode 3
+        versionName '0.3-native-pilot'
+        ndk {
+            abiFilters 'arm64-v8a', 'x86_64'
+        }
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_static'
+            }
+        }
+    }
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['src']
+            kotlin.srcDirs = ['kotlin']
+            assets.srcDirs = ['../work/android-build/assets']
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path file('native/CMakeLists.txt')
+            version '3.22.1'
+        }
+    }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11
+    }
+}
