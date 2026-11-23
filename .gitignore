@@ -17,3 +17,4 @@ outputs/android-media-stream-sha256.txt
 outputs/android-audout-sha256.txt
 outputs/android-audio-events-sha256.txt
 outputs/android-homebrew-entry-sha256.txt
+outputs/android-private-storage-sha256.txt

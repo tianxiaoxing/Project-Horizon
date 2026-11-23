@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 package org.hnr.experimental;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -51,6 +52,11 @@ final class CatalogProgram {
     }
 
     NativeRuntime.Result runImported(AtomicBoolean cancellation, NativeRuntime.MediaSink media) throws RuntimeCore.Fault {
-        return NativeRuntime.runImported(nroImage, cancellation, media);
+        return runImported(cancellation, media, null);
+    }
+
+    NativeRuntime.Result runImported(AtomicBoolean cancellation, NativeRuntime.MediaSink media, File volumes)
+            throws RuntimeCore.Fault {
+        return NativeRuntime.runImported(nroImage, cancellation, media, volumes);
     }
 }

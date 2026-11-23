@@ -11,7 +11,7 @@ namespace hnr {
 constexpr uint32_t kernel_result(uint32_t description) { return (description << 9) | 1; }
 constexpr uint32_t kWaitTimedOut = kernel_result(117);
 
-class IpcPort {
+class IpcPort : public VolumeStore {
 public:
     virtual ~IpcPort() = default;
     virtual const uint8_t* read(uint64_t address, size_t size) const = 0;
@@ -30,7 +30,7 @@ public:
     uint32_t send(uint64_t handle, uint8_t* buffer, size_t size, IpcPort& port);
 
 private:
-    enum class Endpoint { closed, sm, set, audio_manager, audio_out, audio_event };
+    enum class Endpoint { closed, sm, set, audio_manager, audio_out, audio_event, fs };
     struct AudioBuffer { uint64_t tag = 0; uint64_t end_frame = 0; };
     struct AudioStream {
         bool started = false;
@@ -42,15 +42,25 @@ private:
         void update(uint64_t played);
         void detach();
     };
+    enum class FsKind { closed, proxy, filesystem, file };
+    struct FsObject { FsKind kind = FsKind::closed; Volume::Node* node = nullptr; uint32_t mode = 0; };
+    struct FsDomain {
+        std::array<FsObject, 32> objects{};
+        size_t allocated = 1;
+        bool initialized = false;
+    };
     struct Entry {
         Endpoint endpoint = Endpoint::closed;
         bool initialized = false;
         bool disconnected = false;
         std::shared_ptr<AudioStream> audio;
+        std::shared_ptr<FsDomain> fs;
     };
-    std::array<Entry, 8> handles_{};
+    std::array<Entry, 16> handles_{};
+    Volume volume_;
     unsigned allocated_ = 0;
 
+    uint32_t send_fs(Entry& entry, uint8_t* page, size_t size, IpcPort& port);
     Entry* lookup(uint64_t handle);
     uint32_t open(Endpoint endpoint, uint64_t& out_handle);
 };

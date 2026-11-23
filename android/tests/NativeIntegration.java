@@ -7,6 +7,10 @@ import android.os.Bundle;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class NativeIntegration extends Instrumentation {
@@ -25,12 +29,13 @@ public final class NativeIntegration extends Instrumentation {
             String imported = checkImport(NativeRuntime.LOADER_SAMPLE, "NRO loader and heap ready");
             String boot = check(NativeRuntime.BOOT_SAMPLE, "HNR Homebrew loader");
             String bootImported = checkImport(NativeRuntime.BOOT_SAMPLE, "HNR Homebrew loader");
+            String storage = checkStorage();
             String graphics = checkGraphics(output);
             String media = checkMedia();
             String audout = checkAudout(NativeRuntime.AUDOUT_SAMPLE, "HNR audout PCM released", false);
             String audioEvents = checkAudout(NativeRuntime.AUDOUT_AUTO_SAMPLE, "HNR audout AutoSelect played", true);
             output.putString("stream", "\n" + String.join("\n", debug, ipc, tls, loader, imported, boot, bootImported,
-                graphics, media, audout, audioEvents) + "\n");
+                graphics, media, audout, audioEvents, storage) + "\n");
             finish(Activity.RESULT_OK, output);
         } catch (Throwable error) {
             output.putString("stream", "\n" + error + "\n");
@@ -159,6 +164,43 @@ public final class NativeIntegration extends Instrumentation {
             }
         }
         return "PASS native-graphics.nro: " + renderer + " 96x54 bitmap and input-dependent pixels";
+    }
+
+    private String checkStorage() throws Exception {
+        byte[] image;
+        try (InputStream bundled = getTargetContext().getAssets().open(NativeRuntime.STORAGE_SAMPLE)) {
+            image = RuntimeCore.readImage(bundled);
+        }
+        File root = new File(getTargetContext().getCacheDir(), "hnr-fs-test-" + UUID.randomUUID());
+        NativeRuntime.Result first = NativeRuntime.runBundled(new ByteArrayInputStream(image), new AtomicBoolean(),
+            NativeRuntime.STORAGE_SAMPLE, 0, null, root);
+        if (first.code != 42 || !"HNR save committed".equals(first.debugOutput)) {
+            throw new AssertionError("Volume commit failed: " + first.code + " / " + first.debugOutput);
+        }
+
+        CatalogProgram original = CatalogProgram.load(new ByteArrayInputStream(image));
+        File snapshot = new File(root, original.id + ".hnv");
+        byte[] persisted;
+        try (InputStream saved = new FileInputStream(snapshot)) { persisted = RuntimeCore.readImage(saved); }
+        NativeRuntime.Result restored = original.runImported(new AtomicBoolean(), null, root);
+        if (restored.code != 42 || !"HNR save restored".equals(restored.debugOutput)) {
+            throw new AssertionError("Volume restore failed: " + restored.code + " / " + restored.debugOutput);
+        }
+
+        image[image.length - 1] ^= 1;
+        CatalogProgram different = CatalogProgram.load(new ByteArrayInputStream(image));
+        NativeRuntime.Result isolated = different.runImported(new AtomicBoolean(), null, root);
+        File other = new File(root, different.id + ".hnv");
+        if (different.id.equals(original.id) || isolated.code != 42 || !"HNR save committed".equals(isolated.debugOutput)
+            || !other.isFile()) throw new AssertionError("Volumes were not isolated by program identity");
+
+        // A corrupted test snapshot must remain in place and cannot be opened as a fresh volume.
+        try (FileOutputStream broken = new FileOutputStream(snapshot)) { broken.write(persisted, 0, persisted.length - 1); }
+        NativeRuntime.Result rejected = original.runImported(new AtomicBoolean(), null, root);
+        if (rejected.code != 4 || snapshot.length() != persisted.length - 1) throw new AssertionError("Lost corrupt save");
+
+        if (!snapshot.delete() || !other.delete() || !root.delete()) throw new AssertionError("Test volume cleanup failed");
+        return "PASS native-storage.nro: committed, reloaded, isolated by digest and refused damaged state";
     }
 
     private String checkImport(String sample, String expected) throws Exception {

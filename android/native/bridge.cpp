@@ -38,10 +38,13 @@ public:
         frame_ = env_->GetMethodID(cls, "onFrame", "([I)Z");
         audio_ = env_->GetMethodID(cls, "onAudio", "([SII)Z");
         played_ = env_->GetMethodID(cls, "playedFrames", "()J");
+        read_volume_ = env_->GetMethodID(cls, "readVolume", "()[B");
+        write_volume_ = env_->GetMethodID(cls, "commitVolume", "([B)Z");
         env_->DeleteLocalRef(cls);
     }
 
-    bool valid() const { return !env_->ExceptionCheck() && stopped_ && input_ && pace_ && frame_ && audio_ && played_; }
+    bool valid() const { return !env_->ExceptionCheck() && stopped_ && input_ && pace_ && frame_ && audio_ && played_ &&
+            read_volume_ && write_volume_; }
     bool stopped() override {
         return env_->ExceptionCheck() || env_->CallBooleanMethod(signals_, stopped_) == JNI_TRUE;
     }
@@ -83,11 +86,38 @@ public:
         return frames < 0 ? 0 : static_cast<uint64_t>(frames);
     }
 
+    bool read_volume(std::vector<uint8_t>& image) override {
+        if (env_->ExceptionCheck()) return false;
+        const auto data = static_cast<jbyteArray>(env_->CallObjectMethod(signals_, read_volume_));
+        if (!data || env_->ExceptionCheck()) return false;
+        const auto size = static_cast<size_t>(env_->GetArrayLength(data));
+        if (size > hnr::kVolumeImageLimit) {
+            env_->DeleteLocalRef(data);
+            return false;
+        }
+        image.resize(size);
+        if (size) env_->GetByteArrayRegion(data, 0, static_cast<jsize>(size), reinterpret_cast<jbyte*>(image.data()));
+        env_->DeleteLocalRef(data);
+        return !env_->ExceptionCheck();
+    }
+
+    bool commit_volume(const std::vector<uint8_t>& image) override {
+        if (image.size() > hnr::kVolumeImageLimit || env_->ExceptionCheck()) return false;
+        const auto size = static_cast<jsize>(image.size());
+        const auto data = env_->NewByteArray(size);
+        if (!data) return false;
+        env_->SetByteArrayRegion(data, 0, size, reinterpret_cast<const jbyte*>(image.data()));
+        const bool committed = !env_->ExceptionCheck() && env_->CallBooleanMethod(signals_, write_volume_, data) == JNI_TRUE;
+        env_->DeleteLocalRef(data);
+        return committed;
+    }
+
 private:
     JNIEnv* env_;
     jobject signals_;
     bool streamed_;
     jmethodID stopped_ = nullptr, input_ = nullptr, pace_ = nullptr, frame_ = nullptr, audio_ = nullptr, played_ = nullptr;
+    jmethodID read_volume_ = nullptr, write_volume_ = nullptr;
 };
 }
 

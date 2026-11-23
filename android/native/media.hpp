@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "graphics.hpp"
+#include "storage.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -17,7 +18,7 @@ using PcmBlock = std::vector<int16_t>;
 bool decode_pcm16(const uint8_t* bytes, size_t size, PcmBlock& output);
 bool parse_pcm(const uint8_t* bytes, size_t size, PcmBlock& output);
 
-class SessionPort {
+class SessionPort : public VolumeStore {
 public:
     virtual ~SessionPort() = default;
     virtual bool stopped() = 0;

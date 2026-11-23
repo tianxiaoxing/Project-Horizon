@@ -1,10 +1,10 @@
 # Horizon Native Runtime
 
-Independent Android NRO compatibility research. Version 0.12 runs a freestanding C homebrew probe using a read-only hbloader-style startup configuration and a guest return address. Version 0.11 added AutoSelect and waitable Horizon `audout:u` completion driven by AudioTrack playback progress. The app also supports 48 kHz stereo output, guest-frame rendering through Vulkan or software, directional input, program import and cooperative stop. ARM64 executes validated register arithmetic in write-then-execute mappings, and x86_64 interprets that subset. C++ validates guest memory and dispatches system calls.
+Independent Android NRO compatibility research. Version 0.13 adds persistent private program volumes through Horizon `fsp-srv` domain IPC. Version 0.12 runs a freestanding C homebrew probe using a read-only hbloader-style startup configuration and a guest return address. Version 0.11 added AutoSelect and waitable Horizon `audout:u` completion driven by AudioTrack playback progress. The app also supports 48 kHz stereo output, guest-frame rendering through Vulkan or software, directional input, program import and cooperative stop. ARM64 executes validated register arithmetic in write-then-execute mappings, and x86_64 interprets that subset. C++ validates guest memory and dispatches system calls.
 
 On Windows, the signed APK is built with `pwsh -NoProfile -File android/Build.ps1`. Prepare the pinned JDK, Android platform and Build Tools as listed in `outputs/ANDROID-RESEARCH.md`, and run `pwsh -NoProfile -File android/Setup-Native.ps1` for the pinned NDK, CMake and Kotlin compiler. The tools, signing files, caches and results are stored inside HNR. Use `android/` as the Android Studio Gradle project (Gradle 8.13, JDK 17 and SDK 36). Prepare the NRO assets with `android/Build.ps1 -AssetsOnly` before an IDE build.
 
-See `docs/M0-M4.md` for scope, upstream evaluation and the adapter boundary. See `outputs/ANDROID-HOMEBREW-ENTRY.md` and `outputs/ANDROID-AUDIO-EVENTS.md` for execution evidence and the remaining compatibility work.
+See `docs/M0-M4.md` for scope, upstream evaluation and the adapter boundary. See `outputs/ANDROID-PRIVATE-STORAGE.md`, `outputs/ANDROID-HOMEBREW-ENTRY.md` and `outputs/ANDROID-AUDIO-EVENTS.md` for execution evidence and the remaining compatibility work.
 
 ## Original host research baseline
 

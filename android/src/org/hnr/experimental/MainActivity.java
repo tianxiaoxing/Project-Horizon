@@ -33,7 +33,7 @@ public final class MainActivity extends Activity {
     private EditText save;
     private TextView log, nativeOutcome;
     private ImageView display;
-    private Button pick, samples, run, nativeSample, ipcSample, tlsSample, loaderSample, graphicsSample, mediaSample, audoutSample, stopButton, read, write;
+    private Button pick, samples, run, nativeSample, ipcSample, tlsSample, loaderSample, graphicsSample, mediaSample, audoutSample, storageSample, stopButton, read, write;
     private AtomicBoolean stop;
     private boolean closed, operationInProgress, graphicsPreview, mediaPreview;
     private volatile int graphicsInput;
@@ -86,6 +86,7 @@ public final class MainActivity extends Activity {
             runNativeSample(NativeRuntime.MEDIA_SAMPLE);
         });
         audoutSample = button(column, "运行标准音频样本", view -> runNativeSample(NativeRuntime.AUDOUT_AUTO_SAMPLE));
+        storageSample = button(column, "运行私有存档样本", view -> runNativeSample(NativeRuntime.STORAGE_SAMPLE));
         stopButton = button(column, "停止", view -> { if (stop != null) stop.set(true); });
         display = new ImageView(this);
         display.setAdjustViewBounds(true);
@@ -128,6 +129,7 @@ public final class MainActivity extends Activity {
         graphicsSample.setEnabled(!active);
         mediaSample.setEnabled(!active);
         audoutSample.setEnabled(!active);
+        storageSample.setEnabled(!active);
         read.setEnabled(selected);
         write.setEnabled(selected);
         stopButton.setEnabled(active && stop != null);
@@ -279,7 +281,7 @@ public final class MainActivity extends Activity {
             try {
                 if (program.usesNroBackend()) {
                     try (MediaPlayback playback = playback(session, cancellation)) {
-                        publishNativeResult(session, program.runImported(cancellation, playback), playback.status());
+                        publishNativeResult(session, program.runImported(cancellation, playback, volumeRoot()), playback.status());
                     }
                 } else {
                     int code = program.runFixture(cancellation, savePort(id, session),
@@ -328,7 +330,7 @@ public final class MainActivity extends Activity {
             event("running", session, sample);
             try (InputStream image = getAssets().open(sample);
                     MediaPlayback playback = streaming ? playback(session, cancellation) : null) {
-                NativeRuntime.Result result = NativeRuntime.runBundled(image, cancellation, sample, buttons, playback);
+                NativeRuntime.Result result = NativeRuntime.runBundled(image, cancellation, sample, buttons, playback, volumeRoot());
                 publishNativeResult(session, result, playback == null ? "" : playback.status());
             } catch (RuntimeCore.Fault fault) {
                 publishNativeFault(session, fault);
@@ -337,6 +339,8 @@ public final class MainActivity extends Activity {
             }
         });
     }
+
+    private File volumeRoot() { return new File(getFilesDir(), "native-volumes"); }
 
     private MediaPlayback playback(String session, AtomicBoolean cancellation) {
         return new MediaPlayback(cancellation, () -> graphicsInput,

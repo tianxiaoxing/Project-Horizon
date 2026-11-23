@@ -21,6 +21,7 @@ constexpr uint32_t kNotImplemented = kernel_result(33);
 constexpr uint64_t kPage = 0x1000;
 constexpr uint64_t kPcmInt16 = 2;
 constexpr uint64_t kStopped = 1;
+constexpr uint64_t kFsName = 0x7672732d707366; // "fsp-srv"
 constexpr uint64_t kSetName = 0x746573; // "set" packed as a little-endian service name.
 constexpr uint64_t kLanguage = 0x53552d6e65; // en-US, deterministic guest default.
 constexpr uint32_t kInvalidHandle = kernel_result(114);
@@ -47,12 +48,14 @@ struct Buffer {
     uint64_t size = 0;
 };
 
-bool parse_buffer(const uint8_t* page, size_t offset, Buffer& buffer) {
+bool parse_buffer(const uint8_t* page, size_t offset, Buffer& buffer, bool file_ipc) {
     const uint32_t packed = read32(page, offset + 8);
-    if ((packed & 3) != 0) return false; // Normal MapAlias.
+    const unsigned mode = packed & 3;
+    if (mode != 0 && !(file_ipc && mode == 1)) return false;
     buffer.address = read32(page, offset + 4) | (uint64_t(packed >> 28) << 32) |
                      (uint64_t((packed >> 2) & 0x3fffff) << 36);
     buffer.size = read32(page, offset) | (uint64_t((packed >> 24) & 15) << 32);
+    if (file_ipc && buffer.size == 0) return true;
     return buffer.address != 0 && buffer.size != 0 && buffer.address <= UINT64_MAX - buffer.size;
 }
 
@@ -74,13 +77,16 @@ struct Request {
     bool auto_output = false;
     Buffer input;
     Buffer output;
+    Buffer path;
+    bool domain_close = false;
+    uint32_t object = 0;
     uint32_t command = 0;
     size_t data_offset = 0;
     size_t payload = 0;
     size_t payload_size = 0;
 };
 
-bool parse(const uint8_t* page, size_t size, Request& request) {
+bool parse(const uint8_t* page, size_t size, Request& request, bool fs_domain = false) {
     if (!page || size < 0x40) return false;
     const auto type_word = read32(page, 0);
     request.type = type_word & 0xffff;
@@ -94,9 +100,10 @@ bool parse(const uint8_t* page, size_t size, Request& request) {
     const uint32_t header = read32(page, 4);
     const unsigned receive_mode = (header >> 10) & 15;
     if ((header & ~(kSpecialHeader | 0x3fffu)) != 0 || (receive_mode != 0 && receive_mode != 3)) return false;
-    request.auto_input = static_count == 1;
+    request.auto_input = static_count == 1 && input_count == 1;
     request.auto_output = receive_mode == 3;
-    if ((request.auto_input && input_count != 1) || (request.auto_output && output_count != 1)) return false;
+    if ((static_count && !request.auto_input && !fs_domain) ||
+        (request.auto_output && output_count != 1)) return false;
     const size_t words = header & 0x3ff;
     size_t data_offset = 8;
     if (header & kSpecialHeader) {
@@ -111,28 +118,52 @@ bool parse(const uint8_t* page, size_t size, Request& request) {
         }
     }
     // The service advertises zero pointer capacity. AutoSelect uses A/B and zero X/C.
-    if (request.auto_input) {
-        if (read64(page, data_offset) != 0) return false;
+    if (static_count) {
+        if (request.auto_input) {
+            if (read64(page, data_offset) != 0) return false;
+        } else {
+            const uint32_t descriptor = read32(page, data_offset);
+            if ((descriptor & 63) != 0) return false;
+            request.path.address = read32(page, data_offset + 4) | (uint64_t((descriptor >> 12) & 15) << 32) |
+                                   (uint64_t((descriptor >> 6) & 63) << 36);
+            request.path.size = descriptor >> 16;
+            if (request.path.size == 0) return false;
+        }
         data_offset += 8;
     }
     if (input_count) {
-        if (!parse_buffer(page, data_offset, request.input)) return false;
+        if (!parse_buffer(page, data_offset, request.input, fs_domain)) return false;
         data_offset += 12;
     }
     if (output_count) {
-        if (!parse_buffer(page, data_offset, request.output)) return false;
+        if (!parse_buffer(page, data_offset, request.output, fs_domain)) return false;
         data_offset += 12;
     }
     const size_t data_end = data_offset + words * 4;
-    const size_t cmif = (data_offset + 15) & ~size_t(15);
+    size_t cmif = (data_offset + 15) & ~size_t(15);
     if (data_end > size || data_end < cmif + 16) return false;
     if (request.auto_output && (size - data_end < 8 || read64(page, data_end) != 0)) return false;
+    size_t cmif_end = data_end;
+    if (fs_domain && request.type == kRequest) {
+        const auto descriptor = read32(page, cmif);
+        const unsigned kind = descriptor & 0xff;
+        const size_t bytes = descriptor >> 16;
+        request.object = read32(page, cmif + 4);
+        if ((descriptor & 0xff00) != 0 || read64(page, cmif + 8) != 0) return false;
+        cmif += 16;
+        if (kind == 2) {
+            request.domain_close = true;
+            return bytes == 0 && !request.send_pid && !static_count && !input_count && !output_count;
+        }
+        if (kind != 1 || bytes < 16 || bytes > data_end - cmif) return false;
+        cmif_end = cmif + bytes;
+    }
     if (read32(page, cmif) != kCmifIn || read32(page, cmif + 4) != 0 ||
         read32(page, cmif + 12) != 0) return false;
     request.data_offset = data_offset;
     request.command = read32(page, cmif + 8);
     request.payload = cmif + 16;
-    request.payload_size = data_end - request.payload;
+    request.payload_size = cmif_end - request.payload;
     return true;
 }
 
@@ -157,6 +188,18 @@ void reply(uint8_t* page, size_t size, uint32_t result, uint64_t handle = 0, uin
         write64(page, 32, value);
         if (value_size == 16) write64(page, 40, extra);
     }
+}
+
+void domain_reply(uint8_t* page, size_t size, uint32_t result, uint64_t value = 0,
+                  unsigned value_size = 0, uint32_t object = 0) {
+    std::fill_n(page, size, uint8_t{0});
+    write32(page, 4, (48u + value_size + (object ? 4u : 0u) + 3u) / 4u);
+    write32(page, 16, object ? 1 : 0);
+    write32(page, 32, kCmifOut);
+    write32(page, 40, result);
+    if (value_size == 4) write32(page, 48, static_cast<uint32_t>(value));
+    if (value_size == 8) write64(page, 48, value);
+    if (object) write32(page, 48 + value_size, object);
 }
 
 bool valid_auto(const Request& request, const uint8_t* page, bool in, bool out, size_t argument_size) {
@@ -255,11 +298,159 @@ uint32_t IpcSession::poll_events(const uint64_t* handles, size_t count, IpcPort&
     return kWaitTimedOut;
 }
 
+uint32_t IpcSession::send_fs(Entry& entry, uint8_t* page, size_t size, IpcPort& port) {
+    Request request;
+    if (!parse(page, size, request, entry.fs != nullptr)) return kInvalidUserBuffer;
+    if (request.type == kClose) {
+        entry.fs.reset();
+        entry.disconnected = true;
+        std::fill_n(page, size, uint8_t{0});
+        return 0;
+    }
+    if (request.type == kControl) {
+        if (request.command == 0 && !entry.fs) {
+            entry.fs = std::make_shared<FsDomain>();
+            entry.fs->objects[0].kind = FsKind::proxy;
+            reply(page, size, 0, 0, 1, 4);
+        } else if (request.command == 3) {
+            reply(page, size, 0, 0, kFsPathBuffer, 2);
+        } else if ((request.command == 2 || request.command == 4) && entry.fs) {
+            uint64_t clone = 0;
+            const uint32_t result = open(Endpoint::fs, clone);
+            if (result == 0) lookup(clone)->fs = entry.fs;
+            reply(page, size, result, clone);
+        } else {
+            reply(page, size, kNotImplemented);
+        }
+        return 0;
+    }
+    if (!entry.fs || request.object == 0 || request.object > entry.fs->allocated ||
+        request.copy_process || request.auto_input || request.auto_output) return kInvalidUserBuffer;
+    auto& domain = *entry.fs;
+    auto& object = domain.objects[request.object - 1];
+    if (object.kind == FsKind::closed) return kInvalidHandle;
+    if (request.domain_close) {
+        if (object.kind == FsKind::proxy) {
+            domain.objects.fill({});
+            domain.initialized = false;
+        } else {
+            object = {};
+        }
+        domain_reply(page, size, 0);
+        return 0;
+    }
+
+    const auto send = [&](uint32_t result, uint64_t value = 0, unsigned value_size = 0, uint32_t child = 0) {
+        domain_reply(page, size, result, value, value_size, child);
+        return 0u;
+    };
+    const auto add_object = [&](FsObject child) {
+        if (domain.allocated == domain.objects.size()) return send(kernel_result(105));
+        domain.objects[domain.allocated++] = child;
+        return send(0, 0, 0, static_cast<uint32_t>(domain.allocated));
+    };
+    const auto* arguments = page + request.payload;
+    if (object.kind == FsKind::proxy) {
+        if (request.input.size || request.output.size || request.path.size) return kInvalidUserBuffer;
+        if (request.command == 1 && request.send_pid && request.payload_size == 8) {
+            domain.initialized = true;
+            return send(0);
+        }
+        if (request.command == 18 && domain.initialized && !request.send_pid && request.payload_size == 0) {
+            const auto result = volume_.mount(port);
+            return result ? send(result) : add_object({FsKind::filesystem});
+        }
+        return send(kNotImplemented);
+    }
+    if (request.send_pid) return kInvalidUserBuffer;
+    if (object.kind == FsKind::filesystem) {
+        if (request.input.size || request.output.size) return kInvalidUserBuffer;
+        if (request.command == 10 && request.path.size == 0 && request.payload_size == 0) {
+            return send(volume_.commit(port));
+        }
+        if (request.command != 0 && request.command != 2 && request.command != 7 && request.command != 8) {
+            return send(kNotImplemented);
+        }
+        if (request.path.size != kFsPathBuffer) return kInvalidUserBuffer;
+        const auto* path_bytes = port.read(request.path.address, kFsPathBuffer);
+        if (!path_bytes) return kInvalidUserBuffer;
+        const auto* end = std::find(path_bytes, path_bytes + kFsPathBuffer, uint8_t{0});
+        if (end == path_bytes + kFsPathBuffer) return send(fs_result(6005));
+        const std::string_view path(reinterpret_cast<const char*>(path_bytes), static_cast<size_t>(end - path_bytes));
+        if (!Volume::valid_path(path)) return send(fs_result(6005));
+        if (request.command == 0) {
+            if (request.payload_size != 16 || read32(arguments, 0) != 0) return send(fs_result(6001));
+            return send(volume_.create(path, false, read64(arguments, 8)));
+        }
+        if (request.command == 2 && request.payload_size == 0) return send(volume_.create(path, true, 0));
+        auto* node = volume_.find(path);
+        if (!node) return send(fs_result(1));
+        if (request.command == 7 && request.payload_size == 0) return send(0, node->directory ? 0 : 1, 4);
+        if (request.command != 8 || request.payload_size != 4) return kInvalidUserBuffer;
+        const auto mode = read32(arguments, 0);
+        if ((mode & ~7u) != 0 || (mode & 3u) == 0 || ((mode & 4u) != 0 && (mode & 2u) == 0)) {
+            return send(fs_result(6072));
+        }
+        return node->directory ? send(fs_result(1)) : add_object({FsKind::file, node, mode});
+    }
+
+    if (request.path.size) return kInvalidUserBuffer;
+    auto& node = *object.node;
+    switch (request.command) {
+        case 0:
+        case 1: {
+            if (request.payload_size != 24) return kInvalidUserBuffer;
+            const bool reading = request.command == 0;
+            const uint32_t option = read32(arguments, 0);
+            const auto offset = read64(arguments, 8);
+            const auto length = read64(arguments, 16);
+            if (offset > kFsFileLimit || length > kFsFileLimit || (!reading && length > kFsFileLimit - offset) ||
+                option > (reading ? 0u : 1u)) return send(fs_result(6001));
+            if (reading) {
+                if ((object.mode & 1u) == 0) return send(fs_result(6202));
+                if (request.input.size || request.output.size != length) return kInvalidUserBuffer;
+                if (length == 0) return send(0, 0, 8);
+                auto* output = output_buffer(port, request.output, static_cast<size_t>(length), page, size);
+                if (!output) return kInvalidUserBuffer;
+                const size_t start = std::min(static_cast<size_t>(offset), node.data.size());
+                const auto bytes = std::min(static_cast<size_t>(length), node.data.size() - start);
+                if (bytes) std::copy_n(node.data.begin() + start, bytes, output);
+                return send(0, bytes, 8);
+            }
+            if ((object.mode & 2u) == 0) return send(fs_result(6203));
+            if (request.output.size || request.input.size != length) return kInvalidUserBuffer;
+            if (length == 0) return send(option ? volume_.commit(port) : 0);
+            const auto* input = port.read(request.input.address, static_cast<size_t>(length));
+            if (!input) return kInvalidUserBuffer;
+            if (offset + length > node.data.size()) {
+                if ((object.mode & 4u) == 0) return send(fs_result(6201));
+                const auto result = volume_.resize(node, offset + length);
+                if (result) return send(result);
+            }
+            std::copy_n(input, static_cast<size_t>(length), node.data.begin() + static_cast<size_t>(offset));
+            volume_.modified();
+            return send(option ? volume_.commit(port) : 0);
+        }
+        case 2:
+            if (request.input.size || request.output.size || request.payload_size != 0) return kInvalidUserBuffer;
+            return send(volume_.commit(port));
+        case 3:
+            if (request.input.size || request.output.size || request.payload_size != 8) return kInvalidUserBuffer;
+            return send((object.mode & 2u) ? volume_.resize(node, read64(arguments, 0)) : fs_result(6203));
+        case 4:
+            if (request.input.size || request.output.size || request.payload_size != 0) return kInvalidUserBuffer;
+            return send(0, node.data.size(), 8);
+        default:
+            return send(kNotImplemented);
+    }
+}
+
 uint32_t IpcSession::send(uint64_t handle, uint8_t* page, size_t size, IpcPort& port) {
     auto* entry = lookup(handle);
     if (!entry) return kInvalidHandle;
     if (entry->endpoint == Endpoint::audio_event) return kInvalidHandle;
     if (entry->disconnected) return kernel_result(123);
+    if (entry->endpoint == Endpoint::fs) return send_fs(*entry, page, size, port);
     Request request;
     if (!parse(page, size, request)) return kInvalidUserBuffer;
     const bool audio_endpoint = entry->endpoint == Endpoint::audio_manager || entry->endpoint == Endpoint::audio_out;
@@ -286,6 +477,7 @@ uint32_t IpcSession::send(uint64_t handle, uint8_t* page, size_t size, IpcPort& 
         if (entry->initialized) {
             if (name == kSetName) result = open(Endpoint::set, out_handle);
             else if (name == kAudoutName) result = open(Endpoint::audio_manager, out_handle);
+            else if (name == kFsName) result = open(Endpoint::fs, out_handle);
             else result = kernel_result(121);
         }
         reply(page, size, result, out_handle);

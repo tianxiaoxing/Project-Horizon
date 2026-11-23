@@ -47,7 +47,7 @@ RunNative $objcopy @('-O','binary','--only-section=.text',$checkObject,"$BuildDi
 Push-Location $BuildDir
 try {
     $samples = @('native-exit', 'native-ipc', 'native-tls', 'native-loader', 'native-graphics', 'native-media',
-        'native-audout', 'native-audout-auto', 'native-boot')
+        'native-audout', 'native-audout-auto', 'native-boot', 'native-storage')
     foreach ($name in $samples) {
         $guest = Join-Path $BuildDir "$name.o"
         $sample = Join-Path $BuildDir "assets/$name.nro"

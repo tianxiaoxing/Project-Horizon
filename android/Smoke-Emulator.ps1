@@ -59,7 +59,7 @@ try {
     RunAdb @('shell','getprop','ro.product.cpu.abi')
     RunAdb @('shell','input','keyevent','KEYCODE_WAKEUP')
     RunAdb @('shell','wm','dismiss-keyguard')
-    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-homebrew-entry.apk")
+    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-private-storage.apk")
     if ($RuntimeOnly -or $Full) {
         RunAdb @('install','-r',"$hnrRoot/work/android-build/instrumentation/hnr-smoke.apk")
         $integration = @(RunAdb @('shell','am','instrument','-w','-r','org.hnr.experimental.smoke/org.hnr.experimental.NativeIntegration'))
@@ -76,6 +76,7 @@ try {
             $text -notmatch 'PASS native-media\.nro: 8 live frames, 25600 PCM samples and cooperative stop' -or
             $text -notmatch 'PASS native-audout\.nro: 48 kHz stereo PCM via bundled and imported runs / AudioTrack queued stereo' -or
             $text -notmatch 'PASS native-audout-auto\.nro: 48 kHz stereo PCM via bundled and imported runs / AudioTrack played 2400 frames before event' -or
+            $text -notmatch 'PASS native-storage\.nro: committed, reloaded, isolated by digest and refused damaged state' -or
             $text -notmatch 'INSTRUMENTATION_CODE: -1') { throw 'Android JNI integration verification failed' }
         $png = [regex]::Match($text,'(?m)^INSTRUMENTATION_RESULT: frame_png=([a-zA-Z0-9+/=]+)\s*$')
         if (!$png.Success) { throw 'Rendered Android frame missing from integration output' }
@@ -122,6 +123,12 @@ try {
     TapHnr "//*[@enabled='true' and @text='运行标准音频样本']"
     $audout = WaitHnrNode "//*[contains(@text,'HNR audout AutoSelect played') and contains(@text,'4800 个采样') and contains(@text,'退出结果 cpp-interpreter:42')]"
     $audout.text
+    TapHnr "//*[@enabled='true' and @text='运行私有存档样本']"
+    $storage = WaitHnrNode "//*[contains(@text,'HNR save ') and contains(@text,'退出结果 cpp-interpreter:42')]"
+    $storage.text
+    TapHnr "//*[@enabled='true' and @text='运行私有存档样本']"
+    $storage = WaitHnrNode "//*[contains(@text,'HNR save restored') and contains(@text,'退出结果 cpp-interpreter:42')]"
+    $storage.text
 } finally {
     if ($emuProcess) {
         & $adb -P 15039 -s $serial emu kill 2>$null

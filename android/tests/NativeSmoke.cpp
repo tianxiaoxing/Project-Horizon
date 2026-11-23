@@ -69,8 +69,29 @@ struct AudoutProbe final : hnr::SessionPort {
     void pace(uint64_t nanos) override { time += nanos; }
 };
 
+struct StorageProbe final : hnr::SessionPort {
+    explicit StorageProbe(std::vector<uint8_t>& image) : disk(image) {}
+    std::vector<uint8_t>& disk;
+    unsigned commits = 0;
+    bool writable = true;
+
+    bool stopped() override { return false; }
+    uint32_t input() override { return 0; }
+    bool present(const hnr::GraphicsFrame&) override { return false; }
+    bool audio(const hnr::PcmBlock&, unsigned, unsigned) override { return false; }
+    uint64_t audio_played_frames() override { return 0; }
+    void pace(uint64_t) override {}
+    bool read_volume(std::vector<uint8_t>& image) override { image = disk; return true; }
+    bool commit_volume(const std::vector<uint8_t>& image) override {
+        if (!writable) return false;
+        disk = image;
+        ++commits;
+        return true;
+    }
+};
+
 int main(int argc, char** argv) {
-    if (argc < 10 || argc > 11) return 2;
+    if (argc < 11 || argc > 12) return 2;
     const auto image = read_image(argv[1]);
     const auto ipc_image = read_image(argv[2]);
     const auto tls_image = read_image(argv[3]);
@@ -80,9 +101,10 @@ int main(int argc, char** argv) {
     const auto audout_image = read_image(argv[7]);
     const auto auto_image = read_image(argv[8]);
     const auto boot_image = read_image(argv[9]);
+    const auto fs_image = read_image(argv[10]);
     if (image.empty() || ipc_image.empty() || tls_image.empty() || loader_image.empty() ||
         graphics_image.empty() || media_image.empty() || audout_image.empty() || auto_image.empty() ||
-        boot_image.empty()) return 3;
+        boot_image.empty() || fs_image.empty()) return 3;
     for (const auto engine : {hnr::Engine::interpreter, hnr::Engine::arm64}) {
         hnr::SessionResult result;
         const auto fault = hnr::run_nro(image.data(), image.size(), engine, result);
@@ -203,8 +225,8 @@ int main(int argc, char** argv) {
         if (fault != hnr::Fault::stopped || early.frames != 2 || early.blocks != 2 ||
             early.time != 200000000 || result.frame) return 27;
     }
-    if (argc == 11) {
-        std::ofstream raw(argv[10], std::ios::binary);
+    if (argc == 12) {
+        std::ofstream raw(argv[11], std::ios::binary);
         if (!raw.write(reinterpret_cast<const char*>(recorded.data()), recorded.size() * sizeof(int16_t))) return 28;
     }
     std::cout << "PASS: one session streamed eight frames and 25600 PCM samples with changing input.\n";
@@ -262,4 +284,32 @@ int main(int argc, char** argv) {
         if (hnr::inspect_nro(modified.data(), modified.size()) != hnr::Fault::instruction) return 37;
     }
     std::cout << "PASS: hbloader-style configuration, compiled C and loader return; guest configuration is read-only/non-executable.\n";
+    for (const auto engine : {hnr::Engine::interpreter, hnr::Engine::arm64}) {
+        std::vector<uint8_t> disk;
+        StorageProbe first(disk);
+        hnr::SessionResult result;
+        auto fault = hnr::run_nro(fs_image.data(), fs_image.size(), engine, result, 0, &first);
+        if (fault != hnr::Fault::none || result.exit_value != 42 || first.commits != 1 ||
+            result.debug_output != "HNR save committed" || disk.empty()) {
+            std::cerr << "storage commit: " << hnr::fault_name(fault) << ", guest exit " << result.exit_value << '\n';
+            return 38;
+        }
+        StorageProbe second(disk);
+        fault = hnr::run_nro(fs_image.data(), fs_image.size(), engine, result, 0, &second);
+        if (fault != hnr::Fault::none || result.exit_value != 42 || second.commits != 0 ||
+            result.debug_output != "HNR save restored") return 39;
+
+        std::vector<uint8_t> unavailable;
+        StorageProbe read_only(unavailable);
+        read_only.writable = false;
+        fault = hnr::run_nro(fs_image.data(), fs_image.size(), engine, result, 0, &read_only);
+        if (fault != hnr::Fault::none || result.exit_value != 9 || !unavailable.empty()) return 40;
+
+        disk.pop_back();
+        const auto corrupt = disk;
+        StorageProbe bad(disk);
+        fault = hnr::run_nro(fs_image.data(), fs_image.size(), engine, result, 0, &bad);
+        if (fault != hnr::Fault::none || result.exit_value != 4 || disk != corrupt) return 41;
+    }
+    std::cout << "PASS: fsp-srv domain filesystem committed and reopened data; rejected bad paths, oversize and failed storage.\n";
 }

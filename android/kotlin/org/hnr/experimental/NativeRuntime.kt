@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 package org.hnr.experimental
 
+import android.util.AtomicFile
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -13,10 +16,13 @@ object NativeRuntime {
     const val TLS_SAMPLE = "native-tls.nro"
     const val LOADER_SAMPLE = "native-loader.nro"
     const val BOOT_SAMPLE = "native-boot.nro"
+    const val STORAGE_SAMPLE = "native-storage.nro"
     const val GRAPHICS_SAMPLE = "native-graphics.nro"
     const val MEDIA_SAMPLE = "native-media.nro"
     const val AUDOUT_SAMPLE = "native-audout.nro"
     const val AUDOUT_AUTO_SAMPLE = "native-audout-auto.nro"
+    private const val VOLUME_LIMIT = 512 * 1024
+    private val volumeLock = Any()
     private const val DEBUG_LIMIT = 1024
     private const val FRAME_WIDTH = 192
     private const val FRAME_HEIGHT = 108
@@ -36,11 +42,12 @@ object NativeRuntime {
     @JvmOverloads
     @Throws(IOException::class)
     fun runBundled(
-        source: InputStream, cancelled: AtomicBoolean, sample: String, buttons: Int = 0, media: MediaSink? = null
+        source: InputStream, cancelled: AtomicBoolean, sample: String, buttons: Int = 0,
+        media: MediaSink? = null, volumeRoot: File? = null
     ): Result {
         if (!available) throw RuntimeCore.Fault("NATIVE_LIBRARY_UNAVAILABLE")
         val sampleSize = when (sample) {
-            SAMPLE, TLS_SAMPLE, LOADER_SAMPLE, BOOT_SAMPLE, GRAPHICS_SAMPLE -> 0x3000
+            SAMPLE, TLS_SAMPLE, LOADER_SAMPLE, BOOT_SAMPLE, GRAPHICS_SAMPLE, STORAGE_SAMPLE -> 0x3000
             IPC_SAMPLE -> 0x5000
             MEDIA_SAMPLE -> 0x4000
             AUDOUT_SAMPLE, AUDOUT_AUTO_SAMPLE -> 0x6000
@@ -57,7 +64,7 @@ object NativeRuntime {
             bytes.write(chunk, 0, count)
         }
         if (bytes.size() != sampleSize) throw RuntimeCore.Fault("NATIVE_SAMPLE_SIZE")
-        return execute(bytes.toByteArray(), cancelled, allowNative = true, buttons, media)
+        return execute(bytes.toByteArray(), cancelled, allowNative = true, buttons, media, volumeRoot)
     }
 
     @JvmStatic
@@ -71,17 +78,26 @@ object NativeRuntime {
     @JvmStatic
     @JvmOverloads
     @Throws(RuntimeCore.Fault::class)
-    fun runImported(image: ByteArray, cancelled: AtomicBoolean, media: MediaSink? = null): Result =
-        execute(image, cancelled, allowNative = false, media = media)
+    fun runImported(
+        image: ByteArray, cancelled: AtomicBoolean, media: MediaSink? = null, volumeRoot: File? = null
+    ): Result = execute(image, cancelled, allowNative = false, media = media, volumeRoot = volumeRoot)
 
     private fun execute(
-        image: ByteArray, cancelled: AtomicBoolean, allowNative: Boolean, buttons: Int = 0, media: MediaSink? = null
+        image: ByteArray, cancelled: AtomicBoolean, allowNative: Boolean, buttons: Int = 0,
+        media: MediaSink? = null, volumeRoot: File? = null
     ): Result {
         if (!available) throw RuntimeCore.Fault("NATIVE_LIBRARY_UNAVAILABLE")
         if (cancelled.get()) throw RuntimeCore.Fault("STOPPED")
         val debug = ByteArray(DEBUG_LIMIT)
         val frame = IntArray(FRAME_HEADER + FRAME_WIDTH * FRAME_HEIGHT)
-        val result = runNro(image, debug, frame, allowNative, Signals(cancelled, buttons, media), media != null)
+        val volume = volumeRoot?.let { ProgramVolume(it, RuntimeCore.imageId(image)) }
+        val signals = Signals(cancelled, buttons, media, volume)
+        val result = if (volume == null) {
+            runNro(image, debug, frame, allowNative, signals, media != null)
+        } else synchronized(volumeLock) {
+            if (cancelled.get()) throw RuntimeCore.Fault("STOPPED")
+            runNro(image, debug, frame, allowNative, signals, media != null)
+        }
         if (result < 0) throw RuntimeCore.Fault(faultName(-result.toInt()))
         if (cancelled.get()) throw RuntimeCore.Fault("STOPPED")
         val length = (result ushr 33).toInt()
@@ -126,8 +142,46 @@ object NativeRuntime {
         fun playedFrames(): Long
     }
 
+    private class ProgramVolume(private val directory: File, id: String) {
+        private val snapshot = AtomicFile(File(directory, "$id.hnv"))
+
+        fun read(): ByteArray? {
+            try {
+                snapshot.openRead().use { input ->
+                    val output = ByteArrayOutputStream()
+                    val chunk = ByteArray(4096)
+                    while (true) {
+                        val count = input.read(chunk)
+                        if (count == -1) return output.toByteArray()
+                        if (count == 0 || output.size() > VOLUME_LIMIT - count) return null
+                        output.write(chunk, 0, count)
+                    }
+                }
+            } catch (_: FileNotFoundException) {
+                return if (snapshot.baseFile.exists()) null else ByteArray(0)
+            } catch (_: IOException) {
+                return null
+            }
+        }
+
+        fun commit(data: ByteArray): Boolean {
+            if (data.size > VOLUME_LIMIT || (!directory.isDirectory && !directory.mkdirs())) return false
+            val output = try { snapshot.startWrite() } catch (_: IOException) { return false }
+            try {
+                output.write(data)
+                output.fd.sync()
+                snapshot.finishWrite(output)
+            } catch (_: IOException) {
+                snapshot.failWrite(output)
+                return false
+            }
+            return read()?.contentEquals(data) == true
+        }
+    }
+
     private class Signals(
-        private val cancellation: AtomicBoolean, private val defaultButtons: Int, private val media: MediaSink?
+        private val cancellation: AtomicBoolean, private val defaultButtons: Int, private val media: MediaSink?,
+        private val volume: ProgramVolume?
     ) {
         fun stopped(): Boolean = cancellation.get()
         fun input(): Int = media?.input() ?: defaultButtons
@@ -138,6 +192,8 @@ object NativeRuntime {
         fun onAudio(samples: ShortArray, rate: Int, channels: Int): Boolean = media?.onAudio(samples, rate, channels) ?: false
 
         fun playedFrames(): Long = media?.playedFrames() ?: 0
+        fun readVolume(): ByteArray? = volume?.read()
+        fun commitVolume(data: ByteArray): Boolean = !stopped() && volume?.commit(data) == true
 
         fun pace(nanos: Long) {
             val end = System.nanoTime() + nanos
