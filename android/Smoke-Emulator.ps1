@@ -59,7 +59,7 @@ try {
     RunAdb @('shell','getprop','ro.product.cpu.abi')
     RunAdb @('shell','input','keyevent','KEYCODE_WAKEUP')
     RunAdb @('shell','wm','dismiss-keyguard')
-    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-audio-events.apk")
+    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-homebrew-entry.apk")
     if ($RuntimeOnly -or $Full) {
         RunAdb @('install','-r',"$hnrRoot/work/android-build/instrumentation/hnr-smoke.apk")
         $integration = @(RunAdb @('shell','am','instrument','-w','-r','org.hnr.experimental.smoke/org.hnr.experimental.NativeIntegration'))
@@ -69,7 +69,9 @@ try {
             $text -notmatch 'PASS native-ipc\.nro: en-US / cpp-interpreter:42' -or
             $text -notmatch 'PASS native-tls\.nro: en-US / cpp-interpreter:42' -or
             $text -notmatch 'PASS native-loader\.nro: NRO loader and heap ready / cpp-interpreter:42' -or
-            $text -notmatch 'PASS imported NRO: reopened exact image / cpp-interpreter:42' -or
+            $text -notmatch 'PASS imported native-loader\.nro: reopened exact image / cpp-interpreter:42' -or
+            $text -notmatch 'PASS native-boot\.nro: HNR Homebrew loader / cpp-interpreter:42' -or
+            $text -notmatch 'PASS imported native-boot\.nro: reopened exact image / cpp-interpreter:42' -or
             $text -notmatch 'PASS native-graphics\.nro: (Vulkan|Software) 96x54 bitmap and input-dependent pixels' -or
             $text -notmatch 'PASS native-media\.nro: 8 live frames, 25600 PCM samples and cooperative stop' -or
             $text -notmatch 'PASS native-audout\.nro: 48 kHz stereo PCM via bundled and imported runs / AudioTrack queued stereo' -or

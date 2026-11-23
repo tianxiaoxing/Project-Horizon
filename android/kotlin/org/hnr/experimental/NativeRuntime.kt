@@ -12,6 +12,7 @@ object NativeRuntime {
     const val IPC_SAMPLE = "native-ipc.nro"
     const val TLS_SAMPLE = "native-tls.nro"
     const val LOADER_SAMPLE = "native-loader.nro"
+    const val BOOT_SAMPLE = "native-boot.nro"
     const val GRAPHICS_SAMPLE = "native-graphics.nro"
     const val MEDIA_SAMPLE = "native-media.nro"
     const val AUDOUT_SAMPLE = "native-audout.nro"
@@ -39,7 +40,7 @@ object NativeRuntime {
     ): Result {
         if (!available) throw RuntimeCore.Fault("NATIVE_LIBRARY_UNAVAILABLE")
         val sampleSize = when (sample) {
-            SAMPLE, TLS_SAMPLE, LOADER_SAMPLE, GRAPHICS_SAMPLE -> 0x3000
+            SAMPLE, TLS_SAMPLE, LOADER_SAMPLE, BOOT_SAMPLE, GRAPHICS_SAMPLE -> 0x3000
             IPC_SAMPLE -> 0x5000
             MEDIA_SAMPLE -> 0x4000
             AUDOUT_SAMPLE, AUDOUT_AUTO_SAMPLE -> 0x6000

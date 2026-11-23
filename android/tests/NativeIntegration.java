@@ -22,13 +22,15 @@ public final class NativeIntegration extends Instrumentation {
             String ipc = check(NativeRuntime.IPC_SAMPLE, "en-US");
             String tls = check(NativeRuntime.TLS_SAMPLE, "en-US");
             String loader = check(NativeRuntime.LOADER_SAMPLE, "NRO loader and heap ready");
-            String imported = checkImport();
+            String imported = checkImport(NativeRuntime.LOADER_SAMPLE, "NRO loader and heap ready");
+            String boot = check(NativeRuntime.BOOT_SAMPLE, "HNR Homebrew loader");
+            String bootImported = checkImport(NativeRuntime.BOOT_SAMPLE, "HNR Homebrew loader");
             String graphics = checkGraphics(output);
             String media = checkMedia();
             String audout = checkAudout(NativeRuntime.AUDOUT_SAMPLE, "HNR audout PCM released", false);
             String audioEvents = checkAudout(NativeRuntime.AUDOUT_AUTO_SAMPLE, "HNR audout AutoSelect played", true);
-            output.putString("stream", "\n" + String.join("\n", debug, ipc, tls, loader, imported, graphics, media,
-                audout, audioEvents) + "\n");
+            output.putString("stream", "\n" + String.join("\n", debug, ipc, tls, loader, imported, boot, bootImported,
+                graphics, media, audout, audioEvents) + "\n");
             finish(Activity.RESULT_OK, output);
         } catch (Throwable error) {
             output.putString("stream", "\n" + error + "\n");
@@ -159,9 +161,9 @@ public final class NativeIntegration extends Instrumentation {
         return "PASS native-graphics.nro: " + renderer + " 96x54 bitmap and input-dependent pixels";
     }
 
-    private String checkImport() throws Exception {
+    private String checkImport(String sample, String expected) throws Exception {
         CatalogProgram program;
-        try (InputStream source = getTargetContext().getAssets().open(NativeRuntime.LOADER_SAMPLE)) {
+        try (InputStream source = getTargetContext().getAssets().open(sample)) {
             program = CatalogProgram.load(source);
         }
         if (!program.usesNroBackend()) throw new AssertionError("NRO import did not select the loader");
@@ -170,10 +172,10 @@ public final class NativeIntegration extends Instrumentation {
         CatalogProgram reopened = CatalogProgram.load(new ByteArrayInputStream(stored.toByteArray()));
         if (!program.id.equals(reopened.id)) throw new AssertionError("NRO identity changed");
         NativeRuntime.Result result = reopened.runImported(new AtomicBoolean());
-        if (result.nativeArm64 || result.code != 42 || !"NRO loader and heap ready".equals(result.debugOutput)) {
+        if (result.nativeArm64 || result.code != 42 || !expected.equals(result.debugOutput)) {
             throw new AssertionError("Imported NRO did not run in the interpreter");
         }
-        return "PASS imported NRO: reopened exact image / cpp-interpreter:42";
+        return "PASS imported " + sample + ": reopened exact image / cpp-interpreter:42";
     }
 
     private String check(String sample, String expected) throws Exception {

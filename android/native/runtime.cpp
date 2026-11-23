@@ -21,6 +21,7 @@ constexpr size_t kMaxImage = 16 * 1024 * 1024;
 constexpr size_t kImageInstructionLimit = 1024;
 constexpr size_t kExecutionLimit = 4096;
 constexpr size_t kNativeBlockLimit = 128;
+constexpr unsigned kGuestRegisters = 16;
 constexpr size_t kDebugCallLimit = 8;
 constexpr size_t kFrameLimit = 16;
 constexpr uint64_t kAudioNanosLimit = 2000000000;
@@ -32,12 +33,19 @@ constexpr uint64_t kGuestBase = 0x7100000000;
 constexpr uint64_t kGuestTls = kGuestBase + kMaxImage + kGuestPage;
 constexpr size_t kTlsMessageSize = 0x100;
 constexpr size_t kTlsSize = 0x200;
-constexpr uint64_t kGuestStack = kGuestTls + 2 * kGuestPage;
+constexpr uint64_t kGuestConfig = kGuestTls + kGuestPage;
+constexpr uint64_t kGuestLoaderReturn = kGuestConfig + kGuestPage - 16;
+constexpr uint64_t kGuestStack = kGuestConfig + kGuestPage;
 constexpr size_t kStackSize = 0x4000;
 constexpr uint64_t kGuestHeap = kGuestBase + 0x02000000;
 constexpr size_t kHeapUnit = 0x200000;
 constexpr size_t kHeapMax = 0x1000000;
+constexpr uint32_t kCurrentThread = 0xffff8000;
 constexpr uint32_t kCurrentProcess = 0xffff8001;
+constexpr char kGuestArgv[] = "hnr:/program.nro";
+constexpr char kLoaderInfo[] = "HNR Homebrew loader";
+
+enum class ConfigKey : uint32_t { end = 0, main_thread = 1, argv = 5, syscall_hints = 6, applet = 7, process = 10 };
 constexpr uint32_t kNroMagic = 0x304f524e;
 constexpr uint32_t kModMagic = 0x30444f4d;
 
@@ -61,7 +69,7 @@ struct Layout {
     size_t entry = 0, text_end = 0, ro_begin = 0, ro_end = 0,
         data_begin = 0, memory_end = 0, mod0 = 0;
 };
-enum class Kind { alu, address, memory, stack, tls, service, branch, call, conditional, return_link };
+enum class Kind { alu, address, memory, stack, tls, service, branch, call, conditional, branch_register };
 struct Instruction {
     Kind kind;
     uint32_t code;
@@ -81,7 +89,37 @@ public:
         if (covers(address, count, ro, layout_.ro_end - layout_.ro_begin)) {
             return image_ + (address - kGuestBase);
         }
+        if (covers(address, count, kGuestConfig, config_.size())) {
+            return config_.data() + (address - kGuestConfig);
+        }
         return writable(address, count);
+    }
+
+    void init_config(uint64_t syscall_hints) {
+        struct Entry { ConfigKey key; uint64_t first; uint64_t second; };
+        constexpr size_t entry_size = 24;
+        constexpr size_t argv_offset = 6 * entry_size;
+        constexpr size_t info_offset = argv_offset + sizeof(kGuestArgv);
+        constexpr uint64_t no_applet = UINT64_MAX - 1;
+        const Entry entries[] = {
+            {ConfigKey::main_thread, kCurrentThread, 0},
+            {ConfigKey::process, kCurrentProcess, 0},
+            {ConfigKey::argv, 0, kGuestConfig + argv_offset},
+            {ConfigKey::syscall_hints, syscall_hints, 0},
+            {ConfigKey::applet, no_applet, 0},
+            {ConfigKey::end, kGuestConfig + info_offset, sizeof(kLoaderInfo)}
+        };
+        static_assert(sizeof(entries) / sizeof(Entry) * entry_size == argv_offset);
+        static_assert(info_offset + sizeof(kLoaderInfo) <= kConfigSize);
+        size_t pos = 0;
+        for (const auto& entry : entries) {
+            store_config(pos, static_cast<uint32_t>(entry.key), 4);
+            store_config(pos + 8, entry.first, 8);
+            store_config(pos + 16, entry.second, 8);
+            pos += entry_size;
+        }
+        std::copy_n(kGuestArgv, sizeof(kGuestArgv), config_.begin() + argv_offset);
+        std::copy_n(kLoaderInfo, sizeof(kLoaderInfo), config_.begin() + info_offset);
     }
 
     uint8_t* write(uint64_t address, size_t count) { return writable(address, count); }
@@ -103,10 +141,16 @@ public:
         return 0;
     }
 
-    size_t used_memory() const { return layout_.memory_end + kStackSize + kTlsSize + heap_.size(); }
-    size_t total_memory() const { return layout_.memory_end + kStackSize + kTlsSize + kHeapMax + kHeapUnit; }
+    size_t used_memory() const { return layout_.memory_end + kStackSize + kTlsSize + kConfigSize + heap_.size(); }
+    size_t total_memory() const { return layout_.memory_end + kStackSize + kTlsSize + kConfigSize + kHeapMax + kHeapUnit; }
 
 private:
+    static constexpr size_t kConfigSize = 0x100;
+
+    void store_config(size_t position, uint64_t value, size_t width) {
+        for (size_t i = 0; i < width; ++i) config_[position + i] = static_cast<uint8_t>(value >> (i * 8));
+    }
+
     static bool covers(uint64_t addr, size_t count, uint64_t start, size_t size) {
         return addr >= start && addr - start < size && count <= size - (addr - start);
     }
@@ -127,6 +171,7 @@ private:
     Layout layout_;
     std::vector<uint8_t> data_, heap_;
     std::array<uint8_t, kTlsSize> tls_{};
+    std::array<uint8_t, kConfigSize> config_{};
     std::array<uint8_t, kStackSize> stack_{};
 };
 class RuntimeIpcPort final : public IpcPort {
@@ -162,10 +207,10 @@ private:
     unsigned audio_channels_ = 0;
 };
 
-using Registers = std::array<uint64_t, 8>;
+using Registers = std::array<uint64_t, kGuestRegisters>;
 struct Cpu {
     Registers regs{};
-    uint64_t link = 0;
+    uint64_t link = kGuestLoaderReturn;
     uint64_t sp = kGuestStack + kStackSize;
 };
 
@@ -203,11 +248,19 @@ bool supported_service(Svc service) {
     return false;
 }
 
+uint64_t syscall_hints() {
+    uint64_t mask = 0;
+    for (unsigned i = 0; i < 64; ++i) {
+        if (supported_service(static_cast<Svc>(i))) mask |= uint64_t(1) << i;
+    }
+    return mask;
+}
+
 bool allowed_alu(uint32_t code) {
-    if ((code & 31) > 7) return false;
+    if ((code & 31) >= kGuestRegisters) return false;
     if (is_movz(code) || is_movk(code)) return true;
-    if (((code >> 5) & 31) > 7) return false;
-    if (is_eor(code) || is_orr(code)) return ((code >> 16) & 31) <= 7;
+    if (((code >> 5) & 31) >= kGuestRegisters) return false;
+    if (is_eor(code) || is_orr(code)) return ((code >> 16) & 31) < kGuestRegisters;
     return is_add(code) || is_sub(code) || is_ubfm(code);
 }
 
@@ -276,16 +329,16 @@ Fault decode(const uint8_t* image, const Layout& layout, std::vector<Instruction
         } else if (is_adr(code)) {
             const uint32_t bits = (((code >> 5) & 0x7ffff) << 2) | ((code >> 29) & 3);
             const int64_t target = int64_t(pc) + sign_extend(bits, 21);
-            if (rd > 7 || target < 0 || uint64_t(target) >= layout.memory_end) return Fault::instruction;
+            if (rd >= kGuestRegisters || target < 0 || uint64_t(target) >= layout.memory_end) return Fault::instruction;
             op = {Kind::address, code, static_cast<size_t>(target)};
         } else if ((code & 0x3f800000) == 0x39000000) {
-            if ((rd > 7 && rd != 30 && rd != 31) || (rn > 7 && rn != 31)) return Fault::instruction;
+            if ((rd >= kGuestRegisters && rd != 30 && rd != 31) || (rn >= kGuestRegisters && rn != 31)) return Fault::instruction;
             op.kind = Kind::memory;
         } else if ((code & 0xffffffe0) == 0xd53bd060) {
-            if (rd > 7) return Fault::instruction;
+            if (rd >= kGuestRegisters) return Fault::instruction;
             op.kind = Kind::tls;
         } else if ((is_add(code) || is_sub(code)) && (rd == 31 || rn == 31)) {
-            if ((rd > 7 && rd != 31) || (rn > 7 && rn != 31)) return Fault::instruction;
+            if ((rd >= kGuestRegisters && rd != 31) || (rn >= kGuestRegisters && rn != 31)) return Fault::instruction;
             op.kind = Kind::stack;
         } else if ((code & 0x7c000000) == 0x14000000) {
             const int64_t target = int64_t(pc) + sign_extend(code & 0x03ffffff, 26) * 4;
@@ -293,11 +346,12 @@ Fault decode(const uint8_t* image, const Layout& layout, std::vector<Instruction
             op = {code >> 31 ? Kind::call : Kind::branch, code, static_cast<size_t>(target)};
         } else if ((code & 0x7e000000) == 0x34000000) {
             const int64_t target = int64_t(pc) + sign_extend((code >> 5) & 0x7ffff, 19) * 4;
-            if (rd > 7) return Fault::instruction;
+            if (rd >= kGuestRegisters) return Fault::instruction;
             if (!valid_pc(target, layout)) return Fault::entry;
             op = {Kind::conditional, code, static_cast<size_t>(target)};
-        } else if (code == 0xd65f03c0) {
-            op.kind = Kind::return_link;
+        } else if ((code & 0xfffffc1f) == 0xd61f0000 || (code & 0xfffffc1f) == 0xd65f0000) {
+            if (rn >= kGuestRegisters && rn != 30) return Fault::instruction;
+            op.kind = Kind::branch_register;
         } else if (!allowed_alu(code)) {
             return Fault::instruction;
         }
@@ -336,9 +390,9 @@ void interpret(const Block& block, Registers& regs) {
 
 #if defined(__aarch64__) && defined(__linux__)
 void transfer_registers(std::vector<uint32_t>& words, uint32_t opcode) {
-    // X9 holds the host register-bank pointer. It is unreachable by guest ALU.
-    for (uint32_t first = 0; first < 8; first += 2) {
-        words.push_back(opcode | (first << 15) | ((first + 1) << 10) | (9 << 5) | first);
+    // X16 holds the host register-bank pointer and is excluded from guest instructions.
+    for (uint32_t first = 0; first < kGuestRegisters; first += 2) {
+        words.push_back(opcode | (first << 15) | ((first + 1) << 10) | (16 << 5) | first);
     }
 }
 #endif
@@ -347,11 +401,11 @@ Fault execute_arm64(const Block& block, Registers& regs) {
 #if defined(__aarch64__) && defined(__linux__)
     if (block.instructions.empty()) return Fault::none;
     std::vector<uint32_t> words;
-    words.reserve(block.instructions.size() + 10);
-    words.push_back(0xaa0003e9); // MOV X9, X0: save the host pointer argument.
-    transfer_registers(words, 0xa9400000); // LDP: restore guest X0 through X7.
+    words.reserve(block.instructions.size() + kGuestRegisters + 2);
+    words.push_back(0xaa0003f0); // MOV X16, X0: save the host pointer argument.
+    transfer_registers(words, 0xa9400000); // LDP: restore guest registers.
     words.insert(words.end(), block.instructions.begin(), block.instructions.end());
-    transfer_registers(words, 0xa9000000); // STP: save guest X0 through X7.
+    transfer_registers(words, 0xa9000000); // STP: save guest registers.
     words.push_back(0xd65f03c0); // RET to HNR. The original SVC is never emitted.
 
     const long page_size = sysconf(_SC_PAGESIZE);
@@ -554,13 +608,23 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
     auto fault = prepare_nro(image, size, layout, program, fixups);
     if (fault != Fault::none) return fault;
     GuestMemory memory(image, size, layout);
+    memory.init_config(syscall_hints());
     for (const auto& fixup : fixups) memory.apply(fixup);
     IpcSession ipc;
     RuntimeIpcPort ipc_port(memory, port);
     Cpu cpu;
     auto& registers = cpu.regs;
+    registers[0] = kGuestConfig;
+    registers[1] = UINT64_MAX;
     std::string output;
     std::optional<GraphicsFrame> frame;
+    const auto finish = [&]() {
+        if (port && port->stopped()) return Fault::stopped;
+        result.exit_value = static_cast<uint32_t>(registers[0]);
+        result.debug_output = std::move(output);
+        result.frame = std::move(frame);
+        return Fault::none;
+    };
     size_t debug_calls = 0;
     size_t frames = 0;
     uint64_t paced = 0;
@@ -624,10 +688,15 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
                 if ((value != 0) == nonzero) pc = op.target;
                 continue;
             }
-            case Kind::return_link:
-                if (cpu.link < kGuestBase || cpu.link - kGuestBase >= layout.text_end) return Fault::entry;
-                pc = static_cast<size_t>(cpu.link - kGuestBase);
+            case Kind::branch_register: {
+                const unsigned rn = (op.code >> 5) & 31;
+                const uint64_t target = rn == 30 ? cpu.link : registers[rn];
+                if (target == kGuestLoaderReturn) return finish();
+                if (target < kGuestBase || target - kGuestBase >= layout.text_end ||
+                    !valid_pc(static_cast<int64_t>(target - kGuestBase), layout)) return Fault::entry;
+                pc = static_cast<size_t>(target - kGuestBase);
                 continue;
+            }
             case Kind::service:
                 break;
         }
@@ -692,11 +761,7 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
                 break;
             }
             case Svc::exit_process:
-                if (port && port->stopped()) return Fault::stopped;
-                result.exit_value = static_cast<uint32_t>(registers[0]);
-                result.debug_output = std::move(output);
-                result.frame = std::move(frame);
-                return Fault::none;
+                return finish();
             case Svc::output_debug_string:
                 if (++debug_calls > kDebugCallLimit) return Fault::debug_quota;
                 fault = output_debug(memory, registers, output);

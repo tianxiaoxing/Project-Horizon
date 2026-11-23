@@ -70,7 +70,7 @@ struct AudoutProbe final : hnr::SessionPort {
 };
 
 int main(int argc, char** argv) {
-    if (argc < 9 || argc > 10) return 2;
+    if (argc < 10 || argc > 11) return 2;
     const auto image = read_image(argv[1]);
     const auto ipc_image = read_image(argv[2]);
     const auto tls_image = read_image(argv[3]);
@@ -79,8 +79,10 @@ int main(int argc, char** argv) {
     const auto media_image = read_image(argv[6]);
     const auto audout_image = read_image(argv[7]);
     const auto auto_image = read_image(argv[8]);
+    const auto boot_image = read_image(argv[9]);
     if (image.empty() || ipc_image.empty() || tls_image.empty() || loader_image.empty() ||
-        graphics_image.empty() || media_image.empty() || audout_image.empty() || auto_image.empty()) return 3;
+        graphics_image.empty() || media_image.empty() || audout_image.empty() || auto_image.empty() ||
+        boot_image.empty()) return 3;
     for (const auto engine : {hnr::Engine::interpreter, hnr::Engine::arm64}) {
         hnr::SessionResult result;
         const auto fault = hnr::run_nro(image.data(), image.size(), engine, result);
@@ -201,8 +203,8 @@ int main(int argc, char** argv) {
         if (fault != hnr::Fault::stopped || early.frames != 2 || early.blocks != 2 ||
             early.time != 200000000 || result.frame) return 27;
     }
-    if (argc == 10) {
-        std::ofstream raw(argv[9], std::ios::binary);
+    if (argc == 11) {
+        std::ofstream raw(argv[10], std::ios::binary);
         if (!raw.write(reinterpret_cast<const char*>(recorded.data()), recorded.size() * sizeof(int16_t))) return 28;
     }
     std::cout << "PASS: one session streamed eight frames and 25600 PCM samples with changing input.\n";
@@ -242,4 +244,22 @@ int main(int argc, char** argv) {
     }
     std::cout << "PASS: audout:u negotiated stereo, rejected invalid and duplicate buffers, and released exactly one tag.\n";
     std::cout << "PASS: AutoSelect stereo completion waited for the playback cursor; timeout and cancellation worked.\n";
+    for (const auto engine : {hnr::Engine::interpreter, hnr::Engine::arm64}) {
+        hnr::SessionResult result;
+        auto fault = hnr::run_nro(boot_image.data(), boot_image.size(), engine, result);
+        if (fault != hnr::Fault::none || result.exit_value != 42 || result.debug_output != "HNR Homebrew loader") {
+            std::cerr << "bootstrap: " << hnr::fault_name(fault) << ", exit " << result.exit_value << '\n';
+            return 34;
+        }
+        auto modified = boot_image;
+        replace_word(modified, 0x80, 0xf900001f); // STR XZR,[X0]: configuration must be immutable.
+        fault = hnr::run_nro(modified.data(), modified.size(), engine, result);
+        if (fault != hnr::Fault::guest_memory || !result.debug_output.empty()) return 35;
+        replace_word(modified, 0x80, 0xd61f0000); // BR X0: configuration data must be non-executable.
+        fault = hnr::run_nro(modified.data(), modified.size(), engine, result);
+        if (fault != hnr::Fault::entry || !result.debug_output.empty()) return 36;
+        replace_word(modified, 0x80, 0xd2800010); // MOVZ X16,#0: reserve the native register-bank pointer.
+        if (hnr::inspect_nro(modified.data(), modified.size()) != hnr::Fault::instruction) return 37;
+    }
+    std::cout << "PASS: hbloader-style configuration, compiled C and loader return; guest configuration is read-only/non-executable.\n";
 }

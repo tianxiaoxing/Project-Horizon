@@ -16,3 +16,4 @@ outputs/android-vulkan-frame-sha256.txt
 outputs/android-media-stream-sha256.txt
 outputs/android-audout-sha256.txt
 outputs/android-audio-events-sha256.txt
+outputs/android-homebrew-entry-sha256.txt
