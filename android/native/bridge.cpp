@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "runtime.hpp"
 #include <jni.h>
+#include <algorithm>
 #include <new>
 #include <vector>
 
@@ -134,12 +135,13 @@ Java_org_hnr_experimental_NativeRuntime_runNro(JNIEnv* env, jclass, jbyteArray i
     }
 
 #if defined(__aarch64__)
-    const auto engine = allow_native == JNI_TRUE ? hnr::Engine::arm64 : hnr::Engine::interpreter;
+    auto engine = allow_native == JNI_TRUE ? hnr::Engine::arm64 : hnr::Engine::interpreter;
 #else
+    auto engine = hnr::Engine::interpreter;
+#if !defined(HNR_ENABLE_COMPAT_CPU)
     (void)allow_native;
-    constexpr auto engine = hnr::Engine::interpreter;
 #endif
-    const jlong native_bit = engine == hnr::Engine::arm64 ? jlong{1} << 32 : 0;
+#endif
     JniSession session(env, signals, streamed == JNI_TRUE);
     if (!session.valid()) return -static_cast<jlong>(hnr::Fault::guest_memory);
 
@@ -148,9 +150,20 @@ Java_org_hnr_experimental_NativeRuntime_runNro(JNIEnv* env, jclass, jbyteArray i
         std::vector<uint8_t> bytes;
         auto fault = read_image(env, input, bytes);
         if (fault == hnr::Fault::none) {
+#if defined(HNR_ENABLE_COMPAT_CPU)
+            if (allow_native != JNI_TRUE && hnr::inspect_nro(bytes.data(), bytes.size()) != hnr::Fault::none) {
+                engine = hnr::Engine::compatibility;
+            }
+#endif
             fault = hnr::run_nro(bytes.data(), bytes.size(), engine, result, 0, &session);
         }
-        if (fault != hnr::Fault::none) return -static_cast<jlong>(fault);
+        if (fault != hnr::Fault::none) {
+            if (!result.diagnostic.empty()) {
+                const jsize size = static_cast<jsize>(std::min(result.diagnostic.size(), hnr::kDebugLimit));
+                env->SetByteArrayRegion(output, 0, size, reinterpret_cast<const jbyte*>(result.diagnostic.data()));
+            }
+            return -static_cast<jlong>(fault);
+        }
         if (result.frame && streamed != JNI_TRUE) deliver_frame(env, frame_output, *result.frame);
     } catch (const std::bad_alloc&) {
         return -static_cast<jlong>(hnr::Fault::map);
@@ -161,7 +174,9 @@ Java_org_hnr_experimental_NativeRuntime_runNro(JNIEnv* env, jclass, jbyteArray i
         env->SetByteArrayRegion(output, 0, length, reinterpret_cast<const jbyte*>(result.debug_output.data()));
         if (env->ExceptionCheck()) return 0;
     }
-    return (static_cast<jlong>(length) << 33) | native_bit | result.exit_value;
+    const jlong native_bit = engine == hnr::Engine::arm64 ? jlong{1} << 32 : 0;
+    const jlong compat_bit = engine == hnr::Engine::compatibility ? jlong{1} << 45 : 0;
+    return compat_bit | (static_cast<jlong>(length) << 33) | native_bit | result.exit_value;
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -169,7 +184,12 @@ Java_org_hnr_experimental_NativeRuntime_inspectNro(JNIEnv* env, jclass, jbyteArr
     try {
         std::vector<uint8_t> bytes;
         auto fault = read_image(env, input, bytes);
-        if (fault == hnr::Fault::none) fault = hnr::inspect_nro(bytes.data(), bytes.size());
+        if (fault == hnr::Fault::none) {
+            fault = hnr::inspect_nro(bytes.data(), bytes.size());
+#if defined(HNR_ENABLE_COMPAT_CPU)
+            if (fault != hnr::Fault::none) fault = hnr::inspect_compat_nro(bytes.data(), bytes.size());
+#endif
+        }
         return static_cast<jint>(fault);
     } catch (const std::bad_alloc&) {
         return static_cast<jint>(hnr::Fault::map);

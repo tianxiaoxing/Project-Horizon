@@ -90,7 +90,7 @@ object NativeRuntime {
         if (cancelled.get()) throw RuntimeCore.Fault("STOPPED")
         val debug = ByteArray(DEBUG_LIMIT)
         val frame = IntArray(FRAME_HEADER + FRAME_WIDTH * FRAME_HEIGHT)
-        val volume = volumeRoot?.let { ProgramVolume(it, RuntimeCore.imageId(image)) }
+        val volume = volumeRoot?.let { ProgramVolume(it, VolumeIdentity(RuntimeCore.imageId(image))) }
         val signals = Signals(cancelled, buttons, media, volume)
         val result = if (volume == null) {
             runNro(image, debug, frame, allowNative, signals, media != null)
@@ -98,12 +98,17 @@ object NativeRuntime {
             if (cancelled.get()) throw RuntimeCore.Fault("STOPPED")
             runNro(image, debug, frame, allowNative, signals, media != null)
         }
-        if (result < 0) throw RuntimeCore.Fault(faultName(-result.toInt()))
+        if (result < 0) {
+            val end = debug.indexOf(0).let { if (it < 0) debug.size else it }
+            val code = faultName(-result.toInt())
+            val detail = String(debug, 0, end, Charsets.UTF_8)
+            throw RuntimeCore.Fault(if (detail.isEmpty()) code else "$code / $detail")
+        }
         if (cancelled.get()) throw RuntimeCore.Fault("STOPPED")
-        val length = (result ushr 33).toInt()
+        val length = (result ushr 33 and 0x7ffL).toInt()
         if (length > debug.size) throw RuntimeCore.Fault("NATIVE_DEBUG_LENGTH")
         val text = String(debug, 0, length, Charsets.UTF_8)
-        return Result(result.toInt(), (result ushr 32 and 1L) != 0L, text, readFrame(frame))
+        return Result(result.toInt(), (result ushr 32 and 1L) != 0L, text, readFrame(frame), (result ushr 45 and 1L) != 0L)
     }
 
     private fun readFrame(data: IntArray): Frame? {
@@ -125,7 +130,8 @@ object NativeRuntime {
         @JvmField val code: Int,
         @JvmField val nativeArm64: Boolean,
         @JvmField val debugOutput: String,
-        @JvmField val frame: Frame?
+        @JvmField val frame: Frame?,
+        @JvmField val compatibilityMode: Boolean
     )
 
     class Frame(
@@ -142,8 +148,17 @@ object NativeRuntime {
         fun playedFrames(): Long
     }
 
-    private class ProgramVolume(private val directory: File, id: String) {
-        private val snapshot = AtomicFile(File(directory, "$id.hnv"))
+    internal data class VolumeIdentity(val contentDigest: String, val stableApplicationId: String? = null) {
+        init {
+            require(contentDigest.matches(Regex("[0-9a-f]{64}")))
+            require(stableApplicationId == null || stableApplicationId.matches(Regex("[a-z0-9][a-z0-9._-]{2,63}")))
+        }
+
+        fun fileName(): String = stableApplicationId?.let { "app-$it.hnv" } ?: "$contentDigest.hnv"
+    }
+
+    private class ProgramVolume(private val directory: File, identity: VolumeIdentity) {
+        private val snapshot = AtomicFile(File(directory, identity.fileName()))
 
         fun read(): ByteArray? {
             try {

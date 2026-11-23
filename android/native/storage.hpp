@@ -10,6 +10,8 @@
 namespace hnr {
 constexpr size_t kFsPathBuffer = 0x301;
 constexpr size_t kFsFileLimit = 64 * 1024;
+constexpr size_t kFsEntryLimit = 32;
+constexpr size_t kFsDataLimit = 256 * 1024;
 constexpr size_t kVolumeImageLimit = 512 * 1024;
 constexpr uint32_t fs_result(uint32_t description) { return (description << 9) | 2; }
 
@@ -23,7 +25,12 @@ public:
 // A private guest namespace. Guest path strings are only keys in the snapshot.
 class Volume {
 public:
-    struct Node { bool directory = false; std::vector<uint8_t> data; };
+    struct Node {
+        bool directory = false;
+        std::vector<uint8_t> data;
+        uint64_t created = 0, modified = 0, accessed = 0;
+    };
+    struct DirectoryEntry { std::string name; bool directory; size_t size; };
     static bool valid_path(std::string_view path);
 
     uint32_t mount(VolumeStore& store);
@@ -31,7 +38,12 @@ public:
     Node* find(std::string_view path);
     uint32_t create(std::string_view path, bool directory, uint64_t size);
     uint32_t resize(Node& file, uint64_t size);
-    void modified() { dirty_ = true; }
+    uint32_t remove(std::string_view path, bool directory);
+    uint32_t rename_file(std::string_view path, std::string_view dest);
+    std::vector<DirectoryEntry> list(std::string_view path, uint32_t mode) const;
+    size_t free_space() const { return kFsDataLimit - data_size(); }
+    void modified(Node& file);
+    void accessed(Node& file);
 
 private:
     using Entries = std::map<std::string, Node, std::less<>>;

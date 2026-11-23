@@ -30,12 +30,18 @@ public final class NativeIntegration extends Instrumentation {
             String boot = check(NativeRuntime.BOOT_SAMPLE, "HNR Homebrew loader");
             String bootImported = checkImport(NativeRuntime.BOOT_SAMPLE, "HNR Homebrew loader");
             String storage = checkStorage();
+            String upstream = checkUpstream();
+            if (!upstream.isEmpty()) {
+                String repeated = checkUpstream();
+                if (!upstream.equals(repeated)) throw new AssertionError("Upstream did not restart consistently");
+                upstream += " / repeated after cleanup";
+            }
             String graphics = checkGraphics(output);
             String media = checkMedia();
             String audout = checkAudout(NativeRuntime.AUDOUT_SAMPLE, "HNR audout PCM released", false);
             String audioEvents = checkAudout(NativeRuntime.AUDOUT_AUTO_SAMPLE, "HNR audout AutoSelect played", true);
             output.putString("stream", "\n" + String.join("\n", debug, ipc, tls, loader, imported, boot, bootImported,
-                graphics, media, audout, audioEvents, storage) + "\n");
+                graphics, media, audout, audioEvents, storage, upstream) + "\n");
             finish(Activity.RESULT_OK, output);
         } catch (Throwable error) {
             output.putString("stream", "\n" + error + "\n");
@@ -164,6 +170,24 @@ public final class NativeIntegration extends Instrumentation {
             }
         }
         return "PASS native-graphics.nro: " + renderer + " 96x54 bitmap and input-dependent pixels";
+    }
+
+    private String checkUpstream() throws Exception {
+        if (!java.util.Arrays.asList(getContext().getAssets().list("")).contains("hbmenu.nro")) return "";
+        CatalogProgram program;
+        try (InputStream nro = getContext().getAssets().open("hbmenu.nro")) {
+            program = CatalogProgram.load(nro);
+        }
+        File volume = new File(getTargetContext().getCacheDir(), "upstream-probe");
+        try {
+            NativeRuntime.Result result = program.runImported(new AtomicBoolean(), null, volume);
+            if (!result.compatibilityMode) throw new AssertionError("Upstream NRO selected the wrong engine");
+            return "Upstream nx-hbmenu v3.6.1 compatibility exit " + result.code;
+        } catch (RuntimeCore.Fault fault) {
+            final String detail = fault.getMessage();
+            if (detail == null || (!detail.contains("AArch64 SVC") && !detail.contains("guest PC"))) throw fault;
+            return "Upstream nx-hbmenu v3.6.1 compatibility stopped / " + detail;
+        }
     }
 
     private String checkStorage() throws Exception {

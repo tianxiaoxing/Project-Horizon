@@ -1,0 +1,11 @@
+HNR Android compatibility distribution
+
+This APK links Unicorn Engine 2.1.4, including its bundled QEMU-derived ARM64
+CPU implementation. The combined compatibility APK is distributed under the
+GNU General Public License version 2. See unicorn-COPYING.txt. The independent
+HNR source files retain their existing MIT notices.
+
+The matching source archive is hnr-android-homebrew-compat-source.zip. It
+contains the HNR sources, build scripts and the exact Unicorn release source.
+The build downloads its pinned source from
+https://github.com/unicorn-engine/unicorn/tree/2.1.4

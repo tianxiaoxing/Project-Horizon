@@ -9,7 +9,9 @@ import android.os.Bundle;
 import android.system.Os;
 import android.system.OsConstants;
 import android.util.AtomicFile;
+import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.*;
 import java.io.*;
@@ -32,11 +34,13 @@ public final class MainActivity extends Activity {
     private Spinner selection;
     private EditText save;
     private TextView log, nativeOutcome;
-    private ImageView display;
+    private GuestSurface display;
     private Button pick, samples, run, nativeSample, ipcSample, tlsSample, loaderSample, graphicsSample, mediaSample, audoutSample, storageSample, stopButton, read, write;
     private AtomicBoolean stop;
     private boolean closed, operationInProgress, graphicsPreview, mediaPreview;
     private volatile int graphicsInput;
+    private int keyInput, stickInput;
+    private static final int LEFT = 1, RIGHT = 2, UP = 4, DOWN = 8;
     private int totalImageBytes;
 
     @Override public void onCreate(Bundle state) {
@@ -74,7 +78,7 @@ public final class MainActivity extends Activity {
         tlsSample = button(column, "运行 TLS IPC 样本", view -> runNativeSample(NativeRuntime.TLS_SAMPLE));
         loaderSample = button(column, "运行装载样本", view -> runNativeSample(NativeRuntime.LOADER_SAMPLE));
         graphicsSample = button(column, "运行图形样本", view -> {
-            graphicsInput = 0;
+            resetInput();
             runNativeSample(NativeRuntime.GRAPHICS_SAMPLE);
         });
         nativeOutcome = new TextView(this);
@@ -82,18 +86,15 @@ public final class MainActivity extends Activity {
         nativeOutcome.setVisibility(View.GONE);
         column.addView(nativeOutcome);
         mediaSample = button(column, "运行音视频样本", view -> {
-            graphicsInput = 0;
+            resetInput();
             runNativeSample(NativeRuntime.MEDIA_SAMPLE);
         });
         audoutSample = button(column, "运行标准音频样本", view -> runNativeSample(NativeRuntime.AUDOUT_AUTO_SAMPLE));
         storageSample = button(column, "运行私有存档样本", view -> runNativeSample(NativeRuntime.STORAGE_SAMPLE));
         stopButton = button(column, "停止", view -> { if (stop != null) stop.set(true); });
-        display = new ImageView(this);
-        display.setAdjustViewBounds(true);
-        display.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        display.setContentDescription("客体程序画面");
+        display = new GuestSurface(this);
         display.setVisibility(View.GONE);
-        column.addView(display);
+        column.addView(display, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, pad * 13));
         save = new EditText(this);
         save.setHint("所选程序的存档内容");
         save.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(1024)});
@@ -264,12 +265,11 @@ public final class MainActivity extends Activity {
         String id = selected();
         CatalogProgram program = programs.get(id);
         mediaPreview = program.usesNroBackend();
-        graphicsInput = 0;
+        resetInput();
         String session = UUID.randomUUID().toString();
         AtomicBoolean cancellation = new AtomicBoolean();
         stop = cancellation;
-        display.setImageDrawable(null);
-        display.setVisibility(View.GONE);
+        display.clearFrame();
         if (program.usesNroBackend()) {
             nativeOutcome.setVisibility(View.VISIBLE);
             nativeOutcome.setText("正在运行程序…");
@@ -295,22 +295,66 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private static int gamepadKey(int key) {
+        switch (key) {
+            case KeyEvent.KEYCODE_DPAD_LEFT: return LEFT;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return RIGHT;
+            case KeyEvent.KEYCODE_DPAD_UP: return UP;
+            case KeyEvent.KEYCODE_DPAD_DOWN: return DOWN;
+            case KeyEvent.KEYCODE_BUTTON_A: return 1 << 4;
+            case KeyEvent.KEYCODE_BUTTON_B: return 1 << 5;
+            case KeyEvent.KEYCODE_BUTTON_X: return 1 << 6;
+            case KeyEvent.KEYCODE_BUTTON_Y: return 1 << 7;
+            case KeyEvent.KEYCODE_BUTTON_L1: return 1 << 8;
+            case KeyEvent.KEYCODE_BUTTON_R1: return 1 << 9;
+            case KeyEvent.KEYCODE_BUTTON_START: return 1 << 10;
+            case KeyEvent.KEYCODE_BUTTON_SELECT: return 1 << 11;
+            default: return 0;
+        }
+    }
+
+    private void resetInput() { keyInput = stickInput = graphicsInput = 0; }
+
+    private void updateInput() {
+        final int combined = keyInput | stickInput;
+        if (mediaPreview) graphicsInput = combined;
+        else if (graphicsPreview && !operationInProgress && combined != 0 && combined != graphicsInput) {
+            graphicsInput = combined;
+            runNativeSample(NativeRuntime.GRAPHICS_SAMPLE);
+        }
+    }
+
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
-        int key = event.getKeyCode();
-        if ((graphicsPreview || mediaPreview) &&
-                (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT)) {
-            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                int direction = key == KeyEvent.KEYCODE_DPAD_LEFT ? 1 : 2;
-                if (mediaPreview) {
-                    graphicsInput = direction;
-                } else if (!operationInProgress && direction != graphicsInput) {
-                    graphicsInput = direction;
-                    runNativeSample(NativeRuntime.GRAPHICS_SAMPLE);
-                }
+        if (graphicsPreview || mediaPreview) {
+            final int button = gamepadKey(event.getKeyCode());
+            if (button != 0) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) keyInput |= button;
+                else if (event.getAction() == KeyEvent.ACTION_UP) keyInput &= ~button;
+                updateInput();
+                return true;
             }
-            return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if ((graphicsPreview || mediaPreview) && event.getActionMasked() == MotionEvent.ACTION_MOVE &&
+                event.isFromSource(InputDevice.SOURCE_JOYSTICK)) {
+            final float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+            final float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+            final float x = Math.abs(hatX) > 0.5f ? hatX : event.getAxisValue(MotionEvent.AXIS_X);
+            final float y = Math.abs(hatY) > 0.5f ? hatY : event.getAxisValue(MotionEvent.AXIS_Y);
+            stickInput = (x < -0.5f ? LEFT : x > 0.5f ? RIGHT : 0) |
+                         (y < -0.5f ? UP : y > 0.5f ? DOWN : 0);
+            updateInput();
+            return true;
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    @Override public void onWindowFocusChanged(boolean active) {
+        super.onWindowFocusChanged(active);
+        if (!active) resetInput();
     }
 
     private void runNativeSample(String sample) {
@@ -322,8 +366,7 @@ public final class MainActivity extends Activity {
         String session = UUID.randomUUID().toString();
         AtomicBoolean cancellation = new AtomicBoolean();
         stop = cancellation;
-        display.setImageDrawable(null);
-        display.setVisibility(View.GONE);
+        display.clearFrame();
         nativeOutcome.setVisibility(View.VISIBLE);
         nativeOutcome.setText("正在运行样本…");
         submit(() -> {
@@ -348,7 +391,8 @@ public final class MainActivity extends Activity {
     }
 
     private void publishNativeResult(String session, NativeRuntime.Result result, String mediaStatus) {
-        String exit = (result.nativeArm64 ? "arm64-native:" : "cpp-interpreter:") + result.code;
+        String engine = result.compatibilityMode ? "arm64-compat" : result.nativeArm64 ? "arm64-native" : "cpp-interpreter";
+        String exit = engine + ":" + result.code;
         String debug = result.debugOutput;
         String summary = debug.isEmpty() ? "未收到客体调试输出" : "客体调试输出\n" + debug;
         String events = debug.isEmpty() ? "" : eventLine("guest_debug", session, debug);
@@ -372,8 +416,7 @@ public final class MainActivity extends Activity {
         Bitmap frame = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888);
         runOnUiThread(() -> {
             if (closed) return;
-            display.setImageBitmap(frame);
-            display.setVisibility(View.VISIBLE);
+            display.showFrame(frame);
         });
         event("frame", session, width + "x" + height);
     }
@@ -432,7 +475,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
-        if (mediaPreview && stop != null) stop.set(true);
+        resetInput();
+        if (operationInProgress && stop != null) stop.set(true);
         super.onPause();
     }
 

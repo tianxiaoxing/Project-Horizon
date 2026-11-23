@@ -22,6 +22,8 @@ public:
 
 class IpcSession {
 public:
+    explicit IpcSession(bool trace = false) : trace_(trace) {}
+    const std::string& last_request() const { return last_request_; }
     static constexpr unsigned page_size = 0x1000;
     uint32_t connect(std::string_view port, uint64_t& out_handle);
     uint32_t close(uint64_t handle);
@@ -30,7 +32,8 @@ public:
     uint32_t send(uint64_t handle, uint8_t* buffer, size_t size, IpcPort& port);
 
 private:
-    enum class Endpoint { closed, sm, set, audio_manager, audio_out, audio_event, fs };
+    enum class Endpoint { closed, sm, set, audio_manager, audio_out, audio_event, fs,
+                          time, system_clock, steady_clock, timezone };
     struct AudioBuffer { uint64_t tag = 0; uint64_t end_frame = 0; };
     struct AudioStream {
         bool started = false;
@@ -42,8 +45,17 @@ private:
         void update(uint64_t played);
         void detach();
     };
-    enum class FsKind { closed, proxy, filesystem, file };
-    struct FsObject { FsKind kind = FsKind::closed; Volume::Node* node = nullptr; uint32_t mode = 0; };
+    enum class FsKind { closed, proxy, filesystem, file, directory };
+    struct FsObject {
+        FsKind kind;
+        Volume::Node* node;
+        uint32_t mode;
+        std::vector<Volume::DirectoryEntry> children;
+        size_t cursor = 0;
+
+        FsObject(FsKind type = FsKind::closed, Volume::Node* target = nullptr, uint32_t access = 0)
+            : kind(type), node(target), mode(access) {}
+    };
     struct FsDomain {
         std::array<FsObject, 32> objects{};
         size_t allocated = 1;
@@ -56,10 +68,13 @@ private:
         std::shared_ptr<AudioStream> audio;
         std::shared_ptr<FsDomain> fs;
     };
-    std::array<Entry, 16> handles_{};
+    std::array<Entry, 32> handles_{};
     Volume volume_;
+    bool trace_;
+    std::string last_request_;
     unsigned allocated_ = 0;
 
+    bool fs_node_open(const Volume::Node* node) const;
     uint32_t send_fs(Entry& entry, uint8_t* page, size_t size, IpcPort& port);
     Entry* lookup(uint64_t handle);
     uint32_t open(Endpoint endpoint, uint64_t& out_handle);

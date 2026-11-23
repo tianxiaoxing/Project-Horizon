@@ -1,6 +1,8 @@
+param([switch]$CompatibilityApk)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-$build = Join-Path $root 'work/android-build'
+$buildName = if ($CompatibilityApk) { 'android-compat-build' } else { 'android-build' }
+$build = Join-Path $root "work/$buildName"
 $tools = Join-Path $root 'work/android-tools'
 $javaBin = Join-Path $tools 'jdk/jdk-17.0.20.1+1/bin'
 $androidJar = Join-Path $tools 'platforms/android-36/android.jar'
@@ -8,7 +10,7 @@ $bt = Join-Path $tools 'build-tools/android-16'
 $work = (New-Item -ItemType Directory -Force (Join-Path $build 'instrumentation')).FullName
 $classes = (New-Item -ItemType Directory -Force "$work/classes").FullName
 $targetClasses = Join-Path $build 'classes.jar'
-$key = Join-Path $build 'hnr-debug.p12'
+$key = Join-Path $root 'work/android-build/hnr-debug.p12'
 $env:TEMP = $env:TMP = (New-Item -ItemType Directory -Force "$work/tmp").FullName
 foreach ($file in @($targetClasses,$key)) { if (!(Test-Path -LiteralPath $file)) { throw 'Build HNR before compiling its emulator runner' } }
 
@@ -30,7 +32,17 @@ Run "$javaBin/javac.exe" @('-encoding','UTF-8','--release','11','-classpath',"$a
 Run "$javaBin/jar.exe" @('--create','--file',"$work/classes.jar",'-C',$classes,'.')
 Run "$javaBin/java.exe" @('-cp',"$bt/lib/d8.jar",'com.android.tools.r8.D8','--min-api','26','--lib',$androidJar,
     '--classpath',$targetClasses,'--output',$work,"$work/classes.jar")
-Run "$bt/aapt2.exe" @('link','-o',"$work/unsigned.apk",'-I',$androidJar,'--manifest',"$work/AndroidManifest.xml")
+$link = @('link','-o',"$work/unsigned.apk",'-I',$androidJar,'--manifest',"$work/AndroidManifest.xml")
+if ($CompatibilityApk) {
+    $assets = (New-Item -ItemType Directory -Force "$work/assets").FullName
+    $hbmenu = Join-Path $root 'work/homebrew-upstream/upstream-hbmenu/hbmenu.nro'
+    if ((Get-FileHash -LiteralPath $hbmenu).Hash -ne '6CF6D130515723EBE0041C2479420CAF9726895087439FF7B2E528C2ED39C100') {
+        throw 'Upstream fixture checksum mismatch'
+    }
+    Copy-Item -LiteralPath $hbmenu -Destination "$assets/hbmenu.nro"
+    $link += @('-A',$assets)
+}
+Run "$bt/aapt2.exe" $link
 Push-Location $work
 try { Run "$javaBin/jar.exe" @('--update','--file','unsigned.apk','classes.dex') }
 finally { Pop-Location }

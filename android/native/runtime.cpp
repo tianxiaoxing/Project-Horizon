@@ -2,10 +2,15 @@
 #include "runtime.hpp"
 #include "hipc.hpp"
 #include "relocate.hpp"
+#if defined(HNR_ENABLE_COMPAT_CPU)
+#include "compat_cpu.hpp"
+#endif
 #include <algorithm>
 #include <array>
 #include <cstring>
 #include <new>
+#include <random>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 #if defined(__aarch64__) && defined(__linux__)
@@ -40,7 +45,16 @@ constexpr size_t kStackSize = 0x4000;
 constexpr uint64_t kGuestHeap = kGuestBase + 0x02000000;
 constexpr size_t kHeapUnit = 0x200000;
 constexpr size_t kHeapMax = 0x1000000;
+constexpr uint64_t kAddressSpaceStart = 0x08000000;
+constexpr uint64_t kAddressSpaceEnd = 0x8000000000;
+constexpr uint64_t kAliasStart = 0x7200000000;
+constexpr uint64_t kAliasSize = 0x04000000;
+#if defined(HNR_ENABLE_COMPAT_CPU)
+constexpr uint64_t kCompatReturn = kGuestHeap + kHeapMax + kGuestPage;
+#endif
+constexpr size_t page_align(size_t size) { return (size + kGuestPage - 1) & ~(kGuestPage - 1); }
 constexpr uint32_t kCurrentThread = 0xffff8000;
+constexpr uint32_t kMainThreadHandle = 0x80;
 constexpr uint32_t kCurrentProcess = 0xffff8001;
 constexpr char kGuestArgv[] = "hnr:/program.nro";
 constexpr char kLoaderInfo[] = "HNR Homebrew loader";
@@ -51,14 +65,22 @@ constexpr uint32_t kModMagic = 0x30444f4d;
 
 enum class Svc : uint16_t {
     set_heap_size = 1,
+    set_memory_permission = 2,
+    set_memory_attribute = 3,
+    query_memory = 6,
     exit_process = 7,
     sleep_thread = 0x0b,
+    thread_priority = 0x0c,
+    processor_number = 0x10,
     close_handle = 0x16,
     reset_signal = 0x17,
     wait_synchronization = 0x18,
     connect_named_port = 0x1f,
     send_with_tls = 0x21,
     send_with_user_buffer = 0x22,
+    process_id = 0x24,
+    thread_id = 0x25,
+    break_process = 0x26,
     output_debug_string = 0x27,
     get_info = 0x29,
     hnr_frame = 0x7f02,
@@ -67,7 +89,7 @@ enum class Svc : uint16_t {
 };
 struct Layout {
     size_t entry = 0, text_end = 0, ro_begin = 0, ro_end = 0,
-        data_begin = 0, memory_end = 0, mod0 = 0;
+        data_begin = 0, memory_end = 0, mod0 = 0, file_size = 0;
 };
 enum class Kind { alu, address, memory, stack, tls, service, branch, call, conditional, branch_register };
 struct Instruction {
@@ -79,17 +101,32 @@ struct Block { std::vector<uint32_t> instructions; };
 
 class GuestMemory {
 public:
-    GuestMemory(const uint8_t* image, size_t size, const Layout& layout)
-        : image_(image), layout_(layout), data_(layout.memory_end - layout.data_begin) {
-        std::copy(image + layout.data_begin, image + size, data_.begin());
+    GuestMemory(const uint8_t* image, const Layout& layout, bool portable)
+        : image_(image), layout_(layout), portable_(portable),
+          data_((portable ? page_align(layout.memory_end) : layout.memory_end) - layout.data_begin),
+          heap_(portable ? kHeapMax : 0) {
+        std::copy(image + layout.data_begin, image + layout.file_size, data_.begin());
+#if defined(HNR_ENABLE_COMPAT_CPU)
+        if (portable_) {
+            protections_.resize(page_align(layout.memory_end) / kGuestPage);
+            permission_locks_.resize(protections_.size());
+            for (size_t i = 0; i < protections_.size(); ++i) protections_[i] = maximum_permission(i);
+        }
+#endif
     }
 
     const uint8_t* read(uint64_t address, size_t count) const {
+#if defined(HNR_ENABLE_COMPAT_CPU)
+        if (!permits(address, count, cpu_read)) return nullptr;
+#endif
         const auto ro = kGuestBase + layout_.ro_begin;
         if (covers(address, count, ro, layout_.ro_end - layout_.ro_begin)) {
             return image_ + (address - kGuestBase);
         }
-        if (covers(address, count, kGuestConfig, config_.size())) {
+        if (portable_ && covers(address, count, kGuestBase, layout_.ro_begin)) {
+            return image_ + (address - kGuestBase);
+        }
+        if (covers(address, count, kGuestConfig, portable_ ? kGuestPage : kConfigSize)) {
             return config_.data() + (address - kGuestConfig);
         }
         return writable(address, count);
@@ -102,7 +139,7 @@ public:
         constexpr size_t info_offset = argv_offset + sizeof(kGuestArgv);
         constexpr uint64_t no_applet = UINT64_MAX - 1;
         const Entry entries[] = {
-            {ConfigKey::main_thread, kCurrentThread, 0},
+            {ConfigKey::main_thread, portable_ ? kMainThreadHandle : kCurrentThread, 0},
             {ConfigKey::process, kCurrentProcess, 0},
             {ConfigKey::argv, 0, kGuestConfig + argv_offset},
             {ConfigKey::syscall_hints, syscall_hints, 0},
@@ -122,7 +159,12 @@ public:
         std::copy_n(kLoaderInfo, sizeof(kLoaderInfo), config_.begin() + info_offset);
     }
 
-    uint8_t* write(uint64_t address, size_t count) { return writable(address, count); }
+    uint8_t* write(uint64_t address, size_t count) {
+#if defined(HNR_ENABLE_COMPAT_CPU)
+        if (!permits(address, count, cpu_write)) return nullptr;
+#endif
+        return writable(address, count);
+    }
 
     void apply(const RelativeFixup& fixup) {
         auto* bytes = data_.data() + (fixup.destination - layout_.data_begin);
@@ -133,15 +175,123 @@ public:
     uint32_t resize_heap(uint64_t size) {
         if ((size & (kHeapUnit - 1)) != 0) return kernel_result(101);
         if (size > kHeapMax) return kernel_result(104);
-        try {
-            heap_.resize(static_cast<size_t>(size));
-        } catch (const std::bad_alloc&) {
-            return kernel_result(104);
+        if (portable_) {
+            if (size > heap_size_) std::fill(heap_.begin() + heap_size_, heap_.begin() + size, uint8_t{0});
+        } else {
+            try {
+                heap_.resize(static_cast<size_t>(size));
+            } catch (const std::bad_alloc&) {
+                return kernel_result(104);
+            }
         }
+        heap_size_ = static_cast<size_t>(size);
         return 0;
     }
 
-    size_t used_memory() const { return layout_.memory_end + kStackSize + kTlsSize + kConfigSize + heap_.size(); }
+    size_t heap_size() const { return heap_size_; }
+
+    void query(uint64_t address, uint8_t* out) const {
+        struct Region { uint64_t base, size; uint32_t type, access; };
+        const Region regions[] = {
+            {kGuestBase, layout_.ro_begin, 3, 5},
+            {kGuestBase + layout_.ro_begin, layout_.ro_end - layout_.ro_begin, 3, 1},
+            {kGuestBase + layout_.data_begin, data_.size(), 4, 3},
+            {kGuestTls, kGuestPage, 12, 3},
+            {kGuestConfig, kGuestPage, 5, 1},
+            {kGuestStack, kStackSize, 11, 3},
+            {kGuestHeap, heap_size_, 5, 3}
+        };
+        Region found{0, kAddressSpaceEnd, 0, 0};
+        uint32_t attributes = 0;
+        for (const auto& region : regions) {
+            if (address >= region.base && address - region.base < region.size) {
+                found = region;
+#if defined(HNR_ENABLE_COMPAT_CPU)
+                if (portable_ && address - kGuestBase < data_.size() + layout_.data_begin) {
+                    const size_t page = (address - kGuestBase) / kGuestPage;
+                    const size_t first = (region.base - kGuestBase) / kGuestPage;
+                    const size_t last = first + region.size / kGuestPage;
+                    size_t start = page, end = page + 1;
+                    const auto permission = protections_[page];
+                    const auto locked = permission_locks_[page];
+                    const auto same = [&](size_t i) {
+                        return protections_[i] == permission && permission_locks_[i] == locked;
+                    };
+                    while (start > first && same(start - 1)) --start;
+                    while (end < last && same(end)) ++end;
+                    if (locked) attributes = 16;
+                    found = {kGuestBase + start * kGuestPage, (end - start) * kGuestPage, region.type, permission};
+                }
+#endif
+                break;
+            }
+            if (region.base > address) {
+                found.size = region.base - found.base;
+                break;
+            }
+            found.base = region.base + region.size;
+            found.size = kAddressSpaceEnd - found.base;
+        }
+        if (address >= kAddressSpaceEnd) found = {kAddressSpaceEnd, UINT64_MAX - kAddressSpaceEnd + 1, 0x10, 0};
+        std::fill_n(out, 40, uint8_t{0});
+        const auto put = [out](size_t offset, uint64_t value, unsigned bytes) {
+            for (unsigned i = 0; i < bytes; ++i) out[offset + i] = static_cast<uint8_t>(value >> (i * 8));
+        };
+        put(0, found.base, 8);
+        put(8, found.size, 8);
+        put(16, found.type, 4);
+        put(20, attributes, 4);
+        put(24, found.access, 4);
+    }
+
+#if defined(HNR_ENABLE_COMPAT_CPU)
+    uint32_t protect(uint64_t address, uint64_t size, uint64_t permission) {
+        if (!portable_) return kernel_result(33);
+        if (size == 0 || ((address | size) & (kGuestPage - 1))) return kernel_result(101);
+        if (address < kGuestBase || address - kGuestBase >= protections_.size() * kGuestPage ||
+            size > protections_.size() * kGuestPage - (address - kGuestBase)) return kernel_result(102);
+        if (permission != 0 && permission != 1 && permission != 3 && permission != 5) return kernel_result(108);
+        const size_t first = (address - kGuestBase) / kGuestPage;
+        const size_t end = first + size / kGuestPage;
+        for (size_t i = first; i < end; ++i) {
+            if ((permission & ~maximum_permission(i)) != 0 ||
+                (permission_locks_[i] && permission != protections_[i])) return kernel_result(108);
+        }
+        std::fill(protections_.begin() + first, protections_.begin() + end, static_cast<uint8_t>(permission));
+        pending_protection_ = CpuProtection{address, static_cast<size_t>(size), static_cast<unsigned>(permission)};
+        return 0;
+    }
+
+    uint32_t lock_permissions(uint64_t address, uint64_t size, uint64_t mask, uint64_t value) {
+        if (!portable_) return kernel_result(33);
+        if (mask != 16 || value != 16) return kernel_result(116);
+        if (size == 0 || ((address | size) & (kGuestPage - 1))) return kernel_result(101);
+        if (address < kGuestBase || address - kGuestBase >= protections_.size() * kGuestPage ||
+            size > protections_.size() * kGuestPage - (address - kGuestBase)) return kernel_result(102);
+        const size_t first = (address - kGuestBase) / kGuestPage;
+        std::fill_n(permission_locks_.begin() + first, size / kGuestPage, uint8_t{1});
+        return 0;
+    }
+
+    std::optional<CpuProtection> take_protection() {
+        return std::exchange(pending_protection_, std::nullopt);
+    }
+
+    std::vector<CpuRegion> cpu_regions() {
+        return {
+            {kGuestBase, layout_.ro_begin, cpu_read | cpu_execute, image_},
+            {kGuestBase + layout_.ro_begin, layout_.ro_end - layout_.ro_begin, cpu_read, image_ + layout_.ro_begin},
+            {kGuestBase + layout_.data_begin, data_.size(), cpu_read | cpu_write, nullptr, data_.data()},
+            {kGuestTls, kGuestPage, cpu_read | cpu_write, nullptr, tls_.data()},
+            {kGuestConfig, kGuestPage, cpu_read, nullptr, config_.data()},
+            {kGuestStack, kStackSize, cpu_read | cpu_write, nullptr, stack_.data()},
+            {kGuestHeap, heap_.size(), 0, nullptr, heap_.data()},
+            {kCompatReturn, kGuestPage, cpu_read | cpu_execute}
+        };
+    }
+#endif
+
+    size_t used_memory() const { return layout_.memory_end + kStackSize + kTlsSize + kConfigSize + heap_size_; }
     size_t total_memory() const { return layout_.memory_end + kStackSize + kTlsSize + kConfigSize + kHeapMax + kHeapUnit; }
 
 private:
@@ -159,9 +309,9 @@ private:
     static auto locate(Self& self, uint64_t address, size_t count) -> decltype(self.data_.data()) {
         const auto data_start = kGuestBase + self.layout_.data_begin;
         if (covers(address, count, data_start, self.data_.size())) return self.data_.data() + (address - data_start);
-        if (covers(address, count, kGuestTls, self.tls_.size())) return self.tls_.data() + (address - kGuestTls);
+        if (covers(address, count, kGuestTls, self.portable_ ? kGuestPage : kTlsSize)) return self.tls_.data() + (address - kGuestTls);
         if (covers(address, count, kGuestStack, self.stack_.size())) return self.stack_.data() + (address - kGuestStack);
-        if (covers(address, count, kGuestHeap, self.heap_.size())) return self.heap_.data() + (address - kGuestHeap);
+        if (covers(address, count, kGuestHeap, self.heap_size_)) return self.heap_.data() + (address - kGuestHeap);
         return nullptr;
     }
 
@@ -169,9 +319,34 @@ private:
     uint8_t* writable(uint64_t address, size_t count) { return locate(*this, address, count); }
     const uint8_t* image_;
     Layout layout_;
+    bool portable_;
+    size_t heap_size_ = 0;
     std::vector<uint8_t> data_, heap_;
-    std::array<uint8_t, kTlsSize> tls_{};
-    std::array<uint8_t, kConfigSize> config_{};
+#if defined(HNR_ENABLE_COMPAT_CPU)
+    std::vector<uint8_t> protections_, permission_locks_;
+    std::optional<CpuProtection> pending_protection_;
+
+    unsigned maximum_permission(size_t page) const {
+        const size_t offset = page * kGuestPage;
+        if (offset < layout_.ro_begin) return cpu_read | cpu_execute;
+        if (offset < layout_.data_begin) return cpu_read;
+        return cpu_read | cpu_write;
+    }
+
+    bool permits(uint64_t address, size_t count, unsigned permission) const {
+        if (!portable_ || address - kGuestBase >= protections_.size() * kGuestPage) return true;
+        const size_t offset = address - kGuestBase;
+        if (count > protections_.size() * kGuestPage - offset) return false;
+        const size_t first = offset / kGuestPage;
+        const size_t last = (offset + (count ? count - 1 : 0)) / kGuestPage;
+        for (size_t i = first; i <= last; ++i) {
+            if ((protections_[i] & permission) == 0) return false;
+        }
+        return true;
+    }
+#endif
+    alignas(kGuestPage) std::array<uint8_t, kGuestPage> tls_{};
+    alignas(kGuestPage) std::array<uint8_t, kGuestPage> config_{};
     std::array<uint8_t, kStackSize> stack_{};
 };
 class RuntimeIpcPort final : public IpcPort {
@@ -234,8 +409,16 @@ bool is_svc(uint32_t code) { return (code & 0xffe0001f) == 0xd4000001; }
 bool supported_service(Svc service) {
     switch (service) {
         case Svc::set_heap_size:
+        case Svc::set_memory_permission:
+        case Svc::set_memory_attribute:
+        case Svc::query_memory:
         case Svc::exit_process:
         case Svc::sleep_thread:
+        case Svc::thread_priority:
+        case Svc::processor_number:
+        case Svc::process_id:
+        case Svc::thread_id:
+        case Svc::break_process:
         case Svc::close_handle:
         case Svc::reset_signal:
         case Svc::wait_synchronization:
@@ -267,16 +450,30 @@ bool allowed_alu(uint32_t code) {
     return is_add(code) || is_sub(code) || is_ubfm(code);
 }
 
-Fault read_layout(const uint8_t* image, size_t size, Layout& layout) {
+bool valid_assets(const uint8_t* base, size_t size) {
+    constexpr size_t header_size = 56;
+    if (size < header_size || word(base, 0) != 0x54455341 || word(base, 4) != 0) return false;
+    for (size_t i = 8; i < header_size; i += 16) {
+        const uint64_t offset = word(base, i) | (uint64_t(word(base, i + 4)) << 32);
+        const uint64_t length = word(base, i + 8) | (uint64_t(word(base, i + 12)) << 32);
+        if (length && (offset < header_size || offset > size || length > size - offset)) return false;
+    }
+    return true;
+}
+
+Fault read_layout(const uint8_t* image, size_t size, Layout& layout, bool portable = false) {
     if (!image || size < kHeaderSize || size > kMaxImage ||
-        word(image, 0x10) != kNroMagic || word(image, 0x14) != 0 ||
-        word(image, 0x18) != size || word(image, 0x1c) != 0) return Fault::image;
+        word(image, 0x10) != kNroMagic || word(image, 0x14) != 0 || word(image, 0x1c) != 0) return Fault::image;
+    const size_t file_size = word(image, 0x18);
+    if (file_size < kHeaderSize || file_size > size ||
+        (file_size != size && (!portable || !valid_assets(image + file_size, size - file_size)))) return Fault::image;
+    layout.file_size = file_size;
     size_t end = 0;
     for (size_t field = 0x20; field < 0x38; field += 8) {
         size_t begin = word(image, field);
         size_t length = word(image, field + 4);
         if (begin != end || length == 0 || ((begin | length) & (kGuestPage - 1)) ||
-            length > size - begin) return Fault::segment;
+            length > file_size - begin) return Fault::segment;
         end = begin + length;
         if (field == 0x20) layout.text_end = end;
         if (field == 0x28) {
@@ -286,7 +483,7 @@ Fault read_layout(const uint8_t* image, size_t size, Layout& layout) {
         if (field == 0x30) layout.data_begin = begin;
     }
     const size_t bss = word(image, 0x38);
-    if (end != size || bss > kMaxImage - end) return Fault::segment;
+    if (end != file_size || bss > kMaxImage - end) return Fault::segment;
     layout.memory_end = end + bss;
     const size_t mod0 = word(image, 4);
     if (mod0 < kHeaderSize || (mod0 & 3) || mod0 >= layout.ro_end) return Fault::mod0;
@@ -297,6 +494,9 @@ Fault read_layout(const uint8_t* image, size_t size, Layout& layout) {
     const uint32_t branch = word(image, 0);
     if ((branch & 0xfe000000) != 0x14000000) return Fault::entry;
     layout.entry = size_t(branch & 0x01ffffff) * 4;
+    if (portable) {
+        return layout.entry >= kHeaderSize && layout.entry < layout.text_end ? Fault::none : Fault::entry;
+    }
     if (mod0 < layout.text_end) {
         layout.text_end = mod0;
     } else {
@@ -544,18 +744,40 @@ void get_info(const GuestMemory& memory, Registers& regs) {
         regs[0] = kernel_result(114);
         return;
     }
+    if (type == 11 && regs[3] < 4) {
+        try {
+            std::random_device source;
+            regs[1] = (uint64_t(source()) << 32) | source();
+            regs[0] = 0;
+        } catch (const std::runtime_error&) {
+            regs[0] = kernel_result(125);
+        }
+        return;
+    }
     if (regs[3] != 0) {
         regs[0] = kernel_result(120);
         return;
     }
     regs[0] = 0;
     switch (type) {
+        case 0: regs[1] = 1; break;
+        case 1: regs[1] = uint64_t{1} << 44; break;
+        case 2: regs[1] = kAliasStart; break;
+        case 3: regs[1] = kAliasSize; break;
         case 4: regs[1] = kGuestHeap; break;
         case 5: regs[1] = kHeapMax; break;
         case 6: regs[1] = memory.total_memory(); break;
         case 7: regs[1] = memory.used_memory(); break;
+        case 8: break; // The guest is not being debugged.
+        case 12: regs[1] = kAddressSpaceStart; break;
+        case 13: regs[1] = kAddressSpaceEnd - kAddressSpaceStart; break;
         case 14: regs[1] = kGuestStack; break;
         case 15: regs[1] = kStackSize; break;
+        case 21: regs[1] = memory.total_memory(); break;
+        case 22: regs[1] = memory.used_memory(); break;
+        case 23: // This runtime enters homebrew without an applet.
+        case 24: // No additional guest threads are available.
+        case 28: break;
         default: regs[0] = kernel_result(120); break;
     }
 }
@@ -579,6 +801,7 @@ const char* fault_name(Fault fault) {
         case Fault::relocation: return "NATIVE_NRO_RELOCATION";
         case Fault::stopped: return "STOPPED";
         case Fault::pacing: return "NATIVE_PACING_LIMIT";
+        case Fault::guest_break: return "NATIVE_GUEST_BREAK";
     }
     return "NATIVE_FAULT";
 }
@@ -602,18 +825,33 @@ Fault inspect_nro(const uint8_t* image, size_t size) {
     return prepare_nro(image, size, layout, program, fixups);
 }
 
+Fault inspect_compat_nro(const uint8_t* image, size_t size) {
+#if defined(HNR_ENABLE_COMPAT_CPU)
+    Layout layout;
+    return read_layout(image, size, layout, true);
+#else
+    (void)image;
+    (void)size;
+    return Fault::instruction;
+#endif
+}
+
 Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& result,
               uint32_t buttons, SessionPort* port) {
     result = {};
     Layout layout;
     std::vector<Instruction> program;
     std::vector<RelativeFixup> fixups;
-    auto fault = prepare_nro(image, size, layout, program, fixups);
+    const bool portable = engine == Engine::compatibility;
+#if !defined(HNR_ENABLE_COMPAT_CPU)
+    if (portable) return Fault::instruction;
+#endif
+    auto fault = portable ? read_layout(image, size, layout, true) : prepare_nro(image, size, layout, program, fixups);
     if (fault != Fault::none) return fault;
-    GuestMemory memory(image, size, layout);
+    GuestMemory memory(image, layout, portable);
     memory.init_config(syscall_hints());
     for (const auto& fixup : fixups) memory.apply(fixup);
-    IpcSession ipc;
+    IpcSession ipc(portable);
     RuntimeIpcPort ipc_port(memory, port);
     Cpu cpu;
     auto& registers = cpu.regs;
@@ -631,6 +869,162 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
     size_t debug_calls = 0;
     size_t frames = 0;
     uint64_t paced = 0;
+    bool exited = false;
+    const auto dispatch = [&](unsigned number) -> Fault {
+        const auto svc = static_cast<Svc>(number);
+        if (!supported_service(svc)) return Fault::syscall;
+        switch (svc) {
+            case Svc::set_memory_permission:
+#if defined(HNR_ENABLE_COMPAT_CPU)
+                registers[0] = memory.protect(registers[0], registers[1], registers[2]);
+#else
+                registers[0] = kernel_result(33);
+#endif
+                break;
+            case Svc::set_memory_attribute:
+#if defined(HNR_ENABLE_COMPAT_CPU)
+                registers[0] = memory.lock_permissions(registers[0], registers[1], registers[2], registers[3]);
+#else
+                registers[0] = kernel_result(33);
+#endif
+                break;
+            case Svc::query_memory: {
+                auto* memory_info = memory.write(registers[0], 40);
+                if (!memory_info) {
+                    registers[0] = kernel_result(115);
+                } else {
+                    memory.query(registers[2], memory_info);
+                    registers[0] = 0;
+                    registers[1] = 0;
+                }
+                break;
+            }
+            case Svc::thread_priority:
+                registers[0] = (registers[1] == kCurrentThread || registers[1] == kMainThreadHandle) ? 0 : kernel_result(114);
+                registers[1] = registers[0] == 0 ? 44 : 0;
+                break;
+            case Svc::processor_number:
+                registers[0] = 0;
+                break;
+            case Svc::process_id:
+            case Svc::thread_id: {
+                const uint64_t handle = svc == Svc::process_id ? kCurrentProcess : kCurrentThread;
+                registers[0] = (registers[1] == handle || (svc == Svc::thread_id && registers[1] == kMainThreadHandle)) ? 0 : kernel_result(114);
+                registers[1] = registers[0] == 0 ? 1 : 0;
+                break;
+            }
+            case Svc::break_process:
+                if ((registers[0] & 0x80000000) == 0) {
+                    result.diagnostic = "Guest Break reason " + std::to_string(registers[0]);
+                    const auto* details = registers[2] == 4 ? memory.read(registers[1], 4) : nullptr;
+                    if (details) result.diagnostic += " / Horizon result " + std::to_string(word(details, 0));
+                    if (!ipc.last_request().empty()) result.diagnostic += " / last " + ipc.last_request();
+                    return Fault::guest_break;
+                }
+                break;
+
+            case Svc::set_heap_size:
+                registers[0] = memory.resize_heap(registers[1]);
+                registers[1] = registers[0] == 0 ? kGuestHeap : 0;
+                break;
+            case Svc::get_info:
+                get_info(memory, registers);
+                break;
+            case Svc::sleep_thread: {
+                const auto delay = registers[0];
+                if (delay > kPaceMax || delay > kPaceTotal - paced) return Fault::pacing;
+                paced += delay;
+                if (port) {
+                    if (port->stopped()) return Fault::stopped;
+                    port->pace(delay);
+                    if (port->stopped()) return Fault::stopped;
+                }
+                break;
+            }
+            case Svc::hnr_input:
+                registers[0] = (port ? port->input() : buttons) & kInputMask;
+                break;
+            case Svc::hnr_frame: {
+                constexpr size_t max_frame_bytes = 20 + 16 * 20;
+                const uint64_t count = registers[1];
+                if (frames == kFrameLimit) {
+                    registers[0] = kernel_result(125);
+                    break;
+                }
+                GraphicsFrame candidate;
+                if (count > max_frame_bytes || !parse_graphics_frame(
+                        memory.read(registers[0], static_cast<size_t>(count)),
+                        static_cast<size_t>(count), candidate)) {
+                    registers[0] = kernel_result(115);
+                    break;
+                }
+                if (port && port->stopped()) return Fault::stopped;
+                if (port && !port->present(candidate)) {
+                    registers[0] = kernel_result(125);
+                    break;
+                }
+                ++frames;
+                frame = std::move(candidate);
+                registers[0] = 0;
+                break;
+            }
+            case Svc::hnr_audio: {
+                const uint64_t count = registers[1];
+                PcmBlock pcm;
+                if (count > kAudioPacketMax || !parse_pcm(
+                        memory.read(registers[0], static_cast<size_t>(count)), static_cast<size_t>(count), pcm)) {
+                    registers[0] = kernel_result(115);
+                    break;
+                }
+                if (port && port->stopped()) return Fault::stopped;
+                uint64_t end_frame = 0;
+                registers[0] = ipc_port.audio(pcm, kPcmRate, 1, end_frame) ? 0 : kernel_result(125);
+                break;
+            }
+            case Svc::exit_process:
+                exited = true;
+                return finish();
+            case Svc::output_debug_string:
+                if (++debug_calls > kDebugCallLimit) return Fault::debug_quota;
+                fault = output_debug(memory, registers, output);
+                if (fault != Fault::none) return fault;
+                break;
+            case Svc::connect_named_port:
+                connect_named_port(memory, ipc, registers);
+                break;
+            case Svc::send_with_tls:
+                registers[0] = ipc.send(registers[0], memory.write(kGuestTls, kTlsMessageSize), kTlsMessageSize, ipc_port);
+                break;
+            case Svc::send_with_user_buffer:
+                send_request(memory, ipc, ipc_port, registers);
+                break;
+            case Svc::reset_signal:
+                registers[0] = ipc.reset_signal(registers[0], ipc_port);
+                break;
+            case Svc::wait_synchronization:
+                fault = wait_synchronization(memory, ipc, ipc_port, port, paced, registers);
+                if (fault != Fault::none) return fault;
+                break;
+            case Svc::close_handle:
+                registers[0] = ipc.close(registers[0]);
+                break;
+        }
+        return Fault::none;
+    };
+#if defined(HNR_ENABLE_COMPAT_CPU)
+    if (portable) {
+        CpuExecution execution{kGuestBase + layout.entry, kGuestStack + kStackSize, kGuestTls, kCompatReturn,
+                               kGuestHeap, registers, dispatch,
+                               [&] { return memory.heap_size(); },
+                               [&] { return memory.take_protection(); },
+                               [&] { return port && port->stopped(); },
+                               [&] { return exited; }, result.diagnostic};
+        fault = run_compat_cpu(memory.cpu_regions(), execution);
+        if (fault != Fault::none || exited) return fault;
+        return finish();
+    }
+#endif
+
     size_t steps = 0;
     size_t next_poll = 0;
     size_t pc = layout.entry;
@@ -704,92 +1098,8 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
                 break;
         }
 
-        switch (static_cast<Svc>((op.code >> 5) & 0xffff)) {
-            case Svc::set_heap_size:
-                registers[0] = memory.resize_heap(registers[1]);
-                registers[1] = registers[0] == 0 ? kGuestHeap : 0;
-                break;
-            case Svc::get_info:
-                get_info(memory, registers);
-                break;
-            case Svc::sleep_thread: {
-                const auto delay = registers[0];
-                if (delay > kPaceMax || delay > kPaceTotal - paced) return Fault::pacing;
-                paced += delay;
-                if (port) {
-                    if (port->stopped()) return Fault::stopped;
-                    port->pace(delay);
-                    if (port->stopped()) return Fault::stopped;
-                }
-                break;
-            }
-            case Svc::hnr_input:
-                registers[0] = (port ? port->input() : buttons) & kInputMask;
-                break;
-            case Svc::hnr_frame: {
-                constexpr size_t max_frame_bytes = 20 + 16 * 20;
-                const uint64_t count = registers[1];
-                if (frames == kFrameLimit) {
-                    registers[0] = kernel_result(125);
-                    break;
-                }
-                GraphicsFrame candidate;
-                if (count > max_frame_bytes || !parse_graphics_frame(
-                        memory.read(registers[0], static_cast<size_t>(count)),
-                        static_cast<size_t>(count), candidate)) {
-                    registers[0] = kernel_result(115);
-                    break;
-                }
-                if (port && port->stopped()) return Fault::stopped;
-                if (port && !port->present(candidate)) {
-                    registers[0] = kernel_result(125);
-                    break;
-                }
-                ++frames;
-                frame = std::move(candidate);
-                registers[0] = 0;
-                break;
-            }
-            case Svc::hnr_audio: {
-                const uint64_t count = registers[1];
-                PcmBlock pcm;
-                if (count > kAudioPacketMax || !parse_pcm(
-                        memory.read(registers[0], static_cast<size_t>(count)), static_cast<size_t>(count), pcm)) {
-                    registers[0] = kernel_result(115);
-                    break;
-                }
-                if (port && port->stopped()) return Fault::stopped;
-                uint64_t end_frame = 0;
-                registers[0] = ipc_port.audio(pcm, kPcmRate, 1, end_frame) ? 0 : kernel_result(125);
-                break;
-            }
-            case Svc::exit_process:
-                return finish();
-            case Svc::output_debug_string:
-                if (++debug_calls > kDebugCallLimit) return Fault::debug_quota;
-                fault = output_debug(memory, registers, output);
-                if (fault != Fault::none) return fault;
-                break;
-            case Svc::connect_named_port:
-                connect_named_port(memory, ipc, registers);
-                break;
-            case Svc::send_with_tls:
-                registers[0] = ipc.send(registers[0], memory.write(kGuestTls, kTlsMessageSize), kTlsMessageSize, ipc_port);
-                break;
-            case Svc::send_with_user_buffer:
-                send_request(memory, ipc, ipc_port, registers);
-                break;
-            case Svc::reset_signal:
-                registers[0] = ipc.reset_signal(registers[0], ipc_port);
-                break;
-            case Svc::wait_synchronization:
-                fault = wait_synchronization(memory, ipc, ipc_port, port, paced, registers);
-                if (fault != Fault::none) return fault;
-                break;
-            case Svc::close_handle:
-                registers[0] = ipc.close(registers[0]);
-                break;
-        }
+        fault = dispatch((op.code >> 5) & 0xffff);
+        if (fault != Fault::none || exited) return fault;
     }
     return Fault::budget;
 }

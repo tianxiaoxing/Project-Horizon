@@ -9,7 +9,7 @@ constexpr uint32_t kFrameWidthMax = 192;
 constexpr uint32_t kFrameHeightMax = 108;
 constexpr size_t kFramePixelsMax = kFrameWidthMax * kFrameHeightMax;
 constexpr unsigned kFrameMetadataInts = 3;
-constexpr uint32_t kInputMask = 3; // Left and right.
+constexpr uint32_t kInputMask = 0xfff; // Directions, face and shoulder buttons, Start and Select.
 
 struct Rectangle {
     uint32_t x, y, width, height, argb;

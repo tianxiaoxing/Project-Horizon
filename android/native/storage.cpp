@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
 #include "storage.hpp"
 #include <algorithm>
+#include <chrono>
 #include <utility>
 
 namespace hnr {
 namespace {
-constexpr uint32_t kVolumeMagic = 0x31464e48; // HNF1
-constexpr size_t kNodeLimit = 32;
-constexpr size_t kDataLimit = 256 * 1024;
+constexpr uint32_t kLegacyVolumeMagic = 0x31464e48; // HNF1
+constexpr uint32_t kVolumeMagic = 0x32464e48; // HNF2
+constexpr size_t kLegacyEntryHeader = 12;
+constexpr size_t kEntryHeader = 36;
 constexpr uint32_t kStorageError = fs_result(5305);
 constexpr uint32_t kNoSpace = fs_result(39);
 constexpr uint32_t kInvalidPath = fs_result(6005);
@@ -26,8 +28,22 @@ uint32_t read_word(const uint8_t* data) {
     return uint32_t(data[0]) | uint32_t(data[1]) << 8 | uint32_t(data[2]) << 16 | uint32_t(data[3]) << 24;
 }
 
+uint64_t read_double_word(const uint8_t* data) {
+    return uint64_t(read_word(data)) | uint64_t(read_word(data + 4)) << 32;
+}
+
+uint64_t seconds_since_epoch() {
+    using namespace std::chrono;
+    const auto now = duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
+    return now > 0 ? static_cast<uint64_t>(now) : 0;
+}
+
 void append_word(std::vector<uint8_t>& data, uint32_t value) {
     for (unsigned i = 0; i < 4; ++i) data.push_back(static_cast<uint8_t>(value >> (i * 8)));
+}
+void append_double_word(std::vector<uint8_t>& data, uint64_t value) {
+    append_word(data, static_cast<uint32_t>(value));
+    append_word(data, static_cast<uint32_t>(value >> 32));
 }
 }
 
@@ -49,24 +65,33 @@ bool Volume::valid_path(std::string_view path) {
 
 bool Volume::decode(const std::vector<uint8_t>& image, Entries& entries) {
     if (image.empty()) return true;
-    if (image.size() < 8 || image.size() > kVolumeImageLimit || read_word(image.data()) != kVolumeMagic) return false;
+    if (image.size() < 8 || image.size() > kVolumeImageLimit) return false;
+    const uint32_t magic = read_word(image.data());
+    if (magic != kVolumeMagic && magic != kLegacyVolumeMagic) return false;
+    const bool legacy = magic == kLegacyVolumeMagic;
     const size_t count = read_word(image.data() + 4);
-    if (count > kNodeLimit) return false;
+    if (count > kFsEntryLimit) return false;
+    const size_t header_size = legacy ? kLegacyEntryHeader : kEntryHeader;
     size_t offset = 8;
     size_t total_bytes = 0;
     for (size_t i = 0; i < count; ++i) {
-        if (image.size() - offset < 12) return false;
-        const uint32_t type = read_word(image.data() + offset);
-        const size_t path_size = read_word(image.data() + offset + 4);
-        const size_t data_size = read_word(image.data() + offset + 8);
-        offset += 12;
+        if (image.size() - offset < header_size) return false;
+        const auto* header = image.data() + offset;
+        const uint32_t type = read_word(header);
+        const size_t path_size = read_word(header + 4);
+        const size_t data_size = read_word(header + 8);
+        const uint64_t created = legacy ? 0 : read_double_word(header + 12);
+        const uint64_t modified = legacy ? 0 : read_double_word(header + 20);
+        const uint64_t accessed = legacy ? 0 : read_double_word(header + 28);
+        offset += header_size;
         if (type > 1 || (type == 1 && data_size != 0) || data_size > kFsFileLimit ||
-            data_size > kDataLimit - total_bytes ||
+            data_size > kFsDataLimit - total_bytes ||
             path_size > image.size() - offset || data_size > image.size() - offset - path_size) return false;
         const std::string_view path(reinterpret_cast<const char*>(image.data() + offset), path_size);
         if (!valid_path(path) || path == "/") return false;
         offset += path_size;
-        Node node{type == 1, {image.data() + offset, image.data() + offset + data_size}};
+        Node node{type == 1, {image.data() + offset, image.data() + offset + data_size},
+                  created, modified, accessed};
         if (!entries.emplace(std::string(path), std::move(node)).second) return false;
         offset += data_size;
         total_bytes += data_size;
@@ -100,6 +125,9 @@ uint32_t Volume::commit(VolumeStore& store) {
         append_word(image, item.second.directory ? 1 : 0);
         append_word(image, static_cast<uint32_t>(item.first.size()));
         append_word(image, static_cast<uint32_t>(item.second.data.size()));
+        append_double_word(image, item.second.created);
+        append_double_word(image, item.second.modified);
+        append_double_word(image, item.second.accessed);
         image.insert(image.end(), item.first.begin(), item.first.end());
         image.insert(image.end(), item.second.data.begin(), item.second.data.end());
     }
@@ -125,18 +153,70 @@ uint32_t Volume::create(std::string_view path, bool directory, uint64_t size) {
     if (find(path)) return fs_result(2);
     const auto* parent = find(parent_path(path));
     if (!parent || !parent->directory) return fs_result(1);
-    if (entries_.size() >= kNodeLimit || size > kFsFileLimit || size > kDataLimit - data_size()) return kNoSpace;
-    entries_.emplace(std::string(path), Node{directory, std::vector<uint8_t>(static_cast<size_t>(size))});
-    modified();
+    if (entries_.size() >= kFsEntryLimit || size > kFsFileLimit || size > free_space()) return kNoSpace;
+    const uint64_t now = seconds_since_epoch();
+    entries_.emplace(std::string(path), Node{directory, std::vector<uint8_t>(static_cast<size_t>(size)), now, now, now});
+    dirty_ = true;
     return 0;
 }
 
 uint32_t Volume::resize(Node& file, uint64_t size) {
-    if (size > kFsFileLimit || size > kDataLimit - data_size() + file.data.size()) return kNoSpace;
+    if (size > kFsFileLimit || size > free_space() + file.data.size()) return kNoSpace;
     if (file.data.size() != size) {
         file.data.resize(static_cast<size_t>(size));
-        modified();
+        modified(file);
     }
     return 0;
+}
+
+uint32_t Volume::remove(std::string_view path, bool directory) {
+    if (!valid_path(path) || path == "/") return kInvalidPath;
+    const auto found = entries_.find(path);
+    if (found == entries_.end() || found->second.directory != directory) return fs_result(1);
+    if (directory) {
+        const std::string prefix = std::string(path) + '/';
+        const auto child = entries_.lower_bound(prefix);
+        if (child != entries_.end() && child->first.compare(0, prefix.size(), prefix) == 0) return fs_result(8);
+    }
+    entries_.erase(found);
+    dirty_ = true;
+    return 0;
+}
+
+uint32_t Volume::rename_file(std::string_view path, std::string_view dest) {
+    if (!valid_path(path) || !valid_path(dest) || dest == "/") return kInvalidPath;
+    const auto found = entries_.find(path);
+    if (found == entries_.end() || found->second.directory) return fs_result(1);
+    if (path == dest) return 0;
+    if (find(dest)) return fs_result(2);
+    const auto* parent = find(parent_path(dest));
+    if (!parent || !parent->directory) return fs_result(1);
+    std::string key(dest);
+    auto handle = entries_.extract(found);
+    handle.key() = std::move(key);
+    entries_.insert(std::move(handle));
+    dirty_ = true;
+    return 0;
+}
+
+std::vector<Volume::DirectoryEntry> Volume::list(std::string_view path, uint32_t mode) const {
+    std::vector<DirectoryEntry> children;
+    for (const auto& item : entries_) {
+        const auto parent = parent_path(item.first);
+        if (parent != path || (mode & (item.second.directory ? 1u : 2u)) == 0) continue;
+        const auto name = std::string_view(item.first).substr(parent == "/" ? 1 : parent.size() + 1);
+        const size_t size = (mode & (1u << 31)) ? 0 : item.second.data.size();
+        children.push_back({std::string(name), item.second.directory, size});
+    }
+    return children;
+}
+
+void Volume::modified(Node& file) {
+    file.modified = seconds_since_epoch();
+    dirty_ = true;
+}
+
+void Volume::accessed(Node& file) {
+    file.accessed = seconds_since_epoch();
 }
 }

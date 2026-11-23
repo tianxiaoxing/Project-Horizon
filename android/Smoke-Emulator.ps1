@@ -1,4 +1,4 @@
-param([switch]$RuntimeOnly, [switch]$Full)
+param([switch]$RuntimeOnly, [switch]$Full, [switch]$CompatibilityProbe, [switch]$CompatibilityApk)
 $ErrorActionPreference = 'Stop'
 $hnrRoot = Split-Path $PSScriptRoot -Parent
 Push-Location $hnrRoot
@@ -59,9 +59,37 @@ try {
     RunAdb @('shell','getprop','ro.product.cpu.abi')
     RunAdb @('shell','input','keyevent','KEYCODE_WAKEUP')
     RunAdb @('shell','wm','dismiss-keyguard')
-    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-private-storage.apk")
+    $apk = if ($CompatibilityApk) { 'hnr-android-homebrew-compat.apk' } else { 'hnr-android-homebrew-foundation.apk' }
+    RunAdb @('install','-r',"$hnrRoot/outputs/$apk")
+    if ($CompatibilityProbe) {
+        $probeDir = "$hnrRoot/work/homebrew-upstream"
+        $remote = "/data/local/tmp/hnr-probe-$([guid]::NewGuid().ToString('N'))"
+        RunAdb @('shell','mkdir',$remote) | Out-Null
+        try {
+            RunAdb @('push',"$probeDir/engine-x86_64/hnr-compat-probe","$remote/probe")
+            RunAdb @('push',"$probeDir/engine-x86_64/libunicorn.so","$remote/libunicorn.so")
+            RunAdb @('push',"$hnrRoot/work/android-build/assets/native-storage.nro","$remote/storage.nro")
+            RunAdb @('push',"$probeDir/upstream-hbmenu/hbmenu.nro","$remote/hbmenu.nro")
+            RunAdb @('shell','chmod','700',"$remote/probe")
+            $control = @(RunAdb @('shell',"LD_LIBRARY_PATH=$remote","$remote/probe","$remote/storage.nro"))
+            $control
+            if (($control -join [char]10) -notmatch 'Compatibility exit 42: HNR save committed') {
+                throw 'Compatibility engine failed the working NRO control'
+            }
+            $upstream = & $adb -P 15039 -s $serial shell "LD_LIBRARY_PATH=$remote" "$remote/probe" "$remote/hbmenu.nro"
+            $status = $LASTEXITCODE
+            $upstream
+            if ($status -notin 0,10 -or ($upstream -join [char]10) -notmatch 'Compatibility (exit|stopped)') {
+                throw 'Upstream probe did not report a guest result'
+            }
+        } finally {
+            RunAdb @('shell','rm','-f',"$remote/probe","$remote/libunicorn.so","$remote/storage.nro","$remote/hbmenu.nro") | Out-Null
+            RunAdb @('shell','rmdir',$remote) | Out-Null
+        }
+    }
     if ($RuntimeOnly -or $Full) {
-        RunAdb @('install','-r',"$hnrRoot/work/android-build/instrumentation/hnr-smoke.apk")
+        $buildName = if ($CompatibilityApk) { 'android-compat-build' } else { 'android-build' }
+        RunAdb @('install','-r',"$hnrRoot/work/$buildName/instrumentation/hnr-smoke.apk")
         $integration = @(RunAdb @('shell','am','instrument','-w','-r','org.hnr.experimental.smoke/org.hnr.experimental.NativeIntegration'))
         $integration | Where-Object { $_ -notmatch '^INSTRUMENTATION_RESULT: frame_png=' }
         $text = $integration -join "`n"
@@ -78,6 +106,9 @@ try {
             $text -notmatch 'PASS native-audout-auto\.nro: 48 kHz stereo PCM via bundled and imported runs / AudioTrack played 2400 frames before event' -or
             $text -notmatch 'PASS native-storage\.nro: committed, reloaded, isolated by digest and refused damaged state' -or
             $text -notmatch 'INSTRUMENTATION_CODE: -1') { throw 'Android JNI integration verification failed' }
+        if ($CompatibilityApk -and $text -notmatch 'Upstream nx-hbmenu v3\.6\.1 compatibility (exit|stopped)') {
+            throw 'The unchanged upstream NRO did not reach the APK compatibility backend'
+        }
         $png = [regex]::Match($text,'(?m)^INSTRUMENTATION_RESULT: frame_png=([a-zA-Z0-9+/=]+)\s*$')
         if (!$png.Success) { throw 'Rendered Android frame missing from integration output' }
         [IO.File]::WriteAllBytes("$hnrRoot/outputs/hnr-vulkan-frame.png",[Convert]::FromBase64String($png.Groups[1].Value))
@@ -129,6 +160,14 @@ try {
     TapHnr "//*[@enabled='true' and @text='运行私有存档样本']"
     $storage = WaitHnrNode "//*[contains(@text,'HNR save restored') and contains(@text,'退出结果 cpp-interpreter:42')]"
     $storage.text
+    TapHnr "//*[@enabled='true' and @text='运行图形样本']"
+    $graphics = WaitHnrNode "//*[contains(@text,'HNR graphics submitted') and contains(@text,'退出结果 cpp-interpreter:42')]"
+    $graphics.text
+    $layers = RunAdb @('shell','dumpsys','SurfaceFlinger','--list')
+    if (($layers -join [char]10) -notmatch 'SurfaceView.*org\.hnr\.experimental') {
+        throw 'HNR did not create its guest SurfaceView layer'
+    }
+    'PASS: guest SurfaceView layer active.'
 } finally {
     if ($emuProcess) {
         & $adb -P 15039 -s $serial emu kill 2>$null

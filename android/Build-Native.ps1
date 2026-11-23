@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$BuildDir)
+param([Parameter(Mandatory)][string]$BuildDir, [switch]$Compatibility)
 $ErrorActionPreference = 'Stop'
 $hnrRoot = Split-Path $PSScriptRoot -Parent
 $toolDir = Join-Path $hnrRoot 'work/native-toolchain'
@@ -16,6 +16,7 @@ function RunNative($cmd, [string[]]$arguments) {
 foreach ($tool in @($cmake, $ninja, $toolchain, $readelf)) {
     if (!(Test-Path -LiteralPath $tool)) { throw "Missing pinned native tool: $tool" }
 }
+$engine = if ($Compatibility) { (Resolve-Path "$hnrRoot/work/homebrew-upstream").Path.Replace('\','/') } else { '' }
 $lib = (New-Item -ItemType Directory -Force (Join-Path $BuildDir 'lib')).FullName
 foreach ($abi in @('arm64-v8a', 'x86_64')) {
     $abiLib = (New-Item -ItemType Directory -Force (Join-Path $lib $abi)).FullName
@@ -23,7 +24,7 @@ foreach ($abi in @('arm64-v8a', 'x86_64')) {
     RunNative $cmake @('-G','Ninja','-S',"$PSScriptRoot/native",'-B',$cmakeBuild,
         "-DCMAKE_MAKE_PROGRAM=$ninja","-DCMAKE_TOOLCHAIN_FILE=$toolchain",
         "-DANDROID_ABI=$abi",'-DANDROID_PLATFORM=android-26','-DANDROID_STL=c++_static',
-        '-DCMAKE_BUILD_TYPE=Release',"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=$abiLib")
+        '-DCMAKE_BUILD_TYPE=Release',"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=$abiLib","-DHNR_UNICORN_ROOT=$engine")
     RunNative $cmake @('--build',$cmakeBuild)
     $headers = RunNative $readelf @('-lW',"$abiLib/libhnr_runtime.so")
     $loads = @($headers | Where-Object { $_ -match '^\s+LOAD\s' })
@@ -31,6 +32,15 @@ foreach ($abi in @('arm64-v8a', 'x86_64')) {
         throw "16 KiB ELF alignment check failed: $abi"
     }
     $headers | Select-String -Pattern '^\s+LOAD\s'
+    if ($Compatibility) {
+        $engineLibrary = "$engine/engine-$abi/libunicorn.so"
+        $engineHeaders = RunNative $readelf @('-lW',$engineLibrary)
+        $engineLoads = @($engineHeaders | Where-Object { $_ -match '^\s+LOAD\s' })
+        if (!$engineLoads.Count -or ($engineLoads | Where-Object { $_ -notmatch '\s0x4000\s*$' })) {
+            throw "Unicorn 16 KiB ELF alignment check failed: $abi"
+        }
+        RunNative (Join-Path $llvm 'llvm-strip.exe') @('--strip-debug','-o',"$abiLib/libunicorn.so",$engineLibrary)
+    }
 }
 
 $BuildDir = (Resolve-Path -LiteralPath $BuildDir).Path

@@ -1,9 +1,10 @@
-param([switch]$AssetsOnly)
+param([switch]$AssetsOnly, [switch]$Compatibility)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $toolsDir = Join-Path $root 'work/android-tools'
-$build = (New-Item -ItemType Directory -Force (Join-Path $root 'work/android-build')).FullName
-$output = Join-Path $root 'outputs/hnr-android-private-storage.apk'
+$buildName = if ($Compatibility) { 'android-compat-build' } else { 'android-build' }
+$build = (New-Item -ItemType Directory -Force (Join-Path $root "work/$buildName")).FullName
+$output = Join-Path $root $(if ($Compatibility) { 'outputs/hnr-android-homebrew-compat.apk' } else { 'outputs/hnr-android-homebrew-foundation.apk' })
 $lock = Get-Content (Join-Path $PSScriptRoot 'toolchain.lock.json') -Raw | ConvertFrom-Json
 foreach ($entry in @(@('jdk.zip', $lock.jdk.sha256), @('platform-36_r02.zip', $lock.platform.sha256), @('build-tools_r36_windows.zip', $lock.buildTools.sha256))) {
     if ((Get-FileHash (Join-Path $toolsDir $entry[0]) -Algorithm SHA256).Hash -ne $entry[1]) {
@@ -40,7 +41,11 @@ Run $java @('-cp',$testClasses,'org.hnr.experimental.SaveFixture',"$assets/exit4
 Run $java @('-cp',$testClasses,'org.hnr.experimental.FrameFixture',"$assets/exit42.nro","$assets/horizon-frame.nro")
 Run $java @('-cp',$testClasses,'org.hnr.experimental.CoreTest',"$assets/exit42.nro","$assets/exit7.nro")
 Run $java @('-cp',$testClasses,'org.hnr.experimental.MemoryTest',"$assets/exit42.nro","$assets/save42.nro","$assets/save7.nro")
-& (Join-Path $PSScriptRoot 'Build-Native.ps1') -BuildDir $build
+& (Join-Path $PSScriptRoot 'Build-Native.ps1') -BuildDir $build -Compatibility:$Compatibility
+if ($Compatibility) {
+    Copy-Item -LiteralPath "$root/work/homebrew-upstream/unicorn-2.1.4/COPYING" -Destination "$assets/unicorn-COPYING.txt"
+    Copy-Item -LiteralPath "$PSScriptRoot/COMPAT-NOTICE.txt" -Destination $assets
+}
 if ($AssetsOnly) { return }
 $kotlinDir = Join-Path $root 'work/native-toolchain/kotlinc'
 $kotlinArchive = Join-Path $root 'work/native-toolchain/kotlin-official.zip'
@@ -53,18 +58,24 @@ Run $javac @('-encoding','UTF-8','--release','11','-classpath',$jar,'-d',$classe
 Run $java @('-cp',"$kotlinDir/lib/*",'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
     '-kotlin-home',$kotlinDir,'-jvm-target','11','-classpath',"$classes;$jar",
     '-d',$classes,"$PSScriptRoot/kotlin/org/hnr/experimental/NativeRuntime.kt")
-Run $javac @('-encoding','UTF-8','--release','11','-classpath',"$classes;$jar;$stdlib",'-d',$classes,"$source/CatalogProgram.java","$source/MediaPlayback.java","$source/MainActivity.java")
+Run $javac @('-encoding','UTF-8','--release','11','-classpath',"$classes;$jar;$stdlib",'-d',$classes,"$source/CatalogProgram.java","$source/MediaPlayback.java","$source/GuestSurface.java","$source/MainActivity.java")
 Run "$env:JAVA_HOME/bin/jar.exe" @('--create','--file',"$build/classes.jar",'-C',$classes,'.')
 Run $java @('-cp',"$bt/lib/d8.jar",'com.android.tools.r8.D8','--min-api','26','--lib',$jar,'--output',$build,"$build/classes.jar",$stdlib)
 $manifest = [xml](Get-Content (Join-Path $PSScriptRoot 'AndroidManifest.xml') -Raw)
 $manifest.DocumentElement.SetAttribute('package', 'org.hnr.experimental')
+if ($Compatibility) {
+    $androidNs = 'http://schemas.android.com/apk/res/android'
+    $manifest.DocumentElement.SetAttribute('versionCode', $androidNs, '16')
+    $manifest.DocumentElement.SetAttribute('versionName', $androidNs, '0.15-homebrew-compat')
+}
 $manifest.Save("$build/AndroidManifest.xml")
 Run "$bt/aapt2.exe" @('link','-o',"$build/unsigned.apk",'-I',$jar,'--manifest',"$build/AndroidManifest.xml",'-A',$assets)
 Push-Location $build
 try { Run "$env:JAVA_HOME/bin/jar.exe" @('--update','--no-compress','--file','unsigned.apk','classes.dex','lib') }
 finally { Pop-Location }
 Run "$bt/zipalign.exe" @('-f','-P','16','4',"$build/unsigned.apk","$build/aligned.apk")
-$key = "$build/hnr-debug.p12"
+$key = "$root/work/android-build/hnr-debug.p12"
+New-Item -ItemType Directory -Force (Split-Path $key -Parent) | Out-Null
 if (!(Test-Path $key)) {
     Run "$env:JAVA_HOME/bin/keytool.exe" @('-genkeypair','-storetype','PKCS12','-keystore',$key,'-storepass','android','-keypass','android','-alias','hnr-local-debug','-dname','CN=HNR Local Debug','-keyalg','RSA','-keysize','2048','-validity','10000')
 }
