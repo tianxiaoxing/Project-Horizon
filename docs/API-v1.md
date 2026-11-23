@@ -1,0 +1,20 @@
+# HNR host contract v1 (draft, not Horizon integration)
+
+Implemented reference API: `IBackend.Query/Create`, immutable `ProgramDescriptor` (content SHA-256 identity), `Session.Run/Stop/Events`, typed `Fault.Code`, scoped in-memory `SaveStore`. Core has no Android UI imports. A session is single-use; recovery creates a new session. Stop is cooperative at instruction boundaries. Each interpreter has private registers and cloned image; execution is bounded to 100000 instructions. Only text is fetched. No guest load/store, host pointers or native dispatch exist.
+
+Wire adapter proposal (not implemented): JSON envelopes `{apiVersion:1, sessionId, sequence, kind, payload}`. Use an opaque program token derived by trusted import, never accept a caller-selected save scope in a guest-facing adapter. Report capabilities individually; unknown API versions and unsupported IPC return explicit `UNSUPPORTED` errors without fallback to Linux services. Current unsupported SVC faults the session; this is not complete Horizon Result ABI emulation.
+
+Future host interfaces, to implement behind v1 adapters:
+
+| Interface | Contract |
+|---|---|
+| SurfaceHost | attach(token,width,height,generation), detach; session-owned surface, no guest pointers |
+| InputHost | timestamped button/axis events, bounded queue, disconnect resets state |
+| AudioHost | negotiated PCM format, bounded buffers, stop drains/releases |
+| StorageHost | trusted program digest and user slot; atomic writes, quotas, no raw paths |
+| EventHost | monotonic sequence, bounded ring, privacy-filtered structured events |
+| BackendHost | capability query, import descriptor, create, stop, destroy; degrade explicitly |
+
+Surface, input, audio, persistent filesystem and IPC are proposals only. Current event list is bounded indirectly by the fixed lifecycle, not a production streaming logger. Current SaveStore is a trusted host API, not a security boundary against a malicious host caller.
+
+Migration deliverable is this contract only. A future Project Horizon adapter requires separate user approval. No reference, dependency, shared write location or code integration with that project exists.

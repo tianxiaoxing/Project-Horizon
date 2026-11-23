@@ -1,0 +1,6 @@
+work/
+outputs/*.dll
+outputs/*.zip
+.gradle/
+**/build/
+local.properties
