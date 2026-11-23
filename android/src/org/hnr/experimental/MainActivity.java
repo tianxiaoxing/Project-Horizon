@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
     private EditText save;
     private TextView log, nativeOutcome;
     private ImageView display;
-    private Button pick, samples, run, nativeSample, stopButton, read, write;
+    private Button pick, samples, run, nativeSample, ipcSample, stopButton, read, write;
     private AtomicBoolean stop;
     private boolean closed;
     private int totalImageBytes;
@@ -67,7 +67,8 @@ public final class MainActivity extends Activity {
         pick = button(column, "导入 NRO", view -> pickDocument());
         samples = button(column, "添加内置样本", view -> submit(this::addSamples));
         run = button(column, "运行所选程序", view -> runSelected());
-        nativeSample = button(column, "运行 JNI Homebrew 样本", view -> runNativeSample());
+        nativeSample = button(column, "运行 JNI Homebrew 样本", view -> runNativeSample(NativeRuntime.SAMPLE));
+        ipcSample = button(column, "运行 IPC 样本", view -> runNativeSample(NativeRuntime.IPC_SAMPLE));
         nativeOutcome = new TextView(this);
         nativeOutcome.setTextIsSelectable(true);
         nativeOutcome.setVisibility(View.GONE);
@@ -106,6 +107,7 @@ public final class MainActivity extends Activity {
         boolean selected = !active && !ids.isEmpty();
         run.setEnabled(selected);
         nativeSample.setEnabled(!active);
+        ipcSample.setEnabled(!active);
         read.setEnabled(selected);
         write.setEnabled(selected);
         stopButton.setEnabled(active && stop != null);
@@ -253,7 +255,7 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void runNativeSample() {
+    private void runNativeSample(String sample) {
         String session = UUID.randomUUID().toString();
         AtomicBoolean cancellation = new AtomicBoolean();
         stop = cancellation;
@@ -262,9 +264,9 @@ public final class MainActivity extends Activity {
         nativeOutcome.setVisibility(View.VISIBLE);
         nativeOutcome.setText("正在运行样本…");
         submit(() -> {
-            event("running", session, NativeRuntime.SAMPLE);
-            try (InputStream image = getAssets().open(NativeRuntime.SAMPLE)) {
-                NativeRuntime.Result result = NativeRuntime.runBundled(image, cancellation);
+            event("running", session, sample);
+            try (InputStream image = getAssets().open(sample)) {
+                NativeRuntime.Result result = NativeRuntime.runBundled(image, cancellation, sample);
                 String exit = (result.nativeArm64 ? "arm64-native:" : "cpp-interpreter:") + result.code;
                 String debug = result.debugOutput;
                 String summary = debug.isEmpty() ? "未收到客体调试输出" : "客体调试输出\n" + debug;

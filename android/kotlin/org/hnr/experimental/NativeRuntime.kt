@@ -6,10 +6,10 @@ import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** JNI entry for the bundled register-only homebrew. */
+/** JNI entry for the bundled homebrew samples. */
 object NativeRuntime {
     const val SAMPLE = "native-exit.nro"
-    private const val SAMPLE_SIZE = 0x3000
+    const val IPC_SAMPLE = "native-ipc.nro"
     private const val DEBUG_LIMIT = 1024
 
     private val available = try {
@@ -24,19 +24,24 @@ object NativeRuntime {
 
     @JvmStatic
     @Throws(IOException::class)
-    fun runBundled(source: InputStream, cancelled: AtomicBoolean): Result {
+    fun runBundled(source: InputStream, cancelled: AtomicBoolean, sample: String): Result {
         if (!available) throw RuntimeCore.Fault("NATIVE_LIBRARY_UNAVAILABLE")
-        val bytes = ByteArrayOutputStream(SAMPLE_SIZE)
+        val sampleSize = when (sample) {
+            SAMPLE -> 0x3000
+            IPC_SAMPLE -> 0x5000
+            else -> throw RuntimeCore.Fault("NATIVE_SAMPLE_UNKNOWN")
+        }
+        val bytes = ByteArrayOutputStream(sampleSize)
         val chunk = ByteArray(4096)
         while (true) {
             val count = source.read(chunk)
             if (count == -1) break
-            if (count == 0 || bytes.size() + count > SAMPLE_SIZE) {
+            if (count == 0 || bytes.size() + count > sampleSize) {
                 throw RuntimeCore.Fault("NATIVE_SAMPLE_SIZE")
             }
             bytes.write(chunk, 0, count)
         }
-        if (bytes.size() != SAMPLE_SIZE) throw RuntimeCore.Fault("NATIVE_SAMPLE_SIZE")
+        if (bytes.size() != sampleSize) throw RuntimeCore.Fault("NATIVE_SAMPLE_SIZE")
         if (cancelled.get()) throw RuntimeCore.Fault("STOPPED")
         val debug = ByteArray(DEBUG_LIMIT)
         val result = runNro(bytes.toByteArray(), debug)

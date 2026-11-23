@@ -33,9 +33,11 @@ foreach ($abi in @('arm64-v8a', 'x86_64')) {
     $headers | Select-String -Pattern '^\s+LOAD\s'
 }
 
-$guest = Join-Path $BuildDir 'native-exit.o'
-$sample = Join-Path $BuildDir 'assets/native-exit.nro'
-RunNative (Join-Path $llvm 'clang.exe') @('--target=aarch64-linux-android26','-c',
-    "$hnrRoot/samples/native-exit.nro.S",'-o',$guest)
-RunNative (Join-Path $llvm 'llvm-objcopy.exe') @('-O','binary','--only-section=.rodata.hnr_nro',$guest,$sample)
-Write-Output "NRO sample SHA256: $((Get-FileHash -LiteralPath $sample -Algorithm SHA256).Hash)"
+foreach ($name in @('native-exit', 'native-ipc')) {
+    $guest = Join-Path $BuildDir "$name.o"
+    $sample = Join-Path $BuildDir "assets/$name.nro"
+    RunNative (Join-Path $llvm 'clang.exe') @('--target=aarch64-linux-android26','-c',
+        "$hnrRoot/samples/$name.nro.S",'-o',$guest)
+    RunNative (Join-Path $llvm 'llvm-objcopy.exe') @('-O','binary','--only-section=.rodata.hnr_nro',$guest,$sample)
+    Write-Output "$name NRO SHA256: $((Get-FileHash -LiteralPath $sample -Algorithm SHA256).Hash)"
+}

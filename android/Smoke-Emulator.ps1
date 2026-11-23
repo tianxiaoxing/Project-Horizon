@@ -1,3 +1,4 @@
+param([switch]$RuntimeOnly)
 $ErrorActionPreference = 'Stop'
 $hnrRoot = Split-Path $PSScriptRoot -Parent
 Push-Location $hnrRoot
@@ -58,7 +59,17 @@ try {
     RunAdb @('shell','getprop','ro.product.cpu.abi')
     RunAdb @('shell','input','keyevent','KEYCODE_WAKEUP')
     RunAdb @('shell','wm','dismiss-keyguard')
-    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-horizon-svc-0.4.1.apk")
+    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-horizon-ipc.apk")
+    if ($RuntimeOnly) {
+        RunAdb @('install','-r',"$hnrRoot/work/android-build/instrumentation/hnr-smoke.apk")
+        $integration = @(RunAdb @('shell','am','instrument','-w','-r','org.hnr.experimental.smoke/org.hnr.experimental.NativeIntegration'))
+        $integration
+        $text = $integration -join "`n"
+        if ($text -notmatch 'PASS native-exit\.nro: Horizon SVC reached HNR / cpp-interpreter:42' -or
+            $text -notmatch 'PASS native-ipc\.nro: en-US / cpp-interpreter:42' -or
+            $text -notmatch 'INSTRUMENTATION_CODE: -1') { throw 'Android JNI integration verification failed' }
+        return
+    }
     RunAdb @('shell','am','start','-W','-n','org.hnr.experimental/.MainActivity')
     function SnapshotHnr {
         $remote = "/data/local/tmp/hnr-smoke-$([guid]::NewGuid().ToString('N')).xml"
@@ -74,24 +85,28 @@ try {
             throw 'HNR emulator window did not become ready'
         } finally { RunAdb @('shell','rm','-f',$remote) | Out-Null }
     }
-    $ui = SnapshotHnr
-    if (!$ui.SelectSingleNode("//*[contains(@text,'JNI 运行核心可用')]")) { throw 'JNI library did not load' }
-    $button = $ui.SelectSingleNode("//*[@text='运行 JNI HOMEBREW 样本' or @text='运行 JNI Homebrew 样本']")
-    if (!$button -or $button.bounds -notmatch '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') { throw 'No JNI sample control in Android UI' }
-    RunAdb @('shell','input','tap',"$(([int]$Matches[1]+[int]$Matches[3])/2 -as [int])","$(([int]$Matches[2]+[int]$Matches[4])/2 -as [int])")
-    $ui = SnapshotHnr
-    $result = $ui.SelectSingleNode("//*[contains(@text,'客体调试输出') and contains(@text,'退出结果 cpp-interpreter:42')]")
-    if (!$result -or !$result.text.Contains('Horizon SVC reached HNR')) {
-        throw 'Guest message and exit result did not appear together'
-    }
-    $result.text
-    $history = @($ui.SelectNodes("//node[@package='org.hnr.experimental']")) | Where-Object { $_.text -match '"kind":"guest_debug"' }
-    if ($history) {
-        $text = $history[0].text
-        if ($text.IndexOf('Horizon SVC reached HNR') -ge $text.IndexOf('cpp-interpreter:42')) {
-            throw 'Visible history did not retain debug output before exit'
+    function WaitHnrNode([string]$xpath) {
+        for ($attempt=0; $attempt -lt 4; $attempt++) {
+            $ui = SnapshotHnr
+            $node = $ui.SelectSingleNode($xpath)
+            if ($node) { return $node }
         }
+        $visible = $ui.SelectNodes("//node[@package='org.hnr.experimental' and @text!='']") |
+            ForEach-Object { $_.text }
+        throw "HNR UI condition unavailable. Visible text: $($visible -join ' | ')"
     }
+    function TapHnr([string]$xpath) {
+        $button = WaitHnrNode $xpath
+        if ($button.bounds -notmatch '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') { throw 'Invalid control bounds' }
+        RunAdb @('shell','input','tap',"$(([int]$Matches[1]+[int]$Matches[3])/2 -as [int])","$(([int]$Matches[2]+[int]$Matches[4])/2 -as [int])")
+    }
+    $null = WaitHnrNode "//*[contains(@text,'JNI 运行核心可用')]"
+    TapHnr "//*[@enabled='true' and (@text='运行 JNI HOMEBREW 样本' or @text='运行 JNI Homebrew 样本')]"
+    $exit = WaitHnrNode "//*[contains(@text,'客体调试输出') and contains(@text,'Horizon SVC reached HNR') and contains(@text,'退出结果 cpp-interpreter:42')]"
+    $exit.text
+    TapHnr "//*[@enabled='true' and @text='运行 IPC 样本']"
+    $ipc = WaitHnrNode "//*[contains(@text,'客体调试输出') and contains(@text,'en-US') and contains(@text,'退出结果 cpp-interpreter:42')]"
+    $ipc.text
 } finally {
     if ($emuProcess) {
         & $adb -P 15039 -s $serial emu kill 2>$null

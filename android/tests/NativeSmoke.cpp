@@ -12,11 +12,16 @@ void replace_word(std::vector<uint8_t>& image, size_t offset, uint32_t word) {
     }
 }
 
+std::vector<uint8_t> read_image(const char* path) {
+    std::ifstream file(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
 int main(int argc, char** argv) {
-    if (argc != 2) return 2;
-    std::ifstream file(argv[1], std::ios::binary);
-    if (!file) return 3;
-    const std::vector<uint8_t> image{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    if (argc != 3) return 2;
+    const auto image = read_image(argv[1]);
+    const auto ipc_image = read_image(argv[2]);
+    if (image.empty() || ipc_image.empty()) return 3;
     for (const auto engine : {hnr::Engine::interpreter, hnr::Engine::arm64}) {
         hnr::SessionResult result;
         const auto fault = hnr::run_nro(image.data(), image.size(), engine, result);
@@ -43,4 +48,21 @@ int main(int argc, char** argv) {
     }
     std::cout << "PASS: native and interpreted NRO output guest bytes, resume with X2 intact, and return 42.\n";
     std::cout << "PASS: unknown SVC, invalid debug address and oversized output rejected.\n";
+    for (const auto engine : {hnr::Engine::interpreter, hnr::Engine::arm64}) {
+        hnr::SessionResult result;
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            const auto fault = hnr::run_nro(ipc_image.data(), ipc_image.size(), engine, result);
+            if (fault != hnr::Fault::none) {
+                std::cerr << hnr::fault_name(fault) << '\n';
+                return 9;
+            }
+            if (result.exit_value != 42 || result.debug_output != "en-US") return 10;
+        }
+        auto malformed = ipc_image;
+        replace_word(malformed, 0x2008, 0x03); // Unsupported descriptor in RegisterClient.
+        if (hnr::run_nro(malformed.data(), malformed.size(), engine, result) != hnr::Fault::none ||
+            result.exit_value == 42 || result.debug_output == "en-US") return 11;
+    }
+    std::cout << "PASS: sm: RegisterClient and GetService, set language reply, fresh handles and rejection after close.\n";
+    std::cout << "PASS: malformed RegisterClient cannot yield a successful guest result.\n";
 }

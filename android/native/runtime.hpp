@@ -7,7 +7,7 @@
 namespace hnr {
 enum class Fault {
     none, image, segment, mod0, entry, instruction, syscall, budget, map, protect,
-    debug_range, debug_quota
+    debug_range, debug_quota, guest_memory
 };
 enum class Engine { interpreter, arm64 };
 constexpr size_t kDebugLimit = 1024;
