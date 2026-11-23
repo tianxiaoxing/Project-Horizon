@@ -58,7 +58,7 @@ try {
     RunAdb @('shell','getprop','ro.product.cpu.abi')
     RunAdb @('shell','input','keyevent','KEYCODE_WAKEUP')
     RunAdb @('shell','wm','dismiss-keyguard')
-    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-horizon-svc.apk")
+    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-horizon-svc-0.4.1.apk")
     RunAdb @('shell','am','start','-W','-n','org.hnr.experimental/.MainActivity')
     function SnapshotHnr {
         $remote = "/data/local/tmp/hnr-smoke-$([guid]::NewGuid().ToString('N')).xml"
@@ -80,12 +80,18 @@ try {
     if (!$button -or $button.bounds -notmatch '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') { throw 'No JNI sample control in Android UI' }
     RunAdb @('shell','input','tap',"$(([int]$Matches[1]+[int]$Matches[3])/2 -as [int])","$(([int]$Matches[2]+[int]$Matches[4])/2 -as [int])")
     $ui = SnapshotHnr
-    $result = $ui.SelectSingleNode("//*[contains(@text,'cpp-interpreter:42')]")
-    if (!$result) { throw 'Guest did not exit with 42 on the Android JNI path' }
-    $guestDebug = $result.text.IndexOf('Horizon SVC reached HNR')
-    $guestExit = $result.text.IndexOf('cpp-interpreter:42')
-    if ($guestDebug -lt 0 -or $guestDebug -ge $guestExit) { throw 'Guest debug output did not arrive before exit' }
+    $result = $ui.SelectSingleNode("//*[contains(@text,'客体调试输出') and contains(@text,'退出结果 cpp-interpreter:42')]")
+    if (!$result -or !$result.text.Contains('Horizon SVC reached HNR')) {
+        throw 'Guest message and exit result did not appear together'
+    }
     $result.text
+    $history = @($ui.SelectNodes("//node[@package='org.hnr.experimental']")) | Where-Object { $_.text -match '"kind":"guest_debug"' }
+    if ($history) {
+        $text = $history[0].text
+        if ($text.IndexOf('Horizon SVC reached HNR') -ge $text.IndexOf('cpp-interpreter:42')) {
+            throw 'Visible history did not retain debug output before exit'
+        }
+    }
 } finally {
     if ($emuProcess) {
         & $adb -P 15039 -s $serial emu kill 2>$null

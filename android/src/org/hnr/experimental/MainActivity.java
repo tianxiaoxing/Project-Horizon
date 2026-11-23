@@ -30,7 +30,7 @@ public final class MainActivity extends Activity {
     private ArrayAdapter<String> labels;
     private Spinner selection;
     private EditText save;
-    private TextView log;
+    private TextView log, nativeOutcome;
     private ImageView display;
     private Button pick, samples, run, nativeSample, stopButton, read, write;
     private AtomicBoolean stop;
@@ -68,6 +68,10 @@ public final class MainActivity extends Activity {
         samples = button(column, "添加内置样本", view -> submit(this::addSamples));
         run = button(column, "运行所选程序", view -> runSelected());
         nativeSample = button(column, "运行 JNI Homebrew 样本", view -> runNativeSample());
+        nativeOutcome = new TextView(this);
+        nativeOutcome.setTextIsSelectable(true);
+        nativeOutcome.setVisibility(View.GONE);
+        column.addView(nativeOutcome);
         stopButton = button(column, "停止", view -> { if (stop != null) stop.set(true); });
         display = new ImageView(this);
         display.setAdjustViewBounds(true);
@@ -126,12 +130,27 @@ public final class MainActivity extends Activity {
     }
 
     private void event(String kind, String session, String detail) {
-        String line = "{\"kind\":" + JSONObject.quote(kind) + ",\"session\":"
-            + JSONObject.quote(session) + ",\"detail\":" + JSONObject.quote(detail) + "}";
+        String line = eventLine(kind, session, detail);
+        runOnUiThread(() -> {
+            if (!closed) appendLog(line);
+        });
+    }
+
+    private static String eventLine(String kind, String session, String detail) {
+        return "{\"kind\":" + JSONObject.quote(kind) + ",\"session\":"
+            + JSONObject.quote(session) + ",\"detail\":" + JSONObject.quote(detail) + "}\n";
+    }
+
+    private void appendLog(String lines) {
+        CharSequence previous = log.length() + lines.length() > 6000 ? "" : log.getText();
+        log.setText(previous.toString() + lines);
+    }
+
+    private void publishNativeOutcome(String summary, String events) {
         runOnUiThread(() -> {
             if (closed) return;
-            CharSequence previous = log.length() > 6000 ? "" : log.getText();
-            log.setText(previous.toString() + line + "\n");
+            nativeOutcome.setText(summary);
+            appendLog(events);
         });
     }
 
@@ -240,16 +259,24 @@ public final class MainActivity extends Activity {
         stop = cancellation;
         display.setImageDrawable(null);
         display.setVisibility(View.GONE);
+        nativeOutcome.setVisibility(View.VISIBLE);
+        nativeOutcome.setText("正在运行样本…");
         submit(() -> {
             event("running", session, NativeRuntime.SAMPLE);
             try (InputStream image = getAssets().open(NativeRuntime.SAMPLE)) {
                 NativeRuntime.Result result = NativeRuntime.runBundled(image, cancellation);
-                if (!result.debugOutput.isEmpty()) event("guest_debug", session, result.debugOutput);
-                event("exited", session, (result.nativeArm64 ? "arm64-native:" : "cpp-interpreter:") + result.code);
+                String exit = (result.nativeArm64 ? "arm64-native:" : "cpp-interpreter:") + result.code;
+                String debug = result.debugOutput;
+                String summary = debug.isEmpty() ? "未收到客体调试输出" : "客体调试输出\n" + debug;
+                String events = debug.isEmpty() ? "" : eventLine("guest_debug", session, debug);
+                publishNativeOutcome(summary + "\n退出结果 " + exit, events + eventLine("exited", session, exit));
             } catch (RuntimeCore.Fault fault) {
-                event("STOPPED".equals(fault.getMessage()) ? "stopped" : "fault", session, fault.getMessage());
+                String code = fault.getMessage();
+                boolean stopped = "STOPPED".equals(code);
+                publishNativeOutcome(stopped ? "样本已停止" : "样本运行失败 " + code,
+                    eventLine(stopped ? "stopped" : "fault", session, code));
             } catch (IOException error) {
-                event("fault", session, "NATIVE_SAMPLE_IO");
+                publishNativeOutcome("无法读取内置样本", eventLine("fault", session, "NATIVE_SAMPLE_IO"));
             }
         });
     }
