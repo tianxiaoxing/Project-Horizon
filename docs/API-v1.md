@@ -15,6 +15,6 @@ Future host interfaces, to implement behind v1 adapters:
 | EventHost | monotonic sequence, bounded ring, privacy-filtered structured events |
 | BackendHost | capability query, import descriptor, create, stop, destroy; degrade explicitly |
 
-Surface, input, audio, persistent filesystem and IPC are proposals only. Current event list is bounded indirectly by the fixed lifecycle, not a production streaming logger. Current SaveStore is a trusted host API, not a security boundary against a malicious host caller.
+These wire interfaces are proposals. The standalone Android backend has an in-process `SessionPort` for cooperative cancellation, current button state, frames, PCM with sample rate and channel count, and bounded pacing. Its `IpcPort` resolves checked guest memory and submits PCM. Audio buffer ownership may be released after the host copies it. A future adapter should report device playback completion as a separate capability. Current event list is bounded indirectly by the fixed lifecycle, not a production streaming logger. Current SaveStore is a trusted host API, not a security boundary against a malicious host caller.
 
 Migration deliverable is this contract only. A future Project Horizon adapter requires separate user approval. No reference, dependency, shared write location or code integration with that project exists.

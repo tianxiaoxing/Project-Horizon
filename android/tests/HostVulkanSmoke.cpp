@@ -15,7 +15,8 @@ struct VulkanMedia final : hnr::SessionPort {
         ++frames;
         return true;
     }
-    bool audio(const hnr::PcmBlock& block) override {
+    bool audio(const hnr::PcmBlock& block, unsigned rate, unsigned channels) override {
+        if (rate != hnr::kPcmRate || channels != 1) return false;
         samples += block.size();
         return true;
     }

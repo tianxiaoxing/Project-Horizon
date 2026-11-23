@@ -47,6 +47,10 @@ final class CatalogProgram {
     }
 
     NativeRuntime.Result runImported(AtomicBoolean cancellation) throws RuntimeCore.Fault {
-        return NativeRuntime.runImported(nroImage, cancellation);
+        return runImported(cancellation, null);
+    }
+
+    NativeRuntime.Result runImported(AtomicBoolean cancellation, NativeRuntime.MediaSink media) throws RuntimeCore.Fault {
+        return NativeRuntime.runImported(nroImage, cancellation, media);
     }
 }

@@ -36,7 +36,7 @@ public:
         input_ = env_->GetMethodID(cls, "input", "()I");
         pace_ = env_->GetMethodID(cls, "pace", "(J)V");
         frame_ = env_->GetMethodID(cls, "onFrame", "([I)Z");
-        audio_ = env_->GetMethodID(cls, "onAudio", "([S)Z");
+        audio_ = env_->GetMethodID(cls, "onAudio", "([SII)Z");
         env_->DeleteLocalRef(cls);
     }
 
@@ -63,7 +63,7 @@ public:
         return accepted;
     }
 
-    bool audio(const hnr::PcmBlock& samples) override {
+    bool audio(const hnr::PcmBlock& samples, unsigned rate, unsigned channels) override {
         if (!streamed_) return false;
         static_assert(sizeof(jshort) == sizeof(int16_t));
         const auto size = static_cast<jsize>(samples.size());
@@ -71,7 +71,7 @@ public:
         if (!data) return false;
         env_->SetShortArrayRegion(data, 0, size, reinterpret_cast<const jshort*>(samples.data()));
         const bool accepted = !env_->ExceptionCheck() &&
-            env_->CallBooleanMethod(signals_, audio_, data) == JNI_TRUE;
+            env_->CallBooleanMethod(signals_, audio_, data, static_cast<jint>(rate), static_cast<jint>(channels)) == JNI_TRUE;
         env_->DeleteLocalRef(data);
         return accepted;
     }

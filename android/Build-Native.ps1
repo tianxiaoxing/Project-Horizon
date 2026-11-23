@@ -33,7 +33,7 @@ foreach ($abi in @('arm64-v8a', 'x86_64')) {
     $headers | Select-String -Pattern '^\s+LOAD\s'
 }
 
-foreach ($name in @('native-exit', 'native-ipc', 'native-tls', 'native-loader', 'native-graphics', 'native-media')) {
+foreach ($name in @('native-exit', 'native-ipc', 'native-tls', 'native-loader', 'native-graphics', 'native-media', 'native-audout')) {
     $guest = Join-Path $BuildDir "$name.o"
     $sample = Join-Path $BuildDir "assets/$name.nro"
     RunNative (Join-Path $llvm 'clang.exe') @('--target=aarch64-linux-android26','-c',

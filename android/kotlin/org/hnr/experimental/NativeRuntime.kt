@@ -14,6 +14,7 @@ object NativeRuntime {
     const val LOADER_SAMPLE = "native-loader.nro"
     const val GRAPHICS_SAMPLE = "native-graphics.nro"
     const val MEDIA_SAMPLE = "native-media.nro"
+    const val AUDOUT_SAMPLE = "native-audout.nro"
     private const val DEBUG_LIMIT = 1024
     private const val FRAME_WIDTH = 192
     private const val FRAME_HEIGHT = 108
@@ -40,6 +41,7 @@ object NativeRuntime {
             SAMPLE, TLS_SAMPLE, LOADER_SAMPLE, GRAPHICS_SAMPLE -> 0x3000
             IPC_SAMPLE -> 0x5000
             MEDIA_SAMPLE -> 0x4000
+            AUDOUT_SAMPLE -> 0x6000
             else -> throw RuntimeCore.Fault("NATIVE_SAMPLE_UNKNOWN")
         }
         val bytes = ByteArrayOutputStream(sampleSize)
@@ -65,9 +67,10 @@ object NativeRuntime {
     }
 
     @JvmStatic
+    @JvmOverloads
     @Throws(RuntimeCore.Fault::class)
-    fun runImported(image: ByteArray, cancelled: AtomicBoolean): Result =
-        execute(image, cancelled, allowNative = false)
+    fun runImported(image: ByteArray, cancelled: AtomicBoolean, media: MediaSink? = null): Result =
+        execute(image, cancelled, allowNative = false, media = media)
 
     private fun execute(
         image: ByteArray, cancelled: AtomicBoolean, allowNative: Boolean, buttons: Int = 0, media: MediaSink? = null
@@ -117,7 +120,7 @@ object NativeRuntime {
     interface MediaSink {
         fun input(): Int
         fun onFrame(frame: Frame): Boolean
-        fun onAudio(samples: ShortArray): Boolean
+        fun onAudio(samples: ShortArray, rate: Int, channels: Int): Boolean
     }
 
     private class Signals(
@@ -129,7 +132,7 @@ object NativeRuntime {
             val frame = readFrame(data) ?: return false
             return media?.onFrame(frame) ?: false
         }
-        fun onAudio(samples: ShortArray): Boolean = media?.onAudio(samples) ?: false
+        fun onAudio(samples: ShortArray, rate: Int, channels: Int): Boolean = media?.onAudio(samples, rate, channels) ?: false
 
         fun pace(nanos: Long) {
             val end = System.nanoTime() + nanos

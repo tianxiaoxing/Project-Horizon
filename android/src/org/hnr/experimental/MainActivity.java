@@ -33,7 +33,7 @@ public final class MainActivity extends Activity {
     private EditText save;
     private TextView log, nativeOutcome;
     private ImageView display;
-    private Button pick, samples, run, nativeSample, ipcSample, tlsSample, loaderSample, graphicsSample, mediaSample, stopButton, read, write;
+    private Button pick, samples, run, nativeSample, ipcSample, tlsSample, loaderSample, graphicsSample, mediaSample, audoutSample, stopButton, read, write;
     private AtomicBoolean stop;
     private boolean closed, operationInProgress, graphicsPreview, mediaPreview;
     private volatile int graphicsInput;
@@ -85,6 +85,7 @@ public final class MainActivity extends Activity {
             graphicsInput = 0;
             runNativeSample(NativeRuntime.MEDIA_SAMPLE);
         });
+        audoutSample = button(column, "运行标准音频样本", view -> runNativeSample(NativeRuntime.AUDOUT_SAMPLE));
         stopButton = button(column, "停止", view -> { if (stop != null) stop.set(true); });
         display = new ImageView(this);
         display.setAdjustViewBounds(true);
@@ -126,6 +127,7 @@ public final class MainActivity extends Activity {
         loaderSample.setEnabled(!active);
         graphicsSample.setEnabled(!active);
         mediaSample.setEnabled(!active);
+        audoutSample.setEnabled(!active);
         read.setEnabled(selected);
         write.setEnabled(selected);
         stopButton.setEnabled(active && stop != null);
@@ -259,6 +261,8 @@ public final class MainActivity extends Activity {
         graphicsPreview = false;
         String id = selected();
         CatalogProgram program = programs.get(id);
+        mediaPreview = program.usesNroBackend();
+        graphicsInput = 0;
         String session = UUID.randomUUID().toString();
         AtomicBoolean cancellation = new AtomicBoolean();
         stop = cancellation;
@@ -274,7 +278,9 @@ public final class MainActivity extends Activity {
             event("running", session, id);
             try {
                 if (program.usesNroBackend()) {
-                    publishNativeResult(session, program.runImported(cancellation));
+                    try (MediaPlayback playback = playback(session, cancellation)) {
+                        publishNativeResult(session, program.runImported(cancellation, playback), playback.status());
+                    }
                 } else {
                     int code = program.runFixture(cancellation, savePort(id, session),
                         (width, height, pixels) -> presentFrame(session, width, height, pixels));
@@ -307,7 +313,7 @@ public final class MainActivity extends Activity {
 
     private void runNativeSample(String sample) {
         graphicsPreview = NativeRuntime.GRAPHICS_SAMPLE.equals(sample);
-        boolean streaming = NativeRuntime.MEDIA_SAMPLE.equals(sample);
+        boolean streaming = NativeRuntime.MEDIA_SAMPLE.equals(sample) || NativeRuntime.AUDOUT_SAMPLE.equals(sample);
         mediaPreview = streaming;
         int buttons = graphicsPreview ? graphicsInput : 0;
         String session = UUID.randomUUID().toString();
@@ -320,8 +326,7 @@ public final class MainActivity extends Activity {
         submit(() -> {
             event("running", session, sample);
             try (InputStream image = getAssets().open(sample);
-                    MediaPlayback playback = streaming ? new MediaPlayback(cancellation, () -> graphicsInput,
-                        frame -> presentFrame(session, frame.width, frame.height, frame.pixels)) : null) {
+                    MediaPlayback playback = streaming ? playback(session, cancellation) : null) {
                 NativeRuntime.Result result = NativeRuntime.runBundled(image, cancellation, sample, buttons, playback);
                 publishNativeResult(session, result, playback == null ? "" : playback.status());
             } catch (RuntimeCore.Fault fault) {
@@ -332,8 +337,9 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void publishNativeResult(String session, NativeRuntime.Result result) {
-        publishNativeResult(session, result, "");
+    private MediaPlayback playback(String session, AtomicBoolean cancellation) {
+        return new MediaPlayback(cancellation, () -> graphicsInput,
+            frame -> presentFrame(session, frame.width, frame.height, frame.pixels));
     }
 
     private void publishNativeResult(String session, NativeRuntime.Result result, String mediaStatus) {

@@ -23,7 +23,7 @@ constexpr size_t kExecutionLimit = 4096;
 constexpr size_t kNativeBlockLimit = 128;
 constexpr size_t kDebugCallLimit = 8;
 constexpr size_t kFrameLimit = 16;
-constexpr size_t kAudioLimit = 2 * kPcmRate;
+constexpr uint64_t kAudioNanosLimit = 2000000000;
 constexpr uint64_t kPaceMax = 250000000;
 constexpr uint64_t kPaceTotal = 3000000000;
 constexpr uint64_t kGuestBase = 0x7100000000;
@@ -125,6 +125,27 @@ private:
     std::array<uint8_t, kTlsSize> tls_{};
     std::array<uint8_t, kStackSize> stack_{};
 };
+class RuntimeIpcPort final : public IpcPort {
+public:
+    RuntimeIpcPort(GuestMemory& memory, SessionPort* session) : memory_(memory), session_(session) {}
+
+    const uint8_t* read(uint64_t address, size_t size) const override { return memory_.read(address, size); }
+    uint8_t* write(uint64_t address, size_t size) override { return memory_.write(address, size); }
+    bool audio(const PcmBlock& samples, unsigned rate, unsigned channels) override {
+        const uint64_t frames = samples.size() / channels;
+        const auto nanos = (frames * 1000000000 + rate - 1) / rate;
+        if (!session_ || session_->stopped() || nanos > kAudioNanosLimit - audio_nanos_ ||
+            !session_->audio(samples, rate, channels)) return false;
+        audio_nanos_ += nanos;
+        return true;
+    }
+
+private:
+    GuestMemory& memory_;
+    SessionPort* session_;
+    uint64_t audio_nanos_ = 0;
+};
+
 using Registers = std::array<uint64_t, 8>;
 struct Cpu {
     Registers regs{};
@@ -143,6 +164,7 @@ bool is_add(uint32_t code) { return (code & 0xff800000) == 0x91000000; }
 bool is_sub(uint32_t code) { return (code & 0xff800000) == 0xd1000000; }
 bool is_eor(uint32_t code) { return (code & 0xffe0fc00) == 0xca000000; }
 bool is_orr(uint32_t code) { return (code & 0xffe0fc00) == 0xaa000000; }
+bool is_ubfm(uint32_t code) { return (code & 0xffc00000) == 0xd3400000; }
 bool is_adr(uint32_t code) { return (code & 0x9f000000) == 0x10000000; }
 bool is_svc(uint32_t code) { return (code & 0xffe0001f) == 0xd4000001; }
 bool supported_service(Svc service) {
@@ -168,7 +190,7 @@ bool allowed_alu(uint32_t code) {
     if (is_movz(code) || is_movk(code)) return true;
     if (((code >> 5) & 31) > 7) return false;
     if (is_eor(code) || is_orr(code)) return ((code >> 16) & 31) <= 7;
-    return is_add(code) || is_sub(code);
+    return is_add(code) || is_sub(code) || is_ubfm(code);
 }
 
 Fault read_layout(const uint8_t* image, size_t size, Layout& layout) {
@@ -277,6 +299,15 @@ void interpret(const Block& block, Registers& regs) {
             const uint64_t left = regs[(code >> 5) & 31];
             const uint64_t right = regs[(code >> 16) & 31];
             regs[rd] = is_eor(code) ? left ^ right : left | right;
+        } else if (is_ubfm(code)) {
+            const uint64_t source = regs[(code >> 5) & 31];
+            const unsigned rotate = (code >> 16) & 63;
+            const unsigned end = (code >> 10) & 63;
+            if (rotate <= end) {
+                regs[rd] = (source >> rotate) & (UINT64_MAX >> (63 - end + rotate));
+            } else {
+                regs[rd] = (source & (UINT64_MAX >> (63 - end))) << (64 - rotate);
+            }
         } else {
             const uint64_t base = regs[(code >> 5) & 31];
             const uint64_t immediate = uint64_t((code >> 10) & 0xfff) << ((code & (1U << 22)) ? 12 : 0);
@@ -390,7 +421,7 @@ void connect_named_port(GuestMemory& memory, IpcSession& ipc, Registers& regs) {
     regs[0] = ipc.connect(std::string_view(reinterpret_cast<const char*>(name), name[3] == 0 ? 3 : 4), regs[1]);
 }
 
-void send_request(GuestMemory& memory, IpcSession& ipc, Registers& regs) {
+void send_request(GuestMemory& memory, IpcSession& ipc, IpcPort& port, Registers& regs) {
     if (regs[1] != IpcSession::page_size) {
         regs[0] = kernel_result(101);
         return;
@@ -398,7 +429,7 @@ void send_request(GuestMemory& memory, IpcSession& ipc, Registers& regs) {
     const uint64_t address = regs[0];
     auto* page = (address & (IpcSession::page_size - 1)) == 0
         ? memory.write(address, IpcSession::page_size) : nullptr;
-    regs[0] = page ? ipc.send(regs[2], page, IpcSession::page_size) : kernel_result(115);
+    regs[0] = page ? ipc.send(regs[2], page, IpcSession::page_size, port) : kernel_result(115);
 }
 
 void get_info(const GuestMemory& memory, Registers& regs) {
@@ -477,13 +508,13 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
     GuestMemory memory(image, size, layout);
     for (const auto& fixup : fixups) memory.apply(fixup);
     IpcSession ipc;
+    RuntimeIpcPort ipc_port(memory, port);
     Cpu cpu;
     auto& registers = cpu.regs;
     std::string output;
     std::optional<GraphicsFrame> frame;
     size_t debug_calls = 0;
     size_t frames = 0;
-    size_t samples = 0;
     uint64_t paced = 0;
     size_t steps = 0;
     size_t next_poll = 0;
@@ -608,12 +639,7 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
                     break;
                 }
                 if (port && port->stopped()) return Fault::stopped;
-                if (!port || pcm.size() > kAudioLimit - samples || !port->audio(pcm)) {
-                    registers[0] = kernel_result(125);
-                    break;
-                }
-                samples += pcm.size();
-                registers[0] = 0;
+                registers[0] = ipc_port.audio(pcm, kPcmRate, 1) ? 0 : kernel_result(125);
                 break;
             }
             case Svc::exit_process:
@@ -631,10 +657,10 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
                 connect_named_port(memory, ipc, registers);
                 break;
             case Svc::send_with_tls:
-                registers[0] = ipc.send(registers[0], memory.write(kGuestTls, kTlsMessageSize), kTlsMessageSize);
+                registers[0] = ipc.send(registers[0], memory.write(kGuestTls, kTlsMessageSize), kTlsMessageSize, ipc_port);
                 break;
             case Svc::send_with_user_buffer:
-                send_request(memory, ipc, registers);
+                send_request(memory, ipc, ipc_port, registers);
                 break;
             case Svc::close_handle:
                 registers[0] = ipc.close(registers[0]);

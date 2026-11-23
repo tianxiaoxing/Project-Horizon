@@ -11,13 +11,14 @@ import java.util.function.IntSupplier;
 
 /** One worker-owned Android audio track for one guest media session. */
 final class MediaPlayback implements NativeRuntime.MediaSink, AutoCloseable {
-    private static final int SAMPLE_RATE = 16000;
     private final AtomicBoolean cancelled;
     private final IntSupplier input;
     private final Consumer<NativeRuntime.Frame> frames;
     private AudioTrack track;
     private boolean failed;
     private long submittedSamples;
+    private int sampleRate;
+    private int channelCount;
     private String renderer;
 
     MediaPlayback(AtomicBoolean cancelled, IntSupplier input, Consumer<NativeRuntime.Frame> frames) {
@@ -35,10 +36,13 @@ final class MediaPlayback implements NativeRuntime.MediaSink, AutoCloseable {
         return true;
     }
 
-    @Override public boolean onAudio(short[] samples) {
+    @Override public boolean onAudio(short[] samples, int rate, int channels) {
         if (cancelled.get() || failed) return false;
+        if ((rate != 16000 || channels != 1) && (rate != 48000 || channels != 2)) return false;
+        if (samples.length == 0 || samples.length % channels != 0) return false;
+        if (track != null && (sampleRate != rate || channelCount != channels)) return false;
         try {
-            if (track == null && !open()) {
+            if (track == null && !open(rate, channels)) {
                 failed = true;
                 return false;
             }
@@ -64,15 +68,18 @@ final class MediaPlayback implements NativeRuntime.MediaSink, AutoCloseable {
         }
     }
 
-    private boolean open() {
-        int minimum = AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+    private boolean open(int rate, int channels) {
+        sampleRate = rate;
+        channelCount = channels;
+        int mask = channels == 2 ? AudioFormat.CHANNEL_OUT_STEREO : AudioFormat.CHANNEL_OUT_MONO;
+        int minimum = AudioTrack.getMinBufferSize(rate, mask, AudioFormat.ENCODING_PCM_16BIT);
         if (minimum <= 0) return false;
         track = new AudioTrack.Builder()
             .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-            .setAudioFormat(new AudioFormat.Builder().setSampleRate(SAMPLE_RATE)
-                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setBufferSizeInBytes(Math.max(minimum, 12800))
+            .setAudioFormat(new AudioFormat.Builder().setSampleRate(rate)
+                .setChannelMask(mask).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+            .setBufferSizeInBytes(Math.max(minimum, rate * channels * 2 / 5))
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build();
         if (track.getState() != AudioTrack.STATE_INITIALIZED) return false;
@@ -82,7 +89,9 @@ final class MediaPlayback implements NativeRuntime.MediaSink, AutoCloseable {
 
     String status() {
         String video = renderer == null ? "" : "图形后端 " + renderer + "\n";
-        return video + (failed ? "音频输出不可用" : "已送入音频设备 " + submittedSamples + " 个采样");
+        if (failed) return video + "音频输出不可用";
+        if (submittedSamples == 0) return video.trim();
+        return video + "已送入音频设备 " + submittedSamples + " 个采样";
     }
 
     @Override public void close() {
@@ -90,7 +99,7 @@ final class MediaPlayback implements NativeRuntime.MediaSink, AutoCloseable {
         try {
             long deadline = SystemClock.elapsedRealtime() + 250;
             while (!failed && !cancelled.get() && SystemClock.elapsedRealtime() < deadline &&
-                   Integer.toUnsignedLong(track.getPlaybackHeadPosition()) < submittedSamples) {
+                   Integer.toUnsignedLong(track.getPlaybackHeadPosition()) < submittedSamples / channelCount) {
                 SystemClock.sleep(5);
             }
             track.pause();

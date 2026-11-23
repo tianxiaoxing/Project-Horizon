@@ -59,7 +59,7 @@ try {
     RunAdb @('shell','getprop','ro.product.cpu.abi')
     RunAdb @('shell','input','keyevent','KEYCODE_WAKEUP')
     RunAdb @('shell','wm','dismiss-keyguard')
-    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-media-stream.apk")
+    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-audout.apk")
     if ($RuntimeOnly) {
         RunAdb @('install','-r',"$hnrRoot/work/android-build/instrumentation/hnr-smoke.apk")
         $integration = @(RunAdb @('shell','am','instrument','-w','-r','org.hnr.experimental.smoke/org.hnr.experimental.NativeIntegration'))
@@ -72,6 +72,7 @@ try {
             $text -notmatch 'PASS imported NRO: reopened exact image / cpp-interpreter:42' -or
             $text -notmatch 'PASS native-graphics\.nro: (Vulkan|Software) 96x54 bitmap and input-dependent pixels' -or
             $text -notmatch 'PASS native-media\.nro: 8 live frames, 25600 PCM samples and cooperative stop' -or
+            $text -notmatch 'PASS native-audout\.nro: 48 kHz stereo PCM via bundled and imported runs / AudioTrack queued stereo' -or
             $text -notmatch 'INSTRUMENTATION_CODE: -1') { throw 'Android JNI integration verification failed' }
         $png = [regex]::Match($text,'(?m)^INSTRUMENTATION_RESULT: frame_png=([a-zA-Z0-9+/=]+)\s*$')
         if (!$png.Success) { throw 'Rendered Android frame missing from integration output' }
@@ -115,6 +116,9 @@ try {
     TapHnr "//*[@enabled='true' and @text='运行 IPC 样本']"
     $ipc = WaitHnrNode "//*[contains(@text,'客体调试输出') and contains(@text,'en-US') and contains(@text,'退出结果 cpp-interpreter:42')]"
     $ipc.text
+    TapHnr "//*[@enabled='true' and @text='运行标准音频样本']"
+    $audout = WaitHnrNode "//*[contains(@text,'HNR audout PCM released') and contains(@text,'4800 个采样') and contains(@text,'退出结果 cpp-interpreter:42')]"
+    $audout.text
 } finally {
     if ($emuProcess) {
         & $adb -P 15039 -s $serial emu kill 2>$null

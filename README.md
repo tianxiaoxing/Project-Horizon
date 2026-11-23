@@ -1,10 +1,10 @@
 # Horizon Native Runtime
 
-Independent Android NRO compatibility research. Version 0.9 adds a single-session media stream with Vulkan or software frames, Android AudioTrack PCM, live directional input and cooperative stop. The previous NRO loader and IPC samples remain available. ARM64 executes validated register arithmetic in write-then-execute mappings, and x86_64 interprets that subset. The host implements checked guest loads and system calls. The app also keeps program import, isolated saves and the bitmap sample for its restricted fixture interpreter.
+Independent Android NRO compatibility research. Version 0.10 adds legacy Horizon `audout:u` IPC for 48 kHz stereo PCM, with Android AudioTrack output for bundled and supported imported NROs. The existing single-session Vulkan or software frames, live directional input and cooperative stop remain available. The previous NRO loader and IPC samples remain available. ARM64 executes validated register arithmetic in write-then-execute mappings, and x86_64 interprets that subset. The host implements checked guest loads and system calls. The app also keeps program import, isolated saves and the bitmap sample for its restricted fixture interpreter.
 
 On Windows, the signed APK is built with `pwsh -NoProfile -File android/Build.ps1`. Prepare the pinned JDK, Android platform and Build Tools as listed in `outputs/ANDROID-RESEARCH.md`, and run `pwsh -NoProfile -File android/Setup-Native.ps1` for the pinned NDK, CMake and Kotlin compiler. The tools, signing files, caches and results are stored inside HNR. Use `android/` as the Android Studio Gradle project (Gradle 8.13, JDK 17 and SDK 36). Prepare the NRO assets with `android/Build.ps1 -AssetsOnly` before an IDE build.
 
-See `docs/M0-M4.md` for scope, upstream evaluation and the adapter boundary. See `outputs/ANDROID-MEDIA-STREAM.md` for actual execution evidence and device verification still due.
+See `docs/M0-M4.md` for scope, upstream evaluation and the adapter boundary. See `outputs/ANDROID-AUDOUT.md` for actual execution evidence and device verification still due.
 
 ## Original host research baseline
 

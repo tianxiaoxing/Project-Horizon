@@ -25,7 +25,8 @@ public final class NativeIntegration extends Instrumentation {
             String imported = checkImport();
             String graphics = checkGraphics(output);
             String media = checkMedia();
-            output.putString("stream", "\n" + String.join("\n", debug, ipc, tls, loader, imported, graphics, media) + "\n");
+            String audout = checkAudout();
+            output.putString("stream", "\n" + String.join("\n", debug, ipc, tls, loader, imported, graphics, media, audout) + "\n");
             finish(Activity.RESULT_OK, output);
         } catch (Throwable error) {
             output.putString("stream", "\n" + error + "\n");
@@ -48,7 +49,8 @@ public final class NativeIntegration extends Instrumentation {
             frames++;
             return true;
         }
-        @Override public boolean onAudio(short[] pcm) {
+        @Override public boolean onAudio(short[] pcm, int rate, int channels) {
+            if (rate != 16000 || channels != 1) return false;
             if (pcm.length != 3200 || pcm[10] != 6000 || pcm[30] != -6000 ||
                 frames != blocks + 1) throw new AssertionError("Unexpected PCM block " + blocks);
             samples += pcm.length;
@@ -79,10 +81,41 @@ public final class NativeIntegration extends Instrumentation {
 
         boolean audioTrackQueued;
         try (MediaPlayback playback = new MediaPlayback(new AtomicBoolean(), () -> 0, frame -> { })) {
-            audioTrackQueued = playback.onAudio(new short[800]);
+            audioTrackQueued = playback.onAudio(new short[800], 16000, 1);
         }
         return "PASS native-media.nro: 8 live frames, 25600 PCM samples and cooperative stop / AudioTrack "
             + (audioTrackQueued ? "queued silence" : "route unavailable");
+    }
+
+    private String checkAudout() throws Exception {
+        AtomicBoolean cancellation = new AtomicBoolean();
+        for (boolean imported : new boolean[] {false, true}) {
+            try (InputStream image = getTargetContext().getAssets().open(NativeRuntime.AUDOUT_SAMPLE);
+                    MediaPlayback playback = new MediaPlayback(cancellation, () -> 0, frame -> { })) {
+                int[] packets = {0};
+                NativeRuntime.MediaSink sink = new NativeRuntime.MediaSink() {
+                    @Override public int input() { return 0; }
+                    @Override public boolean onFrame(NativeRuntime.Frame frame) {
+                        throw new AssertionError("Unexpected audout frame");
+                    }
+                    @Override public boolean onAudio(short[] pcm, int rate, int channels) {
+                        if (++packets[0] != 1 || rate != 48000 || channels != 2 || pcm.length != 4800 ||
+                            pcm[0] != 4200 || pcm[1] != 2100 || pcm[48] != -4200 || pcm[49] != -2100) {
+                            throw new AssertionError("Unexpected audout packet");
+                        }
+                        return playback.onAudio(pcm, rate, channels);
+                    }
+                };
+                NativeRuntime.Result result = imported
+                    ? CatalogProgram.load(image).runImported(cancellation, sink)
+                    : NativeRuntime.runBundled(image, cancellation, NativeRuntime.AUDOUT_SAMPLE, 0, sink);
+                if (result.code != 42 || !"HNR audout PCM released".equals(result.debugOutput) || packets[0] != 1) {
+                    throw new AssertionError("audout stereo was not queued and released: exit " + result.code
+                        + ", packets " + packets[0] + ", " + playback.status());
+                }
+            }
+        }
+        return "PASS native-audout.nro: 48 kHz stereo PCM via bundled and imported runs / AudioTrack queued stereo";
     }
 
     private String checkGraphics(Bundle output) throws Exception {
