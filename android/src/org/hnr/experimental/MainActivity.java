@@ -3,6 +3,7 @@ package org.hnr.experimental;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.os.Build;
 import android.os.Bundle;
 import android.system.Os;
@@ -21,13 +22,16 @@ public final class MainActivity extends Activity {
     private static final int PICK = 1;
     private static final int CAPACITY = 8;
     private static final int BYTE_CAPACITY = 32 * 1024 * 1024;
+    private static final String[] SAMPLE_ASSETS = { "save42.nro", "save7.nro", "horizon-frame.nro" };
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
     private final ArrayList<String> ids = new ArrayList<>();
     private final Map<String, RuntimeCore.Program> programs = new LinkedHashMap<>();
+    private final Map<String, String> sampleLabels = new HashMap<>();
     private ArrayAdapter<String> labels;
     private Spinner selection;
     private EditText save;
     private TextView log;
+    private ImageView display;
     private Button pick, samples, run, stopButton, read, write;
     private AtomicBoolean stop;
     private boolean closed;
@@ -51,7 +55,7 @@ public final class MainActivity extends Activity {
         setContentView(scroll);
         TextView info = new TextView(this);
         info.setText("Horizon Native Runtime\n受限解释器 · HNR 样本格式\n"
-            + "原生执行、通用 NRO、音频和图形尚不可用\nAndroid API " + Build.VERSION.SDK_INT
+            + "样本存档、像素输出 · Android API " + Build.VERSION.SDK_INT
             + " · " + String.join(", ", Build.SUPPORTED_ABIS)
             + " · 页字节数 " + Os.sysconf(OsConstants._SC_PAGESIZE));
         column.addView(info);
@@ -60,9 +64,15 @@ public final class MainActivity extends Activity {
         selection.setAdapter(labels);
         column.addView(selection);
         pick = button(column, "导入 NRO", view -> pickDocument());
-        samples = button(column, "添加两个内置样本", view -> submit(this::addSamples));
+        samples = button(column, "添加内置样本", view -> submit(this::addSamples));
         run = button(column, "运行所选程序", view -> runSelected());
         stopButton = button(column, "停止", view -> { if (stop != null) stop.set(true); });
+        display = new ImageView(this);
+        display.setAdjustViewBounds(true);
+        display.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        display.setContentDescription("客体程序画面");
+        display.setVisibility(View.GONE);
+        column.addView(display);
         save = new EditText(this);
         save.setHint("所选程序的存档内容");
         save.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(1024)});
@@ -131,14 +141,20 @@ public final class MainActivity extends Activity {
     private void register(RuntimeCore.Program program) {
         programs.put(program.id, program);
         totalImageBytes += program.imageSize();
+        String label = sampleLabels.getOrDefault(program.id, program.id.substring(0, 16));
         runOnUiThread(() -> {
             if (closed) return;
             ids.add(program.id);
-            labels.add(program.id.substring(0, 16));
+            labels.add(label);
         });
     }
 
     private void restore() throws IOException {
+        for (String name : SAMPLE_ASSETS) {
+            try (InputStream input = getAssets().open(name)) {
+                sampleLabels.put(RuntimeCore.load(input).id, name);
+            }
+        }
         File directory = path("programs", "unused").getParentFile();
         File[] files = directory.listFiles((dir, name) -> name.matches("[a-f0-9]{64}\\.nro"));
         if (files == null) throw new IOException("catalogue");
@@ -174,7 +190,7 @@ public final class MainActivity extends Activity {
     }
 
     private void addSamples() throws IOException {
-        for (String name : new String[] {"exit42.nro", "exit7.nro"}) {
+        for (String name : SAMPLE_ASSETS) {
             try (InputStream input = getAssets().open(name)) { install(input); }
         }
     }
@@ -201,10 +217,13 @@ public final class MainActivity extends Activity {
         String session = UUID.randomUUID().toString();
         AtomicBoolean cancellation = new AtomicBoolean();
         stop = cancellation;
+        display.setImageDrawable(null);
+        display.setVisibility(View.GONE);
         submit(() -> {
             event("running", session, id);
             try {
-                int code = programs.get(id).run(cancellation, 100000);
+                int code = programs.get(id).run(cancellation, 100000, savePort(id, session),
+                    (width, height, pixels) -> presentFrame(session, width, height, pixels));
                 event("exited", session, Integer.toString(code));
             } catch (RuntimeCore.Fault fault) {
                 event("STOPPED".equals(fault.getMessage()) ? "stopped" : "fault", session, fault.getMessage());
@@ -212,30 +231,58 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void presentFrame(String session, int width, int height, int[] pixels) {
+        Bitmap frame = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888);
+        runOnUiThread(() -> {
+            if (closed) return;
+            display.setImageBitmap(frame);
+            display.setVisibility(View.VISIBLE);
+        });
+        event("frame", session, width + "x" + height);
+    }
+
     private void saveSelected(boolean writing) {
         String id = selected();
         String text = save.getText().toString();
         submit(() -> {
-            File file = path("saves", id + ".txt");
+            RuntimeCore.SavePort slot = savePort(id, "");
             if (writing) {
-                writeAtomic(file, output -> output.write(text.getBytes(StandardCharsets.UTF_8)));
-                event("saved", "", id);
+                slot.write(text.getBytes(StandardCharsets.UTF_8));
                 return;
             }
-            String value;
-            try (FileInputStream input = new AtomicFile(file).openRead()) {
-                ByteArrayOutputStream content = new ByteArrayOutputStream();
-                byte[] chunk = new byte[512];
-                int count;
-                while ((count = input.read(chunk)) != -1) {
-                    if (content.size() + count > 4096) throw new RuntimeCore.Fault("VFS_QUOTA");
-                    content.write(chunk, 0, count);
-                }
-                value = new String(content.toByteArray(), StandardCharsets.UTF_8);
-            } catch (FileNotFoundException error) { throw new RuntimeCore.Fault("VFS_NOT_FOUND"); }
+            byte[] bytes = slot.read();
+            if (bytes == null) throw new RuntimeCore.Fault("VFS_NOT_FOUND");
+            String value = new String(bytes, StandardCharsets.UTF_8);
             runOnUiThread(() -> { if (!closed) save.setText(value); });
-            event("loaded_save", "", id);
         });
+    }
+
+    private RuntimeCore.SavePort savePort(String programId, String session) {
+        return new RuntimeCore.SavePort() {
+            @Override public byte[] read() throws IOException {
+                File file = path("saves", programId + ".txt");
+                try (FileInputStream input = new AtomicFile(file).openRead()) {
+                    ByteArrayOutputStream content = new ByteArrayOutputStream();
+                    byte[] chunk = new byte[512];
+                    int count;
+                    while ((count = input.read(chunk)) != -1) {
+                        if (content.size() + count > RuntimeCore.MAX_SAVE) throw new RuntimeCore.Fault("VFS_QUOTA");
+                        content.write(chunk, 0, count);
+                    }
+                    event("loaded_save", session, programId);
+                    return content.toByteArray();
+                } catch (FileNotFoundException error) {
+                    if (file.exists()) throw error;
+                    return null;
+                }
+            }
+
+            @Override public void write(byte[] bytes) throws IOException {
+                if (bytes.length > RuntimeCore.MAX_SAVE) throw new RuntimeCore.Fault("VFS_QUOTA");
+                writeAtomic(path("saves", programId + ".txt"), output -> output.write(bytes));
+                event("saved", session, programId);
+            }
+        };
     }
 
     private interface Write { void write(OutputStream output) throws IOException; }

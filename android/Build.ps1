@@ -34,8 +34,11 @@ $javac = Join-Path $env:JAVA_HOME 'bin/javac.exe'
 $source = Join-Path $PSScriptRoot 'src/org/hnr/experimental'
 $testClasses = (New-Item -ItemType Directory -Force "$build/test-classes").FullName
 Run $javac @('-version')
-Run $javac @('-encoding','UTF-8','--release','11','-d',$testClasses,"$source/RuntimeCore.java","$PSScriptRoot/tests/CoreTest.java")
+Run $javac @('-encoding','UTF-8','--release','11','-d',$testClasses,"$source/RuntimeCore.java","$PSScriptRoot/tests/CoreTest.java","$PSScriptRoot/tests/SaveFixture.java","$PSScriptRoot/tests/MemoryTest.java","$PSScriptRoot/tests/FrameFixture.java")
+Run $java @('-cp',$testClasses,'org.hnr.experimental.SaveFixture',"$assets/exit42.nro","$assets/save42.nro","$assets/save7.nro")
+Run $java @('-cp',$testClasses,'org.hnr.experimental.FrameFixture',"$assets/exit42.nro","$assets/horizon-frame.nro")
 Run $java @('-cp',$testClasses,'org.hnr.experimental.CoreTest',"$assets/exit42.nro","$assets/exit7.nro")
+Run $java @('-cp',$testClasses,'org.hnr.experimental.MemoryTest',"$assets/exit42.nro","$assets/save42.nro","$assets/save7.nro")
 Run $javac @('-encoding','UTF-8','--release','11','-classpath',$jar,'-d',$classes,"$source/RuntimeCore.java","$source/MainActivity.java")
 Run "$env:JAVA_HOME/bin/jar.exe" @('--create','--file',"$build/classes.jar",'-C',$classes,'.')
 Run $java @('-cp',"$bt/lib/d8.jar",'com.android.tools.r8.D8','--min-api','26','--lib',$jar,'--output',$build,"$build/classes.jar")
