@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 object NativeRuntime {
     const val SAMPLE = "native-exit.nro"
     const val IPC_SAMPLE = "native-ipc.nro"
+    const val TLS_SAMPLE = "native-tls.nro"
     private const val DEBUG_LIMIT = 1024
 
     private val available = try {
@@ -27,7 +28,7 @@ object NativeRuntime {
     fun runBundled(source: InputStream, cancelled: AtomicBoolean, sample: String): Result {
         if (!available) throw RuntimeCore.Fault("NATIVE_LIBRARY_UNAVAILABLE")
         val sampleSize = when (sample) {
-            SAMPLE -> 0x3000
+            SAMPLE, TLS_SAMPLE -> 0x3000
             IPC_SAMPLE -> 0x5000
             else -> throw RuntimeCore.Fault("NATIVE_SAMPLE_UNKNOWN")
         }

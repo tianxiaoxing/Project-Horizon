@@ -18,10 +18,11 @@ std::vector<uint8_t> read_image(const char* path) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 3) return 2;
+    if (argc != 4) return 2;
     const auto image = read_image(argv[1]);
     const auto ipc_image = read_image(argv[2]);
-    if (image.empty() || ipc_image.empty()) return 3;
+    const auto tls_image = read_image(argv[3]);
+    if (image.empty() || ipc_image.empty() || tls_image.empty()) return 3;
     for (const auto engine : {hnr::Engine::interpreter, hnr::Engine::arm64}) {
         hnr::SessionResult result;
         const auto fault = hnr::run_nro(image.data(), image.size(), engine, result);
@@ -65,4 +66,22 @@ int main(int argc, char** argv) {
     }
     std::cout << "PASS: sm: RegisterClient and GetService, set language reply, fresh handles and rejection after close.\n";
     std::cout << "PASS: malformed RegisterClient cannot yield a successful guest result.\n";
+    for (const auto engine : {hnr::Engine::interpreter, hnr::Engine::arm64}) {
+        hnr::SessionResult result;
+        const auto fault = hnr::run_nro(tls_image.data(), tls_image.size(), engine, result);
+        if (fault != hnr::Fault::none) {
+            std::cerr << hnr::fault_name(fault) << '\n';
+            return 12;
+        }
+        if (result.exit_value != 42 || result.debug_output != "en-US") return 13;
+
+        auto loop = tls_image;
+        replace_word(loop, 0x80, 0x14000000); // B to self, isolated from the session.
+        if (hnr::run_nro(loop.data(), loop.size(), engine, result) != hnr::Fault::budget) return 14;
+        auto invalid_stack = tls_image;
+        replace_word(invalid_stack, 0x80, 0xd14017ff); // SUB SP, SP, #5, LSL #12.
+        if (hnr::run_nro(invalid_stack.data(), invalid_stack.size(), engine, result) != hnr::Fault::guest_memory) return 15;
+    }
+    std::cout << "PASS: guest TLS construction, nested calls, backward branch, CMIF control and session close.\n";
+    std::cout << "PASS: a self-branch exhausts its budget and a stack escape is rejected.\n";
 }

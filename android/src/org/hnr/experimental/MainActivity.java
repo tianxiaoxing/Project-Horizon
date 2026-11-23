@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
     private EditText save;
     private TextView log, nativeOutcome;
     private ImageView display;
-    private Button pick, samples, run, nativeSample, ipcSample, stopButton, read, write;
+    private Button pick, samples, run, nativeSample, ipcSample, tlsSample, stopButton, read, write;
     private AtomicBoolean stop;
     private boolean closed;
     private int totalImageBytes;
@@ -69,6 +69,7 @@ public final class MainActivity extends Activity {
         run = button(column, "运行所选程序", view -> runSelected());
         nativeSample = button(column, "运行 JNI Homebrew 样本", view -> runNativeSample(NativeRuntime.SAMPLE));
         ipcSample = button(column, "运行 IPC 样本", view -> runNativeSample(NativeRuntime.IPC_SAMPLE));
+        tlsSample = button(column, "运行 TLS IPC 样本", view -> runNativeSample(NativeRuntime.TLS_SAMPLE));
         nativeOutcome = new TextView(this);
         nativeOutcome.setTextIsSelectable(true);
         nativeOutcome.setVisibility(View.GONE);
@@ -108,6 +109,7 @@ public final class MainActivity extends Activity {
         run.setEnabled(selected);
         nativeSample.setEnabled(!active);
         ipcSample.setEnabled(!active);
+        tlsSample.setEnabled(!active);
         read.setEnabled(selected);
         write.setEnabled(selected);
         stopButton.setEnabled(active && stop != null);

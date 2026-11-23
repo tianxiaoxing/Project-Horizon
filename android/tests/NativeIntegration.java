@@ -18,7 +18,8 @@ public final class NativeIntegration extends Instrumentation {
         try {
             String debug = check(NativeRuntime.SAMPLE, "Horizon SVC reached HNR");
             String ipc = check(NativeRuntime.IPC_SAMPLE, "en-US");
-            output.putString("stream", "\n" + debug + "\n" + ipc + "\n");
+            String tls = check(NativeRuntime.TLS_SAMPLE, "en-US");
+            output.putString("stream", "\n" + debug + "\n" + ipc + "\n" + tls + "\n");
             finish(Activity.RESULT_OK, output);
         } catch (Throwable error) {
             output.putString("stream", "\n" + error + "\n");
