@@ -33,6 +33,7 @@ struct MediaProbe final : hnr::SessionPort {
         ++frames;
         return true;
     }
+    uint64_t audio_played_frames() override { return 0; }
     bool audio(const hnr::PcmBlock& block, unsigned rate, unsigned channels) override {
         if (rate != hnr::kPcmRate || channels != 1) return false;
         if (block.size() != 3200 || block[10] != 6000 || block[30] != -6000 || frames != blocks + 1) return false;
@@ -48,10 +49,14 @@ struct MediaProbe final : hnr::SessionPort {
 
 struct AudoutProbe final : hnr::SessionPort {
     unsigned packets = 0;
+    uint64_t time = 0;
+    bool cancel_wait = false;
+    bool stalled = false;
 
-    bool stopped() override { return false; }
+    bool stopped() override { return cancel_wait && time != 0; }
     uint32_t input() override { return 0; }
     bool present(const hnr::GraphicsFrame&) override { return false; }
+    uint64_t audio_played_frames() override { return !stalled && time >= 50000000 ? 2400 : 0; }
     bool audio(const hnr::PcmBlock& samples, unsigned rate, unsigned channels) override {
         ++packets;
         if (rate != 48000 || channels != 2 || samples.size() != 4800) return false;
@@ -61,11 +66,11 @@ struct AudoutProbe final : hnr::SessionPort {
         }
         return true;
     }
-    void pace(uint64_t) override {}
+    void pace(uint64_t nanos) override { time += nanos; }
 };
 
 int main(int argc, char** argv) {
-    if (argc < 8 || argc > 9) return 2;
+    if (argc < 9 || argc > 10) return 2;
     const auto image = read_image(argv[1]);
     const auto ipc_image = read_image(argv[2]);
     const auto tls_image = read_image(argv[3]);
@@ -73,8 +78,9 @@ int main(int argc, char** argv) {
     const auto graphics_image = read_image(argv[5]);
     const auto media_image = read_image(argv[6]);
     const auto audout_image = read_image(argv[7]);
+    const auto auto_image = read_image(argv[8]);
     if (image.empty() || ipc_image.empty() || tls_image.empty() || loader_image.empty() ||
-        graphics_image.empty() || media_image.empty() || audout_image.empty()) return 3;
+        graphics_image.empty() || media_image.empty() || audout_image.empty() || auto_image.empty()) return 3;
     for (const auto engine : {hnr::Engine::interpreter, hnr::Engine::arm64}) {
         hnr::SessionResult result;
         const auto fault = hnr::run_nro(image.data(), image.size(), engine, result);
@@ -195,8 +201,8 @@ int main(int argc, char** argv) {
         if (fault != hnr::Fault::stopped || early.frames != 2 || early.blocks != 2 ||
             early.time != 200000000 || result.frame) return 27;
     }
-    if (argc == 9) {
-        std::ofstream raw(argv[8], std::ios::binary);
+    if (argc == 10) {
+        std::ofstream raw(argv[9], std::ios::binary);
         if (!raw.write(reinterpret_cast<const char*>(recorded.data()), recorded.size() * sizeof(int16_t))) return 28;
     }
     std::cout << "PASS: one session streamed eight frames and 25600 PCM samples with changing input.\n";
@@ -213,6 +219,27 @@ int main(int argc, char** argv) {
         }
         fault = hnr::run_nro(audout_image.data(), audout_image.size(), engine, result);
         if (fault != hnr::Fault::none || result.exit_value != 1 || !result.debug_output.empty()) return 30;
+
+        AudoutProbe delayed;
+        fault = hnr::run_nro(auto_image.data(), auto_image.size(), engine, result, 0, &delayed);
+        if (fault != hnr::Fault::none || result.exit_value != 42 || delayed.packets != 1 ||
+            delayed.time != 50000000 || result.debug_output != "HNR audout AutoSelect played") {
+            std::cerr << "audout AutoSelect: " << hnr::fault_name(fault) << ", exit " << result.exit_value
+                      << ", host packets " << delayed.packets << ", time " << delayed.time << '\n';
+            return 31;
+        }
+
+        AudoutProbe cancelled;
+        cancelled.cancel_wait = true;
+        fault = hnr::run_nro(auto_image.data(), auto_image.size(), engine, result, 0, &cancelled);
+        if (fault != hnr::Fault::stopped || cancelled.packets != 1 || cancelled.time != 5000000) return 32;
+
+        AudoutProbe stalled;
+        stalled.stalled = true;
+        fault = hnr::run_nro(auto_image.data(), auto_image.size(), engine, result, 0, &stalled);
+        if (fault != hnr::Fault::none || result.exit_value != 1 || stalled.packets != 1 ||
+            stalled.time != 1000000000 || !result.debug_output.empty()) return 33;
     }
     std::cout << "PASS: audout:u negotiated stereo, rejected invalid and duplicate buffers, and released exactly one tag.\n";
+    std::cout << "PASS: AutoSelect stereo completion waited for the playback cursor; timeout and cancellation worked.\n";
 }

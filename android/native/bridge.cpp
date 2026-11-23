@@ -37,10 +37,11 @@ public:
         pace_ = env_->GetMethodID(cls, "pace", "(J)V");
         frame_ = env_->GetMethodID(cls, "onFrame", "([I)Z");
         audio_ = env_->GetMethodID(cls, "onAudio", "([SII)Z");
+        played_ = env_->GetMethodID(cls, "playedFrames", "()J");
         env_->DeleteLocalRef(cls);
     }
 
-    bool valid() const { return !env_->ExceptionCheck() && stopped_ && input_ && pace_ && frame_ && audio_; }
+    bool valid() const { return !env_->ExceptionCheck() && stopped_ && input_ && pace_ && frame_ && audio_ && played_; }
     bool stopped() override {
         return env_->ExceptionCheck() || env_->CallBooleanMethod(signals_, stopped_) == JNI_TRUE;
     }
@@ -76,11 +77,17 @@ public:
         return accepted;
     }
 
+    uint64_t audio_played_frames() override {
+        if (!streamed_ || env_->ExceptionCheck()) return 0;
+        const auto frames = env_->CallLongMethod(signals_, played_);
+        return frames < 0 ? 0 : static_cast<uint64_t>(frames);
+    }
+
 private:
     JNIEnv* env_;
     jobject signals_;
     bool streamed_;
-    jmethodID stopped_ = nullptr, input_ = nullptr, pace_ = nullptr, frame_ = nullptr, audio_ = nullptr;
+    jmethodID stopped_ = nullptr, input_ = nullptr, pace_ = nullptr, frame_ = nullptr, audio_ = nullptr, played_ = nullptr;
 };
 }
 

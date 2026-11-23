@@ -4,6 +4,7 @@ package org.hnr.experimental;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTrack;
+import android.os.Build;
 import android.os.SystemClock;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -83,8 +84,19 @@ final class MediaPlayback implements NativeRuntime.MediaSink, AutoCloseable {
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build();
         if (track.getState() != AudioTrack.STATE_INITIALIZED) return false;
+        if (Build.VERSION.SDK_INT >= 31) track.setStartThresholdInFrames(1);
         track.play();
         return true;
+    }
+
+    @Override public long playedFrames() {
+        if (track == null || failed) return 0;
+        try {
+            return Integer.toUnsignedLong(track.getPlaybackHeadPosition());
+        } catch (IllegalStateException error) {
+            failed = true;
+            return 0;
+        }
     }
 
     String status() {
@@ -99,7 +111,7 @@ final class MediaPlayback implements NativeRuntime.MediaSink, AutoCloseable {
         try {
             long deadline = SystemClock.elapsedRealtime() + 250;
             while (!failed && !cancelled.get() && SystemClock.elapsedRealtime() < deadline &&
-                   Integer.toUnsignedLong(track.getPlaybackHeadPosition()) < submittedSamples / channelCount) {
+                   playedFrames() < submittedSamples / channelCount) {
                 SystemClock.sleep(5);
             }
             track.pause();

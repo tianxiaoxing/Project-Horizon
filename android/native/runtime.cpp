@@ -26,6 +26,8 @@ constexpr size_t kFrameLimit = 16;
 constexpr uint64_t kAudioNanosLimit = 2000000000;
 constexpr uint64_t kPaceMax = 250000000;
 constexpr uint64_t kPaceTotal = 3000000000;
+constexpr uint64_t kWaitMax = 1000000000;
+constexpr uint64_t kWaitSlice = 5000000;
 constexpr uint64_t kGuestBase = 0x7100000000;
 constexpr uint64_t kGuestTls = kGuestBase + kMaxImage + kGuestPage;
 constexpr size_t kTlsMessageSize = 0x100;
@@ -44,6 +46,8 @@ enum class Svc : uint16_t {
     exit_process = 7,
     sleep_thread = 0x0b,
     close_handle = 0x16,
+    reset_signal = 0x17,
+    wait_synchronization = 0x18,
     connect_named_port = 0x1f,
     send_with_tls = 0x21,
     send_with_user_buffer = 0x22,
@@ -131,19 +135,31 @@ public:
 
     const uint8_t* read(uint64_t address, size_t size) const override { return memory_.read(address, size); }
     uint8_t* write(uint64_t address, size_t size) override { return memory_.write(address, size); }
-    bool audio(const PcmBlock& samples, unsigned rate, unsigned channels) override {
+    bool audio(const PcmBlock& samples, unsigned rate, unsigned channels, uint64_t& end_frame) override {
         const uint64_t frames = samples.size() / channels;
         const auto nanos = (frames * 1000000000 + rate - 1) / rate;
         if (!session_ || session_->stopped() || nanos > kAudioNanosLimit - audio_nanos_ ||
+            (audio_frames_ && (audio_rate_ != rate || audio_channels_ != channels)) ||
             !session_->audio(samples, rate, channels)) return false;
+        audio_rate_ = rate;
+        audio_channels_ = channels;
         audio_nanos_ += nanos;
+        audio_frames_ += frames;
+        end_frame = audio_frames_;
         return true;
+    }
+
+    uint64_t audio_played_frames() override {
+        return session_ ? std::min(audio_frames_, session_->audio_played_frames()) : 0;
     }
 
 private:
     GuestMemory& memory_;
     SessionPort* session_;
     uint64_t audio_nanos_ = 0;
+    uint64_t audio_frames_ = 0;
+    unsigned audio_rate_ = 0;
+    unsigned audio_channels_ = 0;
 };
 
 using Registers = std::array<uint64_t, 8>;
@@ -173,6 +189,8 @@ bool supported_service(Svc service) {
         case Svc::exit_process:
         case Svc::sleep_thread:
         case Svc::close_handle:
+        case Svc::reset_signal:
+        case Svc::wait_synchronization:
         case Svc::connect_named_port:
         case Svc::send_with_tls:
         case Svc::send_with_user_buffer:
@@ -432,6 +450,36 @@ void send_request(GuestMemory& memory, IpcSession& ipc, IpcPort& port, Registers
     regs[0] = page ? ipc.send(regs[2], page, IpcSession::page_size, port) : kernel_result(115);
 }
 
+Fault wait_synchronization(const GuestMemory& memory, IpcSession& ipc, RuntimeIpcPort& ipc_port,
+                           SessionPort* session, uint64_t& paced, Registers& regs) {
+    const uint64_t address = regs[1];
+    const uint64_t count = regs[2];
+    regs[1] = UINT64_MAX;
+    std::array<uint64_t, 8> handles{};
+    if (count == 0 || count > handles.size()) {
+        regs[0] = kernel_result(119);
+        return Fault::none;
+    }
+    const auto* data = memory.read(address, static_cast<size_t>(count) * 4);
+    if (!data || (address & 3)) {
+        regs[0] = kernel_result(115);
+        return Fault::none;
+    }
+    for (size_t i = 0; i < count; ++i) handles[i] = word(data, i * 4);
+    uint64_t delay = std::min({regs[3], kWaitMax, kPaceTotal - paced});
+    regs[0] = ipc.poll_events(handles.data(), static_cast<size_t>(count), ipc_port, regs[1]);
+    while (regs[0] == kWaitTimedOut && delay && session) {
+        if (session->stopped()) return Fault::stopped;
+        const uint64_t slice = std::min(delay, kWaitSlice);
+        session->pace(slice);
+        if (session->stopped()) return Fault::stopped;
+        delay -= slice;
+        paced += slice;
+        regs[0] = ipc.poll_events(handles.data(), static_cast<size_t>(count), ipc_port, regs[1]);
+    }
+    return Fault::none;
+}
+
 void get_info(const GuestMemory& memory, Registers& regs) {
     const auto type = regs[1];
     regs[1] = 0;
@@ -639,7 +687,8 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
                     break;
                 }
                 if (port && port->stopped()) return Fault::stopped;
-                registers[0] = ipc_port.audio(pcm, kPcmRate, 1) ? 0 : kernel_result(125);
+                uint64_t end_frame = 0;
+                registers[0] = ipc_port.audio(pcm, kPcmRate, 1, end_frame) ? 0 : kernel_result(125);
                 break;
             }
             case Svc::exit_process:
@@ -661,6 +710,13 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
                 break;
             case Svc::send_with_user_buffer:
                 send_request(memory, ipc, ipc_port, registers);
+                break;
+            case Svc::reset_signal:
+                registers[0] = ipc.reset_signal(registers[0], ipc_port);
+                break;
+            case Svc::wait_synchronization:
+                fault = wait_synchronization(memory, ipc, ipc_port, port, paced, registers);
+                if (fault != Fault::none) return fault;
                 break;
             case Svc::close_handle:
                 registers[0] = ipc.close(registers[0]);

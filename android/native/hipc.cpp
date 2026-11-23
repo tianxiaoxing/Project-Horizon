@@ -70,9 +70,12 @@ struct Request {
     uint32_t type = 0;
     bool send_pid = false;
     bool copy_process = false;
+    bool auto_input = false;
+    bool auto_output = false;
     Buffer input;
     Buffer output;
     uint32_t command = 0;
+    size_t data_offset = 0;
     size_t payload = 0;
     size_t payload_size = 0;
 };
@@ -85,10 +88,15 @@ bool parse(const uint8_t* page, size_t size, Request& request) {
     if (request.type != kRequest && request.type != kControl) return false;
     const unsigned input_count = (type_word >> 20) & 15;
     const unsigned output_count = (type_word >> 24) & 15;
-    if ((type_word & 0xf00f0000) != 0 || input_count > 1 || output_count > 1 ||
+    const unsigned static_count = (type_word >> 16) & 15;
+    if ((type_word & 0xf0000000) != 0 || input_count > 1 || output_count > 1 || static_count > 1 ||
         (request.type == kControl && type_word != kControl)) return false;
     const uint32_t header = read32(page, 4);
-    if ((header & ~(kSpecialHeader | 0x3ffu)) != 0) return false;
+    const unsigned receive_mode = (header >> 10) & 15;
+    if ((header & ~(kSpecialHeader | 0x3fffu)) != 0 || (receive_mode != 0 && receive_mode != 3)) return false;
+    request.auto_input = static_count == 1;
+    request.auto_output = receive_mode == 3;
+    if ((request.auto_input && input_count != 1) || (request.auto_output && output_count != 1)) return false;
     const size_t words = header & 0x3ff;
     size_t data_offset = 8;
     if (header & kSpecialHeader) {
@@ -102,6 +110,11 @@ bool parse(const uint8_t* page, size_t size, Request& request) {
             data_offset += 4;
         }
     }
+    // The service advertises zero pointer capacity. AutoSelect uses A/B and zero X/C.
+    if (request.auto_input) {
+        if (read64(page, data_offset) != 0) return false;
+        data_offset += 8;
+    }
     if (input_count) {
         if (!parse_buffer(page, data_offset, request.input)) return false;
         data_offset += 12;
@@ -113,20 +126,24 @@ bool parse(const uint8_t* page, size_t size, Request& request) {
     const size_t data_end = data_offset + words * 4;
     const size_t cmif = (data_offset + 15) & ~size_t(15);
     if (data_end > size || data_end < cmif + 16) return false;
+    if (request.auto_output && (size - data_end < 8 || read64(page, data_end) != 0)) return false;
     if (read32(page, cmif) != kCmifIn || read32(page, cmif + 4) != 0 ||
         read32(page, cmif + 12) != 0) return false;
+    request.data_offset = data_offset;
     request.command = read32(page, cmif + 8);
     request.payload = cmif + 16;
     request.payload_size = data_end - request.payload;
     return true;
 }
 
+enum class ReplyHandle { move, copy };
+
 void reply(uint8_t* page, size_t size, uint32_t result, uint64_t handle = 0, uint64_t value = 0,
-           unsigned value_size = 0, uint64_t extra = 0) {
+           unsigned value_size = 0, uint64_t extra = 0, ReplyHandle kind = ReplyHandle::move) {
     std::fill_n(page, size, uint8_t{0});
     write32(page, 4, (8u + (value_size + 3) / 4) | (handle ? kSpecialHeader : 0u));
     if (handle) {
-        write32(page, 8, 1u << 5); // One move handle.
+        write32(page, 8, kind == ReplyHandle::copy ? 1u << 1 : 1u << 5);
         write32(page, 12, static_cast<uint32_t>(handle));
     }
     write32(page, 16, kCmifOut);
@@ -142,9 +159,16 @@ void reply(uint8_t* page, size_t size, uint32_t result, uint64_t handle = 0, uin
     }
 }
 
-uint32_t append_audio(const Request& request, const uint8_t* page, IpcPort& port, uint64_t& tag) {
-    if (request.payload_size < 8 || request.input.size != 40 || request.output.size != 0) return kInvalidUserBuffer;
-    tag = read64(page, request.payload);
+bool valid_auto(const Request& request, const uint8_t* page, bool in, bool out, size_t argument_size) {
+    if (request.auto_input != in || request.auto_output != out) return false;
+    if (!out) return true;
+    // A u16 output pointer size follows the arguments in the raw table.
+    const size_t table = request.data_offset + 32 + argument_size;
+    return table + 2 <= request.payload + request.payload_size && page[table] == 0 && page[table + 1] == 0;
+}
+
+uint32_t append_audio(const Request& request, IpcPort& port, uint64_t tag, uint64_t& end_frame) {
+    if (request.input.size != 40 || request.output.size != 0) return kInvalidUserBuffer;
     const auto* descriptor = port.read(request.input.address, 40);
     if (!descriptor || tag != request.input.address || read64(descriptor, 0) != 0) return kInvalidUserBuffer;
     const uint64_t address = read64(descriptor, 8);
@@ -159,8 +183,21 @@ uint32_t append_audio(const Request& request, const uint8_t* page, IpcPort& port
     if (!buffer || !decode_pcm16(buffer + offset, static_cast<size_t>(length), samples)) {
         return kInvalidUserBuffer;
     }
-    return port.audio(samples, kAudoutRate, kAudoutChannels) ? 0 : kInvalidState;
+    return port.audio(samples, kAudoutRate, kAudoutChannels, end_frame) ? 0 : kInvalidState;
 }
+}
+
+void IpcSession::AudioStream::update(uint64_t played) {
+    while (ready < count && buffers[ready].end_frame <= played) {
+        ++ready;
+        signaled = true;
+    }
+}
+
+void IpcSession::AudioStream::detach() {
+    started = false;
+    ready = 0;
+    count = 0;
 }
 
 IpcSession::Entry* IpcSession::lookup(uint64_t handle) {
@@ -186,19 +223,49 @@ uint32_t IpcSession::connect(std::string_view port, uint64_t& out_handle) {
 uint32_t IpcSession::close(uint64_t handle) {
     auto* entry = lookup(handle);
     if (!entry) return kInvalidHandle;
+    if (entry->endpoint == Endpoint::audio_out) entry->audio->detach();
     *entry = {};
     return 0;
+}
+
+uint32_t IpcSession::reset_signal(uint64_t handle, IpcPort& port) {
+    auto* entry = lookup(handle);
+    if (!entry || entry->endpoint != Endpoint::audio_event) return kInvalidHandle;
+    entry->audio->update(port.audio_played_frames());
+    if (!entry->audio->signaled) return kInvalidState;
+    entry->audio->signaled = false;
+    return 0;
+}
+
+uint32_t IpcSession::poll_events(const uint64_t* handles, size_t count, IpcPort& port, uint64_t& index) {
+    index = UINT64_MAX;
+    for (size_t i = 0; i < count; ++i) {
+        const auto* entry = lookup(handles[i]);
+        if (!entry || entry->endpoint != Endpoint::audio_event) return kInvalidHandle;
+    }
+    const uint64_t played = port.audio_played_frames();
+    for (size_t i = 0; i < count; ++i) {
+        auto& audio = *lookup(handles[i])->audio;
+        audio.update(played);
+        if (audio.signaled) {
+            index = i;
+            return 0;
+        }
+    }
+    return kWaitTimedOut;
 }
 
 uint32_t IpcSession::send(uint64_t handle, uint8_t* page, size_t size, IpcPort& port) {
     auto* entry = lookup(handle);
     if (!entry) return kInvalidHandle;
+    if (entry->endpoint == Endpoint::audio_event) return kInvalidHandle;
     if (entry->disconnected) return kernel_result(123);
     Request request;
     if (!parse(page, size, request)) return kInvalidUserBuffer;
     const bool audio_endpoint = entry->endpoint == Endpoint::audio_manager || entry->endpoint == Endpoint::audio_out;
     if (!audio_endpoint && (request.copy_process || request.input.size || request.output.size)) return kInvalidUserBuffer;
     if (request.type == kClose) {
+        if (entry->endpoint == Endpoint::audio_out) entry->audio->detach();
         entry->disconnected = true;
         std::fill_n(page, size, uint8_t{0});
     } else if (request.type == kControl) {
@@ -224,8 +291,19 @@ uint32_t IpcSession::send(uint64_t handle, uint8_t* page, size_t size, IpcPort& 
         reply(page, size, result, out_handle);
     } else if (entry->endpoint == Endpoint::set && request.command == 0 && !request.send_pid) {
         reply(page, size, 0, 0, kLanguage, 8);
-    } else if (entry->endpoint == Endpoint::audio_manager && request.command == 1) {
-        if (!request.copy_process || request.payload_size < 16 || request.input.size != kDeviceNameSize) {
+    } else if (entry->endpoint == Endpoint::audio_manager && (request.command == 0 || request.command == 2)) {
+        if (request.send_pid || request.input.size || request.output.size < kDeviceNameSize ||
+            request.output.size > 8 * kDeviceNameSize || request.output.size % kDeviceNameSize ||
+            !valid_auto(request, page, false, request.command == 2, 0)) return kInvalidUserBuffer;
+        auto* output = output_buffer(port, request.output, static_cast<size_t>(request.output.size), page, size);
+        if (!output) return kInvalidUserBuffer;
+        std::fill_n(output, static_cast<size_t>(request.output.size), uint8_t{0});
+        std::copy_n(kDeviceName, sizeof(kDeviceName), output);
+        reply(page, size, 0, 0, 1, 4);
+    } else if (entry->endpoint == Endpoint::audio_manager && (request.command == 1 || request.command == 3)) {
+        const bool automatic = request.command == 3;
+        if (!request.copy_process || request.payload_size < 16 || request.input.size != kDeviceNameSize ||
+            !valid_auto(request, page, automatic, automatic, 16)) {
             return kInvalidUserBuffer;
         }
         const auto* input = port.read(request.input.address, kDeviceNameSize);
@@ -233,13 +311,16 @@ uint32_t IpcSession::send(uint64_t handle, uint8_t* page, size_t size, IpcPort& 
         if (!input || !output) return kInvalidUserBuffer;
         const auto rate = read32(page, request.payload);
         const auto channels = read32(page, request.payload + 4);
-        if ((rate != 0 && rate != kAudoutRate) || (channels != 0 && channels != kAudoutChannels && channels != (kAudoutChannels << 16)) ||
+        const bool rate_ok = rate == 0 || rate == kAudoutRate;
+        const bool channels_ok = channels == 0 || channels == kAudoutChannels || channels == (kAudoutChannels << 16);
+        if (!rate_ok || !channels_ok ||
             (*input != 0 && !std::equal(kDeviceName, kDeviceName + sizeof(kDeviceName), input))) {
             reply(page, size, kNotImplemented);
         } else {
             uint64_t out_handle = 0;
             const auto result = open(Endpoint::audio_out, out_handle);
             if (result == 0) {
+                lookup(out_handle)->audio = std::make_shared<AudioStream>();
                 std::fill_n(output, kDeviceNameSize, uint8_t{0});
                 std::copy_n(kDeviceName, sizeof(kDeviceName), output);
             }
@@ -247,40 +328,61 @@ uint32_t IpcSession::send(uint64_t handle, uint8_t* page, size_t size, IpcPort& 
                   result == 0 ? 16 : 0, kPcmInt16 | (kStopped << 32));
         }
     } else if (entry->endpoint == Endpoint::audio_out && !request.send_pid) {
+        auto& audio = *entry->audio;
         switch (request.command) {
             case 0:
             case 1:
             case 2:
                 if (request.input.size || request.output.size) return kInvalidUserBuffer;
-                if (request.command == 0) reply(page, size, 0, 0, entry->started ? 0 : kStopped, 4);
+                if (request.command == 0) reply(page, size, 0, 0, audio.started ? 0 : kStopped, 4);
                 else {
-                    entry->started = request.command == 1;
+                    audio.started = request.command == 1;
                     reply(page, size, 0);
                 }
                 break;
-            case 3: {
-                // Retain tags only after the host has copied the samples out of guest memory.
-                uint64_t tag = 0;
+            case 3:
+            case 7: {
+                const bool automatic = request.command == 7;
+                if (request.payload_size < 8 || !valid_auto(request, page, automatic, false, 8)) {
+                    return kInvalidUserBuffer;
+                }
+                const uint64_t tag = read64(page, request.payload);
+                const auto end = audio.buffers.begin() + audio.count;
                 uint32_t result = kInvalidState;
-                const auto end = entry->released.begin() + entry->release_count;
-                if (entry->started && end != entry->released.end() && request.payload_size >= 8 &&
-                    std::find(entry->released.begin(), end, read64(page, request.payload)) == end) {
-                    result = append_audio(request, page, port, tag);
-                    if (result == 0) entry->released[entry->release_count++] = tag;
+                if (audio.started && end != audio.buffers.end() &&
+                    std::none_of(audio.buffers.begin(), end, [tag](const auto& item) { return item.tag == tag; })) {
+                    uint64_t end_frame = 0;
+                    result = append_audio(request, port, tag, end_frame);
+                    if (result == 0) {
+                        // Preserve the copy-completion contract of the earlier legacy slice.
+                        audio.buffers[audio.count++] = {tag, automatic ? end_frame : 0};
+                    }
                 }
                 reply(page, size, result);
                 break;
             }
-            case 5: {
-                if (request.input.size) return kInvalidUserBuffer;
+            case 4: {
+                if (request.input.size || request.output.size) return kInvalidUserBuffer;
+                uint64_t event = 0;
+                const uint32_t result = open(Endpoint::audio_event, event);
+                if (result == 0) lookup(event)->audio = entry->audio;
+                reply(page, size, result, event, 0, 0, 0, ReplyHandle::copy);
+                break;
+            }
+            case 5:
+            case 8: {
+                if (request.input.size || !valid_auto(request, page, false, request.command == 8, 0)) {
+                    return kInvalidUserBuffer;
+                }
                 auto* released = output_buffer(port, request.output, 8, page, size);
                 if (!released) return kInvalidUserBuffer;
-                const bool ready = entry->release_count != 0;
-                write64(released, 0, ready ? entry->released.front() : 0);
+                audio.update(port.audio_played_frames());
+                const bool ready = audio.ready != 0;
+                write64(released, 0, ready ? audio.buffers.front().tag : 0);
                 if (ready) {
-                    --entry->release_count;
-                    std::move(entry->released.begin() + 1, entry->released.begin() + 1 + entry->release_count,
-                              entry->released.begin());
+                    --audio.ready;
+                    --audio.count;
+                    std::move(audio.buffers.begin() + 1, audio.buffers.begin() + 1 + audio.count, audio.buffers.begin());
                 }
                 reply(page, size, 0, 0, ready ? 1 : 0, 4);
                 break;

@@ -15,6 +15,7 @@ object NativeRuntime {
     const val GRAPHICS_SAMPLE = "native-graphics.nro"
     const val MEDIA_SAMPLE = "native-media.nro"
     const val AUDOUT_SAMPLE = "native-audout.nro"
+    const val AUDOUT_AUTO_SAMPLE = "native-audout-auto.nro"
     private const val DEBUG_LIMIT = 1024
     private const val FRAME_WIDTH = 192
     private const val FRAME_HEIGHT = 108
@@ -41,7 +42,7 @@ object NativeRuntime {
             SAMPLE, TLS_SAMPLE, LOADER_SAMPLE, GRAPHICS_SAMPLE -> 0x3000
             IPC_SAMPLE -> 0x5000
             MEDIA_SAMPLE -> 0x4000
-            AUDOUT_SAMPLE -> 0x6000
+            AUDOUT_SAMPLE, AUDOUT_AUTO_SAMPLE -> 0x6000
             else -> throw RuntimeCore.Fault("NATIVE_SAMPLE_UNKNOWN")
         }
         val bytes = ByteArrayOutputStream(sampleSize)
@@ -121,6 +122,7 @@ object NativeRuntime {
         fun input(): Int
         fun onFrame(frame: Frame): Boolean
         fun onAudio(samples: ShortArray, rate: Int, channels: Int): Boolean
+        fun playedFrames(): Long
     }
 
     private class Signals(
@@ -133,6 +135,8 @@ object NativeRuntime {
             return media?.onFrame(frame) ?: false
         }
         fun onAudio(samples: ShortArray, rate: Int, channels: Int): Boolean = media?.onAudio(samples, rate, channels) ?: false
+
+        fun playedFrames(): Long = media?.playedFrames() ?: 0
 
         fun pace(nanos: Long) {
             val end = System.nanoTime() + nanos

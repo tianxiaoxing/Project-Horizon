@@ -85,7 +85,7 @@ public final class MainActivity extends Activity {
             graphicsInput = 0;
             runNativeSample(NativeRuntime.MEDIA_SAMPLE);
         });
-        audoutSample = button(column, "运行标准音频样本", view -> runNativeSample(NativeRuntime.AUDOUT_SAMPLE));
+        audoutSample = button(column, "运行标准音频样本", view -> runNativeSample(NativeRuntime.AUDOUT_AUTO_SAMPLE));
         stopButton = button(column, "停止", view -> { if (stop != null) stop.set(true); });
         display = new ImageView(this);
         display.setAdjustViewBounds(true);
@@ -313,7 +313,8 @@ public final class MainActivity extends Activity {
 
     private void runNativeSample(String sample) {
         graphicsPreview = NativeRuntime.GRAPHICS_SAMPLE.equals(sample);
-        boolean streaming = NativeRuntime.MEDIA_SAMPLE.equals(sample) || NativeRuntime.AUDOUT_SAMPLE.equals(sample);
+        boolean streaming = NativeRuntime.MEDIA_SAMPLE.equals(sample) ||
+            NativeRuntime.AUDOUT_SAMPLE.equals(sample) || NativeRuntime.AUDOUT_AUTO_SAMPLE.equals(sample);
         mediaPreview = streaming;
         int buttons = graphicsPreview ? graphicsInput : 0;
         String session = UUID.randomUUID().toString();

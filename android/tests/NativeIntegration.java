@@ -25,8 +25,10 @@ public final class NativeIntegration extends Instrumentation {
             String imported = checkImport();
             String graphics = checkGraphics(output);
             String media = checkMedia();
-            String audout = checkAudout();
-            output.putString("stream", "\n" + String.join("\n", debug, ipc, tls, loader, imported, graphics, media, audout) + "\n");
+            String audout = checkAudout(NativeRuntime.AUDOUT_SAMPLE, "HNR audout PCM released", false);
+            String audioEvents = checkAudout(NativeRuntime.AUDOUT_AUTO_SAMPLE, "HNR audout AutoSelect played", true);
+            output.putString("stream", "\n" + String.join("\n", debug, ipc, tls, loader, imported, graphics, media,
+                audout, audioEvents) + "\n");
             finish(Activity.RESULT_OK, output);
         } catch (Throwable error) {
             output.putString("stream", "\n" + error + "\n");
@@ -41,6 +43,7 @@ public final class NativeIntegration extends Instrumentation {
 
         MediaTrace(boolean stopEarly) { this.stopEarly = stopEarly; }
         @Override public int input() { return frames == 0 ? 0 : 2; }
+        @Override public long playedFrames() { return 0; }
         @Override public boolean onFrame(NativeRuntime.Frame frame) {
             if (frame.width != 96 || frame.height != 54 ||
                 frame.pixels[25 * 96 + (frames == 0 ? 26 : 66)] != 0xfff3b36e) {
@@ -87,14 +90,15 @@ public final class NativeIntegration extends Instrumentation {
             + (audioTrackQueued ? "queued silence" : "route unavailable");
     }
 
-    private String checkAudout() throws Exception {
+    private String checkAudout(String sample, String expectedDebug, boolean waitForPlayback) throws Exception {
         AtomicBoolean cancellation = new AtomicBoolean();
         for (boolean imported : new boolean[] {false, true}) {
-            try (InputStream image = getTargetContext().getAssets().open(NativeRuntime.AUDOUT_SAMPLE);
+            try (InputStream image = getTargetContext().getAssets().open(sample);
                     MediaPlayback playback = new MediaPlayback(cancellation, () -> 0, frame -> { })) {
                 int[] packets = {0};
                 NativeRuntime.MediaSink sink = new NativeRuntime.MediaSink() {
                     @Override public int input() { return 0; }
+                    @Override public long playedFrames() { return playback.playedFrames(); }
                     @Override public boolean onFrame(NativeRuntime.Frame frame) {
                         throw new AssertionError("Unexpected audout frame");
                     }
@@ -108,14 +112,16 @@ public final class NativeIntegration extends Instrumentation {
                 };
                 NativeRuntime.Result result = imported
                     ? CatalogProgram.load(image).runImported(cancellation, sink)
-                    : NativeRuntime.runBundled(image, cancellation, NativeRuntime.AUDOUT_SAMPLE, 0, sink);
-                if (result.code != 42 || !"HNR audout PCM released".equals(result.debugOutput) || packets[0] != 1) {
-                    throw new AssertionError("audout stereo was not queued and released: exit " + result.code
-                        + ", packets " + packets[0] + ", " + playback.status());
+                    : NativeRuntime.runBundled(image, cancellation, sample, 0, sink);
+                if (result.code != 42 || !expectedDebug.equals(result.debugOutput) || packets[0] != 1 ||
+                    (waitForPlayback && playback.playedFrames() < 2400)) {
+                    throw new AssertionError(sample + ": exit " + result.code + ", packets " + packets[0] +
+                        ", played frames " + playback.playedFrames() + ", " + playback.status());
                 }
             }
         }
-        return "PASS native-audout.nro: 48 kHz stereo PCM via bundled and imported runs / AudioTrack queued stereo";
+        return "PASS " + sample + ": 48 kHz stereo PCM via bundled and imported runs / AudioTrack " +
+            (waitForPlayback ? "played 2400 frames before event" : "queued stereo");
     }
 
     private String checkGraphics(Bundle output) throws Exception {
