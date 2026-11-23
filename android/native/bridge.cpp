@@ -25,11 +25,69 @@ void deliver_frame(JNIEnv* env, jintArray target, const hnr::GraphicsFrame& fram
                                reinterpret_cast<const jint*>(pixels.data()));
     }
 }
+
+class JniSession final : public hnr::SessionPort {
+public:
+    JniSession(JNIEnv* env, jobject signals, bool streamed)
+        : env_(env), signals_(signals), streamed_(streamed) {
+        const auto cls = env_->GetObjectClass(signals_);
+        if (!cls) return;
+        stopped_ = env_->GetMethodID(cls, "stopped", "()Z");
+        input_ = env_->GetMethodID(cls, "input", "()I");
+        pace_ = env_->GetMethodID(cls, "pace", "(J)V");
+        frame_ = env_->GetMethodID(cls, "onFrame", "([I)Z");
+        audio_ = env_->GetMethodID(cls, "onAudio", "([S)Z");
+        env_->DeleteLocalRef(cls);
+    }
+
+    bool valid() const { return !env_->ExceptionCheck() && stopped_ && input_ && pace_ && frame_ && audio_; }
+    bool stopped() override {
+        return env_->ExceptionCheck() || env_->CallBooleanMethod(signals_, stopped_) == JNI_TRUE;
+    }
+    uint32_t input() override {
+        return env_->ExceptionCheck() ? 0 : static_cast<uint32_t>(env_->CallIntMethod(signals_, input_));
+    }
+    void pace(uint64_t nanos) override {
+        if (!env_->ExceptionCheck()) env_->CallVoidMethod(signals_, pace_, static_cast<jlong>(nanos));
+    }
+
+    bool present(const hnr::GraphicsFrame& frame) override {
+        if (!streamed_) return true;
+        const auto size = static_cast<jsize>(hnr::kFrameMetadataInts + size_t(frame.width) * frame.height);
+        const auto data = env_->NewIntArray(size);
+        if (!data) return false;
+        deliver_frame(env_, data, frame);
+        const bool accepted = !env_->ExceptionCheck() &&
+            env_->CallBooleanMethod(signals_, frame_, data) == JNI_TRUE;
+        env_->DeleteLocalRef(data);
+        return accepted;
+    }
+
+    bool audio(const hnr::PcmBlock& samples) override {
+        if (!streamed_) return false;
+        static_assert(sizeof(jshort) == sizeof(int16_t));
+        const auto size = static_cast<jsize>(samples.size());
+        const auto data = env_->NewShortArray(size);
+        if (!data) return false;
+        env_->SetShortArrayRegion(data, 0, size, reinterpret_cast<const jshort*>(samples.data()));
+        const bool accepted = !env_->ExceptionCheck() &&
+            env_->CallBooleanMethod(signals_, audio_, data) == JNI_TRUE;
+        env_->DeleteLocalRef(data);
+        return accepted;
+    }
+
+private:
+    JNIEnv* env_;
+    jobject signals_;
+    bool streamed_;
+    jmethodID stopped_ = nullptr, input_ = nullptr, pace_ = nullptr, frame_ = nullptr, audio_ = nullptr;
+};
 }
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_hnr_experimental_NativeRuntime_runNro(JNIEnv* env, jclass, jbyteArray input, jbyteArray output,
-                                              jintArray frame_output, jboolean allow_native, jint buttons) {
+                                              jintArray frame_output, jboolean allow_native,
+                                              jobject signals, jboolean streamed) {
     if (env->GetArrayLength(output) < static_cast<jsize>(hnr::kDebugLimit)) {
         return -static_cast<jlong>(hnr::Fault::debug_quota);
     }
@@ -45,16 +103,18 @@ Java_org_hnr_experimental_NativeRuntime_runNro(JNIEnv* env, jclass, jbyteArray i
     constexpr auto engine = hnr::Engine::interpreter;
 #endif
     const jlong native_bit = engine == hnr::Engine::arm64 ? jlong{1} << 32 : 0;
+    JniSession session(env, signals, streamed == JNI_TRUE);
+    if (!session.valid()) return -static_cast<jlong>(hnr::Fault::guest_memory);
 
     hnr::SessionResult result;
     try {
         std::vector<uint8_t> bytes;
         auto fault = read_image(env, input, bytes);
         if (fault == hnr::Fault::none) {
-            fault = hnr::run_nro(bytes.data(), bytes.size(), engine, result, static_cast<uint32_t>(buttons));
+            fault = hnr::run_nro(bytes.data(), bytes.size(), engine, result, 0, &session);
         }
         if (fault != hnr::Fault::none) return -static_cast<jlong>(fault);
-        if (result.frame) deliver_frame(env, frame_output, *result.frame);
+        if (result.frame && streamed != JNI_TRUE) deliver_frame(env, frame_output, *result.frame);
     } catch (const std::bad_alloc&) {
         return -static_cast<jlong>(hnr::Fault::map);
     }

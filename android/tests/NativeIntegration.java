@@ -24,12 +24,65 @@ public final class NativeIntegration extends Instrumentation {
             String loader = check(NativeRuntime.LOADER_SAMPLE, "NRO loader and heap ready");
             String imported = checkImport();
             String graphics = checkGraphics(output);
-            output.putString("stream", "\n" + String.join("\n", debug, ipc, tls, loader, imported, graphics) + "\n");
+            String media = checkMedia();
+            output.putString("stream", "\n" + String.join("\n", debug, ipc, tls, loader, imported, graphics, media) + "\n");
             finish(Activity.RESULT_OK, output);
         } catch (Throwable error) {
             output.putString("stream", "\n" + error + "\n");
             finish(Activity.RESULT_CANCELED, output);
         }
+    }
+
+    private static final class MediaTrace implements NativeRuntime.MediaSink {
+        final AtomicBoolean cancellation = new AtomicBoolean();
+        final boolean stopEarly;
+        int frames, blocks, samples;
+
+        MediaTrace(boolean stopEarly) { this.stopEarly = stopEarly; }
+        @Override public int input() { return frames == 0 ? 0 : 2; }
+        @Override public boolean onFrame(NativeRuntime.Frame frame) {
+            if (frame.width != 96 || frame.height != 54 ||
+                frame.pixels[25 * 96 + (frames == 0 ? 26 : 66)] != 0xfff3b36e) {
+                throw new AssertionError("Unexpected live frame " + frames);
+            }
+            frames++;
+            return true;
+        }
+        @Override public boolean onAudio(short[] pcm) {
+            if (pcm.length != 3200 || pcm[10] != 6000 || pcm[30] != -6000 ||
+                frames != blocks + 1) throw new AssertionError("Unexpected PCM block " + blocks);
+            samples += pcm.length;
+            if (++blocks == 2 && stopEarly) cancellation.set(true);
+            return true;
+        }
+    }
+
+    private String checkMedia() throws Exception {
+        MediaTrace complete = new MediaTrace(false);
+        try (InputStream image = getTargetContext().getAssets().open(NativeRuntime.MEDIA_SAMPLE)) {
+            NativeRuntime.Result result = NativeRuntime.runBundled(image, complete.cancellation, NativeRuntime.MEDIA_SAMPLE, 0, complete);
+            if (result.code != 42 || !"HNR media stream drained".equals(result.debugOutput) || result.frame != null ||
+                complete.frames != 8 || complete.blocks != 8 || complete.samples != 25600) {
+                throw new AssertionError("Media stream did not complete");
+            }
+        }
+
+        MediaTrace early = new MediaTrace(true);
+        boolean stopped = false;
+        try (InputStream image = getTargetContext().getAssets().open(NativeRuntime.MEDIA_SAMPLE)) {
+            NativeRuntime.runBundled(image, early.cancellation, NativeRuntime.MEDIA_SAMPLE, 0, early);
+        } catch (RuntimeCore.Fault fault) {
+            if (!"STOPPED".equals(fault.getMessage())) throw fault;
+            stopped = true;
+        }
+        if (!stopped || early.frames != 2 || early.blocks != 2) throw new AssertionError("Media stop did not take effect");
+
+        boolean audioTrackQueued;
+        try (MediaPlayback playback = new MediaPlayback(new AtomicBoolean(), () -> 0, frame -> { })) {
+            audioTrackQueued = playback.onAudio(new short[800]);
+        }
+        return "PASS native-media.nro: 8 live frames, 25600 PCM samples and cooperative stop / AudioTrack "
+            + (audioTrackQueued ? "queued silence" : "route unavailable");
     }
 
     private String checkGraphics(Bundle output) throws Exception {

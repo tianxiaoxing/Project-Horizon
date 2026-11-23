@@ -13,3 +13,4 @@ outputs/android-horizon-ipc-sha256.txt
 outputs/android-homebrew-core-sha256.txt
 outputs/android-nro-loader-sha256.txt
 outputs/android-vulkan-frame-sha256.txt
+outputs/android-media-stream-sha256.txt

@@ -33,10 +33,10 @@ public final class MainActivity extends Activity {
     private EditText save;
     private TextView log, nativeOutcome;
     private ImageView display;
-    private Button pick, samples, run, nativeSample, ipcSample, tlsSample, loaderSample, graphicsSample, stopButton, read, write;
+    private Button pick, samples, run, nativeSample, ipcSample, tlsSample, loaderSample, graphicsSample, mediaSample, stopButton, read, write;
     private AtomicBoolean stop;
-    private boolean closed, operationInProgress, graphicsPreview;
-    private int graphicsInput;
+    private boolean closed, operationInProgress, graphicsPreview, mediaPreview;
+    private volatile int graphicsInput;
     private int totalImageBytes;
 
     @Override public void onCreate(Bundle state) {
@@ -81,6 +81,10 @@ public final class MainActivity extends Activity {
         nativeOutcome.setTextIsSelectable(true);
         nativeOutcome.setVisibility(View.GONE);
         column.addView(nativeOutcome);
+        mediaSample = button(column, "运行音视频样本", view -> {
+            graphicsInput = 0;
+            runNativeSample(NativeRuntime.MEDIA_SAMPLE);
+        });
         stopButton = button(column, "停止", view -> { if (stop != null) stop.set(true); });
         display = new ImageView(this);
         display.setAdjustViewBounds(true);
@@ -110,6 +114,7 @@ public final class MainActivity extends Activity {
 
     private void busy(boolean active) {
         operationInProgress = active;
+        if (!active) mediaPreview = false;
         pick.setEnabled(!active);
         samples.setEnabled(!active);
         selection.setEnabled(!active);
@@ -120,6 +125,7 @@ public final class MainActivity extends Activity {
         tlsSample.setEnabled(!active);
         loaderSample.setEnabled(!active);
         graphicsSample.setEnabled(!active);
+        mediaSample.setEnabled(!active);
         read.setEnabled(selected);
         write.setEnabled(selected);
         stopButton.setEnabled(active && stop != null);
@@ -283,10 +289,13 @@ public final class MainActivity extends Activity {
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         int key = event.getKeyCode();
-        if (graphicsPreview && (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT)) {
-            if (!operationInProgress && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+        if ((graphicsPreview || mediaPreview) &&
+                (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 int direction = key == KeyEvent.KEYCODE_DPAD_LEFT ? 1 : 2;
-                if (direction != graphicsInput) {
+                if (mediaPreview) {
+                    graphicsInput = direction;
+                } else if (!operationInProgress && direction != graphicsInput) {
                     graphicsInput = direction;
                     runNativeSample(NativeRuntime.GRAPHICS_SAMPLE);
                 }
@@ -298,6 +307,8 @@ public final class MainActivity extends Activity {
 
     private void runNativeSample(String sample) {
         graphicsPreview = NativeRuntime.GRAPHICS_SAMPLE.equals(sample);
+        boolean streaming = NativeRuntime.MEDIA_SAMPLE.equals(sample);
+        mediaPreview = streaming;
         int buttons = graphicsPreview ? graphicsInput : 0;
         String session = UUID.randomUUID().toString();
         AtomicBoolean cancellation = new AtomicBoolean();
@@ -308,8 +319,11 @@ public final class MainActivity extends Activity {
         nativeOutcome.setText("正在运行样本…");
         submit(() -> {
             event("running", session, sample);
-            try (InputStream image = getAssets().open(sample)) {
-                publishNativeResult(session, NativeRuntime.runBundled(image, cancellation, sample, buttons));
+            try (InputStream image = getAssets().open(sample);
+                    MediaPlayback playback = streaming ? new MediaPlayback(cancellation, () -> graphicsInput,
+                        frame -> presentFrame(session, frame.width, frame.height, frame.pixels)) : null) {
+                NativeRuntime.Result result = NativeRuntime.runBundled(image, cancellation, sample, buttons, playback);
+                publishNativeResult(session, result, playback == null ? "" : playback.status());
             } catch (RuntimeCore.Fault fault) {
                 publishNativeFault(session, fault);
             } catch (IOException error) {
@@ -319,6 +333,10 @@ public final class MainActivity extends Activity {
     }
 
     private void publishNativeResult(String session, NativeRuntime.Result result) {
+        publishNativeResult(session, result, "");
+    }
+
+    private void publishNativeResult(String session, NativeRuntime.Result result, String mediaStatus) {
         String exit = (result.nativeArm64 ? "arm64-native:" : "cpp-interpreter:") + result.code;
         String debug = result.debugOutput;
         String summary = debug.isEmpty() ? "未收到客体调试输出" : "客体调试输出\n" + debug;
@@ -328,6 +346,7 @@ public final class MainActivity extends Activity {
             presentFrame(session, frame.width, frame.height, frame.pixels);
             summary += "\n图形后端 " + frame.renderer;
         }
+        if (!mediaStatus.isEmpty()) summary += "\n" + mediaStatus;
         publishNativeOutcome(summary + "\n退出结果 " + exit, events + eventLine("exited", session, exit));
     }
 
@@ -399,6 +418,11 @@ public final class MainActivity extends Activity {
         FileOutputStream stream = file.startWrite();
         try { writer.write(stream); file.finishWrite(stream); }
         catch (IOException | RuntimeException error) { file.failWrite(stream); throw error; }
+    }
+
+    @Override protected void onPause() {
+        if (mediaPreview && stop != null) stop.set(true);
+        super.onPause();
     }
 
     @Override protected void onDestroy() {

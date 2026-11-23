@@ -13,6 +13,7 @@ object NativeRuntime {
     const val TLS_SAMPLE = "native-tls.nro"
     const val LOADER_SAMPLE = "native-loader.nro"
     const val GRAPHICS_SAMPLE = "native-graphics.nro"
+    const val MEDIA_SAMPLE = "native-media.nro"
     private const val DEBUG_LIMIT = 1024
     private const val FRAME_WIDTH = 192
     private const val FRAME_HEIGHT = 108
@@ -31,11 +32,14 @@ object NativeRuntime {
     @JvmStatic
     @JvmOverloads
     @Throws(IOException::class)
-    fun runBundled(source: InputStream, cancelled: AtomicBoolean, sample: String, buttons: Int = 0): Result {
+    fun runBundled(
+        source: InputStream, cancelled: AtomicBoolean, sample: String, buttons: Int = 0, media: MediaSink? = null
+    ): Result {
         if (!available) throw RuntimeCore.Fault("NATIVE_LIBRARY_UNAVAILABLE")
         val sampleSize = when (sample) {
             SAMPLE, TLS_SAMPLE, LOADER_SAMPLE, GRAPHICS_SAMPLE -> 0x3000
             IPC_SAMPLE -> 0x5000
+            MEDIA_SAMPLE -> 0x4000
             else -> throw RuntimeCore.Fault("NATIVE_SAMPLE_UNKNOWN")
         }
         val bytes = ByteArrayOutputStream(sampleSize)
@@ -49,7 +53,7 @@ object NativeRuntime {
             bytes.write(chunk, 0, count)
         }
         if (bytes.size() != sampleSize) throw RuntimeCore.Fault("NATIVE_SAMPLE_SIZE")
-        return execute(bytes.toByteArray(), cancelled, allowNative = true, buttons)
+        return execute(bytes.toByteArray(), cancelled, allowNative = true, buttons, media)
     }
 
     @JvmStatic
@@ -65,12 +69,14 @@ object NativeRuntime {
     fun runImported(image: ByteArray, cancelled: AtomicBoolean): Result =
         execute(image, cancelled, allowNative = false)
 
-    private fun execute(image: ByteArray, cancelled: AtomicBoolean, allowNative: Boolean, buttons: Int = 0): Result {
+    private fun execute(
+        image: ByteArray, cancelled: AtomicBoolean, allowNative: Boolean, buttons: Int = 0, media: MediaSink? = null
+    ): Result {
         if (!available) throw RuntimeCore.Fault("NATIVE_LIBRARY_UNAVAILABLE")
         if (cancelled.get()) throw RuntimeCore.Fault("STOPPED")
         val debug = ByteArray(DEBUG_LIMIT)
         val frame = IntArray(FRAME_HEADER + FRAME_WIDTH * FRAME_HEIGHT)
-        val result = runNro(image, debug, frame, allowNative, buttons)
+        val result = runNro(image, debug, frame, allowNative, Signals(cancelled, buttons, media), media != null)
         if (result < 0) throw RuntimeCore.Fault(faultName(-result.toInt()))
         if (cancelled.get()) throw RuntimeCore.Fault("STOPPED")
         val length = (result ushr 33).toInt()
@@ -108,8 +114,42 @@ object NativeRuntime {
         @JvmField val pixels: IntArray
     )
 
+    interface MediaSink {
+        fun input(): Int
+        fun onFrame(frame: Frame): Boolean
+        fun onAudio(samples: ShortArray): Boolean
+    }
+
+    private class Signals(
+        private val cancellation: AtomicBoolean, private val defaultButtons: Int, private val media: MediaSink?
+    ) {
+        fun stopped(): Boolean = cancellation.get()
+        fun input(): Int = media?.input() ?: defaultButtons
+        fun onFrame(data: IntArray): Boolean {
+            val frame = readFrame(data) ?: return false
+            return media?.onFrame(frame) ?: false
+        }
+        fun onAudio(samples: ShortArray): Boolean = media?.onAudio(samples) ?: false
+
+        fun pace(nanos: Long) {
+            val end = System.nanoTime() + nanos
+            while (!stopped()) {
+                val remaining = end - System.nanoTime()
+                if (remaining <= 0) return
+                val slice = minOf(remaining, 20_000_000L)
+                try {
+                    Thread.sleep(slice / 1_000_000L, (slice % 1_000_000L).toInt())
+                } catch (_: InterruptedException) {
+                    cancellation.set(true)
+                    Thread.currentThread().interrupt()
+                    return
+                }
+            }
+        }
+    }
+
     @JvmStatic private external fun runNro(
-        image: ByteArray, debug: ByteArray, frame: IntArray, allowNative: Boolean, buttons: Int
+        image: ByteArray, debug: ByteArray, frame: IntArray, allowNative: Boolean, signals: Signals, streamed: Boolean
     ): Long
     @JvmStatic private external fun inspectNro(image: ByteArray): Int
     @JvmStatic private external fun faultName(fault: Int): String

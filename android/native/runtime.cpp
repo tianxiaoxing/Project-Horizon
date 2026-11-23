@@ -22,6 +22,10 @@ constexpr size_t kImageInstructionLimit = 1024;
 constexpr size_t kExecutionLimit = 4096;
 constexpr size_t kNativeBlockLimit = 128;
 constexpr size_t kDebugCallLimit = 8;
+constexpr size_t kFrameLimit = 16;
+constexpr size_t kAudioLimit = 2 * kPcmRate;
+constexpr uint64_t kPaceMax = 250000000;
+constexpr uint64_t kPaceTotal = 3000000000;
 constexpr uint64_t kGuestBase = 0x7100000000;
 constexpr uint64_t kGuestTls = kGuestBase + kMaxImage + kGuestPage;
 constexpr size_t kTlsMessageSize = 0x100;
@@ -38,6 +42,7 @@ constexpr uint32_t kModMagic = 0x30444f4d;
 enum class Svc : uint16_t {
     set_heap_size = 1,
     exit_process = 7,
+    sleep_thread = 0x0b,
     close_handle = 0x16,
     connect_named_port = 0x1f,
     send_with_tls = 0x21,
@@ -45,7 +50,8 @@ enum class Svc : uint16_t {
     output_debug_string = 0x27,
     get_info = 0x29,
     hnr_frame = 0x7f02,
-    hnr_input = 0x7f03
+    hnr_input = 0x7f03,
+    hnr_audio = 0x7f04
 };
 struct Layout {
     size_t entry = 0, text_end = 0, ro_begin = 0, ro_end = 0,
@@ -143,6 +149,7 @@ bool supported_service(Svc service) {
     switch (service) {
         case Svc::set_heap_size:
         case Svc::exit_process:
+        case Svc::sleep_thread:
         case Svc::close_handle:
         case Svc::connect_named_port:
         case Svc::send_with_tls:
@@ -150,7 +157,8 @@ bool supported_service(Svc service) {
         case Svc::output_debug_string:
         case Svc::get_info:
         case Svc::hnr_frame:
-        case Svc::hnr_input: return true;
+        case Svc::hnr_input:
+        case Svc::hnr_audio: return true;
     }
     return false;
 }
@@ -433,6 +441,8 @@ const char* fault_name(Fault fault) {
         case Fault::debug_quota: return "NATIVE_DEBUG_QUOTA";
         case Fault::guest_memory: return "NATIVE_MEMORY_RANGE";
         case Fault::relocation: return "NATIVE_NRO_RELOCATION";
+        case Fault::stopped: return "STOPPED";
+        case Fault::pacing: return "NATIVE_PACING_LIMIT";
     }
     return "NATIVE_FAULT";
 }
@@ -456,7 +466,8 @@ Fault inspect_nro(const uint8_t* image, size_t size) {
     return prepare_nro(image, size, layout, program, fixups);
 }
 
-Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& result, uint32_t buttons) {
+Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& result,
+              uint32_t buttons, SessionPort* port) {
     result = {};
     Layout layout;
     std::vector<Instruction> program;
@@ -471,10 +482,18 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
     std::string output;
     std::optional<GraphicsFrame> frame;
     size_t debug_calls = 0;
+    size_t frames = 0;
+    size_t samples = 0;
+    uint64_t paced = 0;
     size_t steps = 0;
+    size_t next_poll = 0;
     size_t pc = layout.entry;
     Block block;
     while (steps < kExecutionLimit) {
+        if (port && steps >= next_poll) {
+            if (port->stopped()) return Fault::stopped;
+            next_poll = steps + 64;
+        }
         if (!valid_pc(static_cast<int64_t>(pc), layout)) return Fault::entry;
         auto index = (pc - layout.entry) / 4;
         const auto& op = program[index];
@@ -542,13 +561,24 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
             case Svc::get_info:
                 get_info(memory, registers);
                 break;
+            case Svc::sleep_thread: {
+                const auto delay = registers[0];
+                if (delay > kPaceMax || delay > kPaceTotal - paced) return Fault::pacing;
+                paced += delay;
+                if (port) {
+                    if (port->stopped()) return Fault::stopped;
+                    port->pace(delay);
+                    if (port->stopped()) return Fault::stopped;
+                }
+                break;
+            }
             case Svc::hnr_input:
-                registers[0] = buttons & kInputMask;
+                registers[0] = (port ? port->input() : buttons) & kInputMask;
                 break;
             case Svc::hnr_frame: {
                 constexpr size_t max_frame_bytes = 20 + 16 * 20;
                 const uint64_t count = registers[1];
-                if (frame) {
+                if (frames == kFrameLimit) {
                     registers[0] = kernel_result(125);
                     break;
                 }
@@ -559,11 +589,35 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
                     registers[0] = kernel_result(115);
                     break;
                 }
+                if (port && port->stopped()) return Fault::stopped;
+                if (port && !port->present(candidate)) {
+                    registers[0] = kernel_result(125);
+                    break;
+                }
+                ++frames;
                 frame = std::move(candidate);
                 registers[0] = 0;
                 break;
             }
+            case Svc::hnr_audio: {
+                const uint64_t count = registers[1];
+                PcmBlock pcm;
+                if (count > kAudioPacketMax || !parse_pcm(
+                        memory.read(registers[0], static_cast<size_t>(count)), static_cast<size_t>(count), pcm)) {
+                    registers[0] = kernel_result(115);
+                    break;
+                }
+                if (port && port->stopped()) return Fault::stopped;
+                if (!port || pcm.size() > kAudioLimit - samples || !port->audio(pcm)) {
+                    registers[0] = kernel_result(125);
+                    break;
+                }
+                samples += pcm.size();
+                registers[0] = 0;
+                break;
+            }
             case Svc::exit_process:
+                if (port && port->stopped()) return Fault::stopped;
                 result.exit_value = static_cast<uint32_t>(registers[0]);
                 result.debug_output = std::move(output);
                 result.frame = std::move(frame);

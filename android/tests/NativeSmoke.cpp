@@ -17,14 +17,44 @@ std::vector<uint8_t> read_image(const char* path) {
     return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 
+struct MediaProbe final : hnr::SessionPort {
+    bool stop_early = false;
+    bool closing = false;
+    size_t frames = 0;
+    size_t blocks = 0;
+    uint64_t time = 0;
+    hnr::PcmBlock recorded;
+
+    bool stopped() override { return closing; }
+    uint32_t input() override { return frames == 0 ? 0 : 2; }
+    bool present(const hnr::GraphicsFrame& frame) override {
+        if (frame.width != 96 || frame.height != 54 || frame.rectangles.size() != 2 ||
+            frame.rectangles.back().x != (frames == 0 ? 22 : 60)) return false;
+        ++frames;
+        return true;
+    }
+    bool audio(const hnr::PcmBlock& block) override {
+        if (block.size() != 3200 || block[10] != 6000 || block[30] != -6000 || frames != blocks + 1) return false;
+        recorded.insert(recorded.end(), block.begin(), block.end());
+        if (++blocks == 2 && stop_early) closing = true;
+        return true;
+    }
+    void pace(uint64_t nanos) override {
+        if (nanos != 200000000) closing = true;
+        time += nanos;
+    }
+};
+
 int main(int argc, char** argv) {
-    if (argc != 6) return 2;
+    if (argc < 7 || argc > 8) return 2;
     const auto image = read_image(argv[1]);
     const auto ipc_image = read_image(argv[2]);
     const auto tls_image = read_image(argv[3]);
     const auto loader_image = read_image(argv[4]);
     const auto graphics_image = read_image(argv[5]);
-    if (image.empty() || ipc_image.empty() || tls_image.empty() || loader_image.empty() || graphics_image.empty()) return 3;
+    const auto media_image = read_image(argv[6]);
+    if (image.empty() || ipc_image.empty() || tls_image.empty() || loader_image.empty() ||
+        graphics_image.empty() || media_image.empty()) return 3;
     for (const auto engine : {hnr::Engine::interpreter, hnr::Engine::arm64}) {
         hnr::SessionResult result;
         const auto fault = hnr::run_nro(image.data(), image.size(), engine, result);
@@ -126,4 +156,29 @@ int main(int argc, char** argv) {
             rejected.frame || rejected.exit_value != 1) return 24;
     }
     std::cout << "PASS: guest frame commands, input-dependent placement and invalid rectangle rejection.\n";
+    hnr::PcmBlock recorded;
+    for (const auto engine : {hnr::Engine::interpreter, hnr::Engine::arm64}) {
+        hnr::SessionResult result;
+        MediaProbe media;
+        auto fault = hnr::run_nro(media_image.data(), media_image.size(), engine, result, 0, &media);
+        if (fault != hnr::Fault::none) {
+            std::cerr << hnr::fault_name(fault) << '\n';
+            return 25;
+        }
+        if (result.exit_value != 42 || result.debug_output != "HNR media stream drained" ||
+            media.frames != 8 || media.blocks != 8 || media.recorded.size() != 25600 || media.time != 1600000000) return 26;
+        recorded = std::move(media.recorded);
+
+        MediaProbe early;
+        early.stop_early = true;
+        fault = hnr::run_nro(media_image.data(), media_image.size(), engine, result, 0, &early);
+        if (fault != hnr::Fault::stopped || early.frames != 2 || early.blocks != 2 ||
+            early.time != 200000000 || result.frame) return 27;
+    }
+    if (argc == 8) {
+        std::ofstream raw(argv[7], std::ios::binary);
+        if (!raw.write(reinterpret_cast<const char*>(recorded.data()), recorded.size() * sizeof(int16_t))) return 28;
+    }
+    std::cout << "PASS: one session streamed eight frames and 25600 PCM samples with changing input.\n";
+    std::cout << "PASS: stop during streaming prevents any further frames and audio packets.\n";
 }

@@ -59,7 +59,7 @@ try {
     RunAdb @('shell','getprop','ro.product.cpu.abi')
     RunAdb @('shell','input','keyevent','KEYCODE_WAKEUP')
     RunAdb @('shell','wm','dismiss-keyguard')
-    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-vulkan-frame.apk")
+    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-media-stream.apk")
     if ($RuntimeOnly) {
         RunAdb @('install','-r',"$hnrRoot/work/android-build/instrumentation/hnr-smoke.apk")
         $integration = @(RunAdb @('shell','am','instrument','-w','-r','org.hnr.experimental.smoke/org.hnr.experimental.NativeIntegration'))
@@ -71,6 +71,7 @@ try {
             $text -notmatch 'PASS native-loader\.nro: NRO loader and heap ready / cpp-interpreter:42' -or
             $text -notmatch 'PASS imported NRO: reopened exact image / cpp-interpreter:42' -or
             $text -notmatch 'PASS native-graphics\.nro: (Vulkan|Software) 96x54 bitmap and input-dependent pixels' -or
+            $text -notmatch 'PASS native-media\.nro: 8 live frames, 25600 PCM samples and cooperative stop' -or
             $text -notmatch 'INSTRUMENTATION_CODE: -1') { throw 'Android JNI integration verification failed' }
         $png = [regex]::Match($text,'(?m)^INSTRUMENTATION_RESULT: frame_png=([a-zA-Z0-9+/=]+)\s*$')
         if (!$png.Success) { throw 'Rendered Android frame missing from integration output' }
