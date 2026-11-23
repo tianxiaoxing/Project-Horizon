@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 #include "runtime.hpp"
 #include "hipc.hpp"
+#include "relocate.hpp"
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <new>
 #include <utility>
 #include <vector>
 #if defined(__aarch64__) && defined(__linux__)
@@ -26,20 +28,26 @@ constexpr size_t kTlsMessageSize = 0x100;
 constexpr size_t kTlsSize = 0x200;
 constexpr uint64_t kGuestStack = kGuestTls + 2 * kGuestPage;
 constexpr size_t kStackSize = 0x4000;
+constexpr uint64_t kGuestHeap = kGuestBase + 0x02000000;
+constexpr size_t kHeapUnit = 0x200000;
+constexpr size_t kHeapMax = 0x1000000;
+constexpr uint32_t kCurrentProcess = 0xffff8001;
 constexpr uint32_t kNroMagic = 0x304f524e;
 constexpr uint32_t kModMagic = 0x30444f4d;
 
 enum class Svc : uint16_t {
+    set_heap_size = 1,
     exit_process = 7,
     close_handle = 0x16,
     connect_named_port = 0x1f,
     send_with_tls = 0x21,
     send_with_user_buffer = 0x22,
-    output_debug_string = 0x27
+    output_debug_string = 0x27,
+    get_info = 0x29
 };
 struct Layout {
     size_t entry = 0, text_end = 0, ro_begin = 0, ro_end = 0,
-        data_begin = 0, memory_end = 0;
+        data_begin = 0, memory_end = 0, mod0 = 0;
 };
 enum class Kind { alu, address, memory, stack, tls, service, branch, call, conditional, return_link };
 struct Instruction {
@@ -66,6 +74,26 @@ public:
 
     uint8_t* write(uint64_t address, size_t count) { return writable(address, count); }
 
+    void apply(const RelativeFixup& fixup) {
+        auto* bytes = data_.data() + (fixup.destination - layout_.data_begin);
+        const uint64_t value = kGuestBase + fixup.image_offset;
+        for (size_t i = 0; i < 8; ++i) bytes[i] = static_cast<uint8_t>(value >> (i * 8));
+    }
+
+    uint32_t resize_heap(uint64_t size) {
+        if ((size & (kHeapUnit - 1)) != 0) return kernel_result(101);
+        if (size > kHeapMax) return kernel_result(104);
+        try {
+            heap_.resize(static_cast<size_t>(size));
+        } catch (const std::bad_alloc&) {
+            return kernel_result(104);
+        }
+        return 0;
+    }
+
+    size_t used_memory() const { return layout_.memory_end + kStackSize + kTlsSize + heap_.size(); }
+    size_t total_memory() const { return layout_.memory_end + kStackSize + kTlsSize + kHeapMax + kHeapUnit; }
+
 private:
     static bool covers(uint64_t addr, size_t count, uint64_t start, size_t size) {
         return addr >= start && addr - start < size && count <= size - (addr - start);
@@ -77,6 +105,7 @@ private:
         if (covers(address, count, data_start, self.data_.size())) return self.data_.data() + (address - data_start);
         if (covers(address, count, kGuestTls, self.tls_.size())) return self.tls_.data() + (address - kGuestTls);
         if (covers(address, count, kGuestStack, self.stack_.size())) return self.stack_.data() + (address - kGuestStack);
+        if (covers(address, count, kGuestHeap, self.heap_.size())) return self.heap_.data() + (address - kGuestHeap);
         return nullptr;
     }
 
@@ -84,7 +113,7 @@ private:
     uint8_t* writable(uint64_t address, size_t count) { return locate(*this, address, count); }
     const uint8_t* image_;
     Layout layout_;
-    std::vector<uint8_t> data_;
+    std::vector<uint8_t> data_, heap_;
     std::array<uint8_t, kTlsSize> tls_{};
     std::array<uint8_t, kStackSize> stack_{};
 };
@@ -110,12 +139,14 @@ bool is_adr(uint32_t code) { return (code & 0x9f000000) == 0x10000000; }
 bool is_svc(uint32_t code) { return (code & 0xffe0001f) == 0xd4000001; }
 bool supported_service(Svc service) {
     switch (service) {
+        case Svc::set_heap_size:
         case Svc::exit_process:
         case Svc::close_handle:
         case Svc::connect_named_port:
         case Svc::send_with_tls:
         case Svc::send_with_user_buffer:
-        case Svc::output_debug_string: return true;
+        case Svc::output_debug_string:
+        case Svc::get_info: return true;
     }
     return false;
 }
@@ -149,15 +180,24 @@ Fault read_layout(const uint8_t* image, size_t size, Layout& layout) {
     const size_t bss = word(image, 0x38);
     if (end != size || bss > kMaxImage - end) return Fault::segment;
     layout.memory_end = end + bss;
-    size_t mod0 = word(image, 4);
-    if (mod0 < kHeaderSize || (mod0 & 3) || mod0 > layout.text_end - 28 ||
-        word(image, mod0) != kModMagic) return Fault::mod0;
-    uint32_t branch = word(image, 0);
+    const size_t mod0 = word(image, 4);
+    if (mod0 < kHeaderSize || (mod0 & 3) || mod0 >= layout.ro_end) return Fault::mod0;
+    const size_t mod0_region_end = mod0 < layout.text_end ? layout.text_end : layout.ro_end;
+    if (mod0_region_end - mod0 < 28 || word(image, mod0) != kModMagic) return Fault::mod0;
+    layout.mod0 = mod0;
+
+    const uint32_t branch = word(image, 0);
     if ((branch & 0xfe000000) != 0x14000000) return Fault::entry;
     layout.entry = size_t(branch & 0x01ffffff) * 4;
-    if (layout.entry < kHeaderSize || layout.entry >= mod0) return Fault::entry;
-    layout.text_end = mod0;
-    return Fault::none;
+    if (mod0 < layout.text_end) {
+        layout.text_end = mod0;
+    } else {
+        // The read-only section may contain MOD0 while the text segment is page-padded.
+        while (layout.text_end > layout.entry && word(image, layout.text_end - 4) == 0) {
+            layout.text_end -= 4;
+        }
+    }
+    return layout.entry >= kHeaderSize && layout.entry < layout.text_end ? Fault::none : Fault::entry;
 }
 
 int64_t sign_extend(uint32_t bits, unsigned width) {
@@ -348,6 +388,29 @@ void send_request(GuestMemory& memory, IpcSession& ipc, Registers& regs) {
         ? memory.write(address, IpcSession::page_size) : nullptr;
     regs[0] = page ? ipc.send(regs[2], page, IpcSession::page_size) : kernel_result(115);
 }
+
+void get_info(const GuestMemory& memory, Registers& regs) {
+    const auto type = regs[1];
+    regs[1] = 0;
+    if (regs[2] != kCurrentProcess) {
+        regs[0] = kernel_result(114);
+        return;
+    }
+    if (regs[3] != 0) {
+        regs[0] = kernel_result(120);
+        return;
+    }
+    regs[0] = 0;
+    switch (type) {
+        case 4: regs[1] = kGuestHeap; break;
+        case 5: regs[1] = kHeapMax; break;
+        case 6: regs[1] = memory.total_memory(); break;
+        case 7: regs[1] = memory.used_memory(); break;
+        case 14: regs[1] = kGuestStack; break;
+        case 15: regs[1] = kStackSize; break;
+        default: regs[0] = kernel_result(120); break;
+    }
+}
 }
 
 const char* fault_name(Fault fault) {
@@ -365,20 +428,39 @@ const char* fault_name(Fault fault) {
         case Fault::debug_range: return "NATIVE_DEBUG_RANGE";
         case Fault::debug_quota: return "NATIVE_DEBUG_QUOTA";
         case Fault::guest_memory: return "NATIVE_MEMORY_RANGE";
+        case Fault::relocation: return "NATIVE_NRO_RELOCATION";
     }
     return "NATIVE_FAULT";
+}
+
+namespace {
+Fault prepare_nro(const uint8_t* image, size_t size, Layout& layout,
+                  std::vector<Instruction>& program, std::vector<RelativeFixup>& fixups) {
+    auto fault = read_layout(image, size, layout);
+    if (fault != Fault::none) return fault;
+    fault = decode(image, layout, program);
+    if (fault != Fault::none) return fault;
+    const RelocationLayout relocations{layout.mod0, layout.ro_begin, layout.data_begin, size, layout.memory_end};
+    return read_relative_fixups(image, relocations, fixups) ? Fault::none : Fault::relocation;
+}
+}
+
+Fault inspect_nro(const uint8_t* image, size_t size) {
+    Layout layout;
+    std::vector<Instruction> program;
+    std::vector<RelativeFixup> fixups;
+    return prepare_nro(image, size, layout, program, fixups);
 }
 
 Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& result) {
     result = {};
     Layout layout;
-    auto fault = read_layout(image, size, layout);
-    if (fault != Fault::none) return fault;
     std::vector<Instruction> program;
-    fault = decode(image, layout, program);
+    std::vector<RelativeFixup> fixups;
+    auto fault = prepare_nro(image, size, layout, program, fixups);
     if (fault != Fault::none) return fault;
-
     GuestMemory memory(image, size, layout);
+    for (const auto& fixup : fixups) memory.apply(fixup);
     IpcSession ipc;
     Cpu cpu;
     auto& registers = cpu.regs;
@@ -448,6 +530,13 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
         }
 
         switch (static_cast<Svc>((op.code >> 5) & 0xffff)) {
+            case Svc::set_heap_size:
+                registers[0] = memory.resize_heap(registers[1]);
+                registers[1] = registers[0] == 0 ? kGuestHeap : 0;
+                break;
+            case Svc::get_info:
+                get_info(memory, registers);
+                break;
             case Svc::exit_process:
                 result.exit_value = static_cast<uint32_t>(registers[0]);
                 result.debug_output = std::move(output);

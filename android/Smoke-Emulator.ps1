@@ -59,7 +59,7 @@ try {
     RunAdb @('shell','getprop','ro.product.cpu.abi')
     RunAdb @('shell','input','keyevent','KEYCODE_WAKEUP')
     RunAdb @('shell','wm','dismiss-keyguard')
-    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-homebrew-core.apk")
+    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-nro-loader.apk")
     if ($RuntimeOnly) {
         RunAdb @('install','-r',"$hnrRoot/work/android-build/instrumentation/hnr-smoke.apk")
         $integration = @(RunAdb @('shell','am','instrument','-w','-r','org.hnr.experimental.smoke/org.hnr.experimental.NativeIntegration'))
@@ -68,6 +68,8 @@ try {
         if ($text -notmatch 'PASS native-exit\.nro: Horizon SVC reached HNR / cpp-interpreter:42' -or
             $text -notmatch 'PASS native-ipc\.nro: en-US / cpp-interpreter:42' -or
             $text -notmatch 'PASS native-tls\.nro: en-US / cpp-interpreter:42' -or
+            $text -notmatch 'PASS native-loader\.nro: NRO loader and heap ready / cpp-interpreter:42' -or
+            $text -notmatch 'PASS imported NRO: reopened exact image / cpp-interpreter:42' -or
             $text -notmatch 'INSTRUMENTATION_CODE: -1') { throw 'Android JNI integration verification failed' }
         return
     }

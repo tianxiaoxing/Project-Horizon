@@ -22,17 +22,17 @@ public final class MainActivity extends Activity {
     private static final int PICK = 1;
     private static final int CAPACITY = 8;
     private static final int BYTE_CAPACITY = 32 * 1024 * 1024;
-    private static final String[] SAMPLE_ASSETS = { "save42.nro", "save7.nro", "horizon-frame.nro" };
+    private static final String[] SAMPLE_ASSETS = { "save42.nro", "save7.nro", "horizon-frame.nro", NativeRuntime.LOADER_SAMPLE };
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
     private final ArrayList<String> ids = new ArrayList<>();
-    private final Map<String, RuntimeCore.Program> programs = new LinkedHashMap<>();
+    private final Map<String, CatalogProgram> programs = new LinkedHashMap<>();
     private final Map<String, String> sampleLabels = new HashMap<>();
     private ArrayAdapter<String> labels;
     private Spinner selection;
     private EditText save;
     private TextView log, nativeOutcome;
     private ImageView display;
-    private Button pick, samples, run, nativeSample, ipcSample, tlsSample, stopButton, read, write;
+    private Button pick, samples, run, nativeSample, ipcSample, tlsSample, loaderSample, stopButton, read, write;
     private AtomicBoolean stop;
     private boolean closed;
     private int totalImageBytes;
@@ -70,6 +70,7 @@ public final class MainActivity extends Activity {
         nativeSample = button(column, "运行 JNI Homebrew 样本", view -> runNativeSample(NativeRuntime.SAMPLE));
         ipcSample = button(column, "运行 IPC 样本", view -> runNativeSample(NativeRuntime.IPC_SAMPLE));
         tlsSample = button(column, "运行 TLS IPC 样本", view -> runNativeSample(NativeRuntime.TLS_SAMPLE));
+        loaderSample = button(column, "运行装载样本", view -> runNativeSample(NativeRuntime.LOADER_SAMPLE));
         nativeOutcome = new TextView(this);
         nativeOutcome.setTextIsSelectable(true);
         nativeOutcome.setVisibility(View.GONE);
@@ -110,6 +111,7 @@ public final class MainActivity extends Activity {
         nativeSample.setEnabled(!active);
         ipcSample.setEnabled(!active);
         tlsSample.setEnabled(!active);
+        loaderSample.setEnabled(!active);
         read.setEnabled(selected);
         write.setEnabled(selected);
         stopButton.setEnabled(active && stop != null);
@@ -164,7 +166,7 @@ public final class MainActivity extends Activity {
         return new File(directory, filename);
     }
 
-    private void register(RuntimeCore.Program program) {
+    private void register(CatalogProgram program) {
         programs.put(program.id, program);
         totalImageBytes += program.imageSize();
         String label = sampleLabels.getOrDefault(program.id, program.id.substring(0, 16));
@@ -178,7 +180,7 @@ public final class MainActivity extends Activity {
     private void restore() throws IOException {
         for (String name : SAMPLE_ASSETS) {
             try (InputStream input = getAssets().open(name)) {
-                sampleLabels.put(RuntimeCore.load(input).id, name);
+                sampleLabels.put(CatalogProgram.load(input).id, name);
             }
         }
         File directory = path("programs", "unused").getParentFile();
@@ -188,7 +190,7 @@ public final class MainActivity extends Activity {
         for (File file : files) {
             if (programs.size() == CAPACITY) break;
             try (InputStream input = new AtomicFile(file).openRead()) {
-                RuntimeCore.Program program = RuntimeCore.load(input);
+                CatalogProgram program = CatalogProgram.load(input);
                 if (!file.getName().equals(program.id + ".nro")) throw new IOException("digest");
                 checkCapacity(program);
                 register(program);
@@ -222,7 +224,7 @@ public final class MainActivity extends Activity {
     }
 
     private void install(InputStream input) throws IOException {
-        RuntimeCore.Program program = RuntimeCore.load(input);
+        CatalogProgram program = CatalogProgram.load(input);
         if (programs.containsKey(program.id)) { event("already_imported", "", program.id); return; }
         checkCapacity(program);
         writeAtomic(path("programs", program.id + ".nro"), program::writeImage);
@@ -230,7 +232,7 @@ public final class MainActivity extends Activity {
         event("imported", "", program.id);
     }
 
-    private void checkCapacity(RuntimeCore.Program program) throws RuntimeCore.Fault {
+    private void checkCapacity(CatalogProgram program) throws RuntimeCore.Fault {
         if (programs.size() >= CAPACITY || totalImageBytes + program.imageSize() > BYTE_CAPACITY) {
             throw new RuntimeCore.Fault("LIBRARY_FULL");
         }
@@ -240,19 +242,31 @@ public final class MainActivity extends Activity {
 
     private void runSelected() {
         String id = selected();
+        CatalogProgram program = programs.get(id);
         String session = UUID.randomUUID().toString();
         AtomicBoolean cancellation = new AtomicBoolean();
         stop = cancellation;
         display.setImageDrawable(null);
         display.setVisibility(View.GONE);
+        if (program.usesNroBackend()) {
+            nativeOutcome.setVisibility(View.VISIBLE);
+            nativeOutcome.setText("正在运行程序…");
+        } else {
+            nativeOutcome.setVisibility(View.GONE);
+        }
         submit(() -> {
             event("running", session, id);
             try {
-                int code = programs.get(id).run(cancellation, 100000, savePort(id, session),
-                    (width, height, pixels) -> presentFrame(session, width, height, pixels));
-                event("exited", session, Integer.toString(code));
+                if (program.usesNroBackend()) {
+                    publishNativeResult(session, program.runImported(cancellation));
+                } else {
+                    int code = program.runFixture(cancellation, savePort(id, session),
+                        (width, height, pixels) -> presentFrame(session, width, height, pixels));
+                    event("exited", session, Integer.toString(code));
+                }
             } catch (RuntimeCore.Fault fault) {
-                event("STOPPED".equals(fault.getMessage()) ? "stopped" : "fault", session, fault.getMessage());
+                if (program.usesNroBackend()) publishNativeFault(session, fault);
+                else event("STOPPED".equals(fault.getMessage()) ? "stopped" : "fault", session, fault.getMessage());
             }
         });
     }
@@ -268,21 +282,28 @@ public final class MainActivity extends Activity {
         submit(() -> {
             event("running", session, sample);
             try (InputStream image = getAssets().open(sample)) {
-                NativeRuntime.Result result = NativeRuntime.runBundled(image, cancellation, sample);
-                String exit = (result.nativeArm64 ? "arm64-native:" : "cpp-interpreter:") + result.code;
-                String debug = result.debugOutput;
-                String summary = debug.isEmpty() ? "未收到客体调试输出" : "客体调试输出\n" + debug;
-                String events = debug.isEmpty() ? "" : eventLine("guest_debug", session, debug);
-                publishNativeOutcome(summary + "\n退出结果 " + exit, events + eventLine("exited", session, exit));
+                publishNativeResult(session, NativeRuntime.runBundled(image, cancellation, sample));
             } catch (RuntimeCore.Fault fault) {
-                String code = fault.getMessage();
-                boolean stopped = "STOPPED".equals(code);
-                publishNativeOutcome(stopped ? "样本已停止" : "样本运行失败 " + code,
-                    eventLine(stopped ? "stopped" : "fault", session, code));
+                publishNativeFault(session, fault);
             } catch (IOException error) {
                 publishNativeOutcome("无法读取内置样本", eventLine("fault", session, "NATIVE_SAMPLE_IO"));
             }
         });
+    }
+
+    private void publishNativeResult(String session, NativeRuntime.Result result) {
+        String exit = (result.nativeArm64 ? "arm64-native:" : "cpp-interpreter:") + result.code;
+        String debug = result.debugOutput;
+        String summary = debug.isEmpty() ? "未收到客体调试输出" : "客体调试输出\n" + debug;
+        String events = debug.isEmpty() ? "" : eventLine("guest_debug", session, debug);
+        publishNativeOutcome(summary + "\n退出结果 " + exit, events + eventLine("exited", session, exit));
+    }
+
+    private void publishNativeFault(String session, RuntimeCore.Fault fault) {
+        String code = fault.getMessage();
+        boolean stopped = "STOPPED".equals(code);
+        publishNativeOutcome(stopped ? "程序已停止" : "程序运行失败 " + code,
+            eventLine(stopped ? "stopped" : "fault", session, code));
     }
 
     private void presentFrame(String session, int width, int height, int[] pixels) {

@@ -271,6 +271,10 @@ final class RuntimeCore {
     }
 
     static Program load(InputStream source) throws IOException {
+        return loadFixture(readImage(source));
+    }
+
+    static byte[] readImage(InputStream source) throws IOException {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         byte[] chunk = new byte[8192];
         int count;
@@ -279,7 +283,10 @@ final class RuntimeCore {
             if (buffer.size() + count > MAX_IMAGE) throw new Fault("SIZE");
             buffer.write(chunk, 0, count);
         }
-        byte[] image = buffer.toByteArray();
+        return buffer.toByteArray();
+    }
+
+    static Program loadFixture(byte[] image) throws Fault {
         if (image.length < 0x80) throw new Fault("SIZE");
         ByteBuffer words = ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN);
         if (words.getInt(0x10) != 0x304f524e) throw new Fault("MAGIC");
@@ -310,6 +317,10 @@ final class RuntimeCore {
         }
         long memoryEnd = end + u32(words, 0x38);
         if (end != image.length || memoryEnd > MAX_IMAGE) throw new Fault("MEMORY_LIMIT");
+        return new Program(imageId(image), image, textEnd, roStart, roEnd, dataStart, (int) memoryEnd);
+    }
+
+    static String imageId(byte[] image) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(image);
             StringBuilder id = new StringBuilder(64);
@@ -317,7 +328,7 @@ final class RuntimeCore {
                 id.append(Character.forDigit((value >>> 4) & 15, 16));
                 id.append(Character.forDigit(value & 15, 16));
             }
-            return new Program(id.toString(), image, textEnd, roStart, roEnd, dataStart, (int) memoryEnd);
+            return id.toString();
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }

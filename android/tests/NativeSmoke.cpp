@@ -18,11 +18,12 @@ std::vector<uint8_t> read_image(const char* path) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 4) return 2;
+    if (argc != 5) return 2;
     const auto image = read_image(argv[1]);
     const auto ipc_image = read_image(argv[2]);
     const auto tls_image = read_image(argv[3]);
-    if (image.empty() || ipc_image.empty() || tls_image.empty()) return 3;
+    const auto loader_image = read_image(argv[4]);
+    if (image.empty() || ipc_image.empty() || tls_image.empty() || loader_image.empty()) return 3;
     for (const auto engine : {hnr::Engine::interpreter, hnr::Engine::arm64}) {
         hnr::SessionResult result;
         const auto fault = hnr::run_nro(image.data(), image.size(), engine, result);
@@ -84,4 +85,23 @@ int main(int argc, char** argv) {
     }
     std::cout << "PASS: guest TLS construction, nested calls, backward branch, CMIF control and session close.\n";
     std::cout << "PASS: a self-branch exhausts its budget and a stack escape is rejected.\n";
+    if (hnr::inspect_nro(loader_image.data(), loader_image.size()) != hnr::Fault::none) return 16;
+    for (const auto engine : {hnr::Engine::interpreter, hnr::Engine::arm64}) {
+        hnr::SessionResult result;
+        const auto fault = hnr::run_nro(loader_image.data(), loader_image.size(), engine, result);
+        if (fault != hnr::Fault::none) {
+            std::cerr << hnr::fault_name(fault) << '\n';
+            return 17;
+        }
+        if (result.exit_value != 42 || result.debug_output != "NRO loader and heap ready") return 18;
+        auto read_only_target = loader_image;
+        replace_word(read_only_target, 0x1020, 0x80); // RELA targeting an executable word.
+        if (hnr::inspect_nro(read_only_target.data(), read_only_target.size()) != hnr::Fault::relocation ||
+            hnr::run_nro(read_only_target.data(), read_only_target.size(), engine, result) != hnr::Fault::relocation) return 19;
+        auto orphan_bitmap = loader_image;
+        replace_word(orphan_bitmap, 0x1038, 3); // RELR starts with a bitmap instead of an address.
+        if (hnr::inspect_nro(orphan_bitmap.data(), orphan_bitmap.size()) != hnr::Fault::relocation) return 20;
+    }
+    std::cout << "PASS: MOD0 RELA and RELR, zero BSS, heap query, allocation, shrink and zeroed regrowth.\n";
+    std::cout << "PASS: read-only relocation destination and orphan RELR bitmap rejected during inspection.\n";
 }
