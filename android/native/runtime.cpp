@@ -43,7 +43,9 @@ enum class Svc : uint16_t {
     send_with_tls = 0x21,
     send_with_user_buffer = 0x22,
     output_debug_string = 0x27,
-    get_info = 0x29
+    get_info = 0x29,
+    hnr_frame = 0x7f02,
+    hnr_input = 0x7f03
 };
 struct Layout {
     size_t entry = 0, text_end = 0, ro_begin = 0, ro_end = 0,
@@ -146,7 +148,9 @@ bool supported_service(Svc service) {
         case Svc::send_with_tls:
         case Svc::send_with_user_buffer:
         case Svc::output_debug_string:
-        case Svc::get_info: return true;
+        case Svc::get_info:
+        case Svc::hnr_frame:
+        case Svc::hnr_input: return true;
     }
     return false;
 }
@@ -452,7 +456,7 @@ Fault inspect_nro(const uint8_t* image, size_t size) {
     return prepare_nro(image, size, layout, program, fixups);
 }
 
-Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& result) {
+Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& result, uint32_t buttons) {
     result = {};
     Layout layout;
     std::vector<Instruction> program;
@@ -465,6 +469,7 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
     Cpu cpu;
     auto& registers = cpu.regs;
     std::string output;
+    std::optional<GraphicsFrame> frame;
     size_t debug_calls = 0;
     size_t steps = 0;
     size_t pc = layout.entry;
@@ -537,9 +542,31 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
             case Svc::get_info:
                 get_info(memory, registers);
                 break;
+            case Svc::hnr_input:
+                registers[0] = buttons & kInputMask;
+                break;
+            case Svc::hnr_frame: {
+                constexpr size_t max_frame_bytes = 20 + 16 * 20;
+                const uint64_t count = registers[1];
+                if (frame) {
+                    registers[0] = kernel_result(125);
+                    break;
+                }
+                GraphicsFrame candidate;
+                if (count > max_frame_bytes || !parse_graphics_frame(
+                        memory.read(registers[0], static_cast<size_t>(count)),
+                        static_cast<size_t>(count), candidate)) {
+                    registers[0] = kernel_result(115);
+                    break;
+                }
+                frame = std::move(candidate);
+                registers[0] = 0;
+                break;
+            }
             case Svc::exit_process:
                 result.exit_value = static_cast<uint32_t>(registers[0]);
                 result.debug_output = std::move(output);
+                result.frame = std::move(frame);
                 return Fault::none;
             case Svc::output_debug_string:
                 if (++debug_calls > kDebugCallLimit) return Fault::debug_quota;

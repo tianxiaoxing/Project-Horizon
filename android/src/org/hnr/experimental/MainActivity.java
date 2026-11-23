@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.system.Os;
 import android.system.OsConstants;
 import android.util.AtomicFile;
+import android.view.KeyEvent;
 import android.view.View;
 import android.widget.*;
 import java.io.*;
@@ -32,9 +33,10 @@ public final class MainActivity extends Activity {
     private EditText save;
     private TextView log, nativeOutcome;
     private ImageView display;
-    private Button pick, samples, run, nativeSample, ipcSample, tlsSample, loaderSample, stopButton, read, write;
+    private Button pick, samples, run, nativeSample, ipcSample, tlsSample, loaderSample, graphicsSample, stopButton, read, write;
     private AtomicBoolean stop;
-    private boolean closed;
+    private boolean closed, operationInProgress, graphicsPreview;
+    private int graphicsInput;
     private int totalImageBytes;
 
     @Override public void onCreate(Bundle state) {
@@ -71,6 +73,10 @@ public final class MainActivity extends Activity {
         ipcSample = button(column, "运行 IPC 样本", view -> runNativeSample(NativeRuntime.IPC_SAMPLE));
         tlsSample = button(column, "运行 TLS IPC 样本", view -> runNativeSample(NativeRuntime.TLS_SAMPLE));
         loaderSample = button(column, "运行装载样本", view -> runNativeSample(NativeRuntime.LOADER_SAMPLE));
+        graphicsSample = button(column, "运行图形样本", view -> {
+            graphicsInput = 0;
+            runNativeSample(NativeRuntime.GRAPHICS_SAMPLE);
+        });
         nativeOutcome = new TextView(this);
         nativeOutcome.setTextIsSelectable(true);
         nativeOutcome.setVisibility(View.GONE);
@@ -103,6 +109,7 @@ public final class MainActivity extends Activity {
     }
 
     private void busy(boolean active) {
+        operationInProgress = active;
         pick.setEnabled(!active);
         samples.setEnabled(!active);
         selection.setEnabled(!active);
@@ -112,6 +119,7 @@ public final class MainActivity extends Activity {
         ipcSample.setEnabled(!active);
         tlsSample.setEnabled(!active);
         loaderSample.setEnabled(!active);
+        graphicsSample.setEnabled(!active);
         read.setEnabled(selected);
         write.setEnabled(selected);
         stopButton.setEnabled(active && stop != null);
@@ -199,6 +207,7 @@ public final class MainActivity extends Activity {
     }
 
     private void pickDocument() {
+        graphicsPreview = false;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*");
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         try { startActivityForResult(intent, PICK); }
@@ -241,6 +250,7 @@ public final class MainActivity extends Activity {
     private String selected() { return ids.get(selection.getSelectedItemPosition()); }
 
     private void runSelected() {
+        graphicsPreview = false;
         String id = selected();
         CatalogProgram program = programs.get(id);
         String session = UUID.randomUUID().toString();
@@ -271,7 +281,24 @@ public final class MainActivity extends Activity {
         });
     }
 
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        int key = event.getKeyCode();
+        if (graphicsPreview && (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+            if (!operationInProgress && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                int direction = key == KeyEvent.KEYCODE_DPAD_LEFT ? 1 : 2;
+                if (direction != graphicsInput) {
+                    graphicsInput = direction;
+                    runNativeSample(NativeRuntime.GRAPHICS_SAMPLE);
+                }
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
     private void runNativeSample(String sample) {
+        graphicsPreview = NativeRuntime.GRAPHICS_SAMPLE.equals(sample);
+        int buttons = graphicsPreview ? graphicsInput : 0;
         String session = UUID.randomUUID().toString();
         AtomicBoolean cancellation = new AtomicBoolean();
         stop = cancellation;
@@ -282,7 +309,7 @@ public final class MainActivity extends Activity {
         submit(() -> {
             event("running", session, sample);
             try (InputStream image = getAssets().open(sample)) {
-                publishNativeResult(session, NativeRuntime.runBundled(image, cancellation, sample));
+                publishNativeResult(session, NativeRuntime.runBundled(image, cancellation, sample, buttons));
             } catch (RuntimeCore.Fault fault) {
                 publishNativeFault(session, fault);
             } catch (IOException error) {
@@ -296,6 +323,11 @@ public final class MainActivity extends Activity {
         String debug = result.debugOutput;
         String summary = debug.isEmpty() ? "未收到客体调试输出" : "客体调试输出\n" + debug;
         String events = debug.isEmpty() ? "" : eventLine("guest_debug", session, debug);
+        NativeRuntime.Frame frame = result.frame;
+        if (frame != null) {
+            presentFrame(session, frame.width, frame.height, frame.pixels);
+            summary += "\n图形后端 " + frame.renderer;
+        }
         publishNativeOutcome(summary + "\n退出结果 " + exit, events + eventLine("exited", session, exit));
     }
 

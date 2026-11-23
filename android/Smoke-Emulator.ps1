@@ -25,7 +25,7 @@ disk.dataPartition.size=4G
 hw.cpu.arch=x86_64
 hw.cpu.ncore=4
 hw.gpu.enabled=yes
-hw.gpu.mode=swiftshader_indirect
+hw.gpu.mode=swiftshader
 hw.keyboard=yes
 hw.lcd.density=240
 hw.lcd.height=1600
@@ -45,7 +45,7 @@ function RunAdb([string[]]$arguments) {
 & $adb -P 15039 start-server
 if ($LASTEXITCODE) { throw 'Could not start HNR ADB server' }
 try {
-    $emuProcess = Start-Process -FilePath $emulator -ArgumentList @('-avd','HnrApi35','-port',"$hnrConsole",'-no-window','-no-snapshot','-no-audio','-no-boot-anim','-gpu','swiftshader_indirect') -WindowStyle Hidden -PassThru -RedirectStandardOutput 'work/hnr-emulator/stdout.txt' -RedirectStandardError 'work/hnr-emulator/stderr.txt'
+    $emuProcess = Start-Process -FilePath $emulator -ArgumentList @('-avd','HnrApi35','-port',"$hnrConsole",'-no-window','-no-snapshot','-no-audio','-no-boot-anim','-gpu','swiftshader') -WindowStyle Hidden -PassThru -RedirectStandardOutput 'work/hnr-emulator/stdout.txt' -RedirectStandardError 'work/hnr-emulator/stderr.txt'
     $ready = $false
     for ($attempt=0; $attempt -lt 90; $attempt++) {
         if ((& $adb -P 15039 -s $serial shell getprop sys.boot_completed 2>$null) -eq '1') {
@@ -59,18 +59,22 @@ try {
     RunAdb @('shell','getprop','ro.product.cpu.abi')
     RunAdb @('shell','input','keyevent','KEYCODE_WAKEUP')
     RunAdb @('shell','wm','dismiss-keyguard')
-    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-nro-loader.apk")
+    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-vulkan-frame.apk")
     if ($RuntimeOnly) {
         RunAdb @('install','-r',"$hnrRoot/work/android-build/instrumentation/hnr-smoke.apk")
         $integration = @(RunAdb @('shell','am','instrument','-w','-r','org.hnr.experimental.smoke/org.hnr.experimental.NativeIntegration'))
-        $integration
+        $integration | Where-Object { $_ -notmatch '^INSTRUMENTATION_RESULT: frame_png=' }
         $text = $integration -join "`n"
         if ($text -notmatch 'PASS native-exit\.nro: Horizon SVC reached HNR / cpp-interpreter:42' -or
             $text -notmatch 'PASS native-ipc\.nro: en-US / cpp-interpreter:42' -or
             $text -notmatch 'PASS native-tls\.nro: en-US / cpp-interpreter:42' -or
             $text -notmatch 'PASS native-loader\.nro: NRO loader and heap ready / cpp-interpreter:42' -or
             $text -notmatch 'PASS imported NRO: reopened exact image / cpp-interpreter:42' -or
+            $text -notmatch 'PASS native-graphics\.nro: (Vulkan|Software) 96x54 bitmap and input-dependent pixels' -or
             $text -notmatch 'INSTRUMENTATION_CODE: -1') { throw 'Android JNI integration verification failed' }
+        $png = [regex]::Match($text,'(?m)^INSTRUMENTATION_RESULT: frame_png=([a-zA-Z0-9+/=]+)\s*$')
+        if (!$png.Success) { throw 'Rendered Android frame missing from integration output' }
+        [IO.File]::WriteAllBytes("$hnrRoot/outputs/hnr-vulkan-frame.png",[Convert]::FromBase64String($png.Groups[1].Value))
         return
     }
     RunAdb @('shell','am','start','-W','-n','org.hnr.experimental/.MainActivity')

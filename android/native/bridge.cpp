@@ -12,13 +12,30 @@ hnr::Fault read_image(JNIEnv* env, jbyteArray input, std::vector<uint8_t>& bytes
     env->GetByteArrayRegion(input, 0, size, reinterpret_cast<jbyte*>(bytes.data()));
     return env->ExceptionCheck() ? hnr::Fault::image : hnr::Fault::none;
 }
+
+void deliver_frame(JNIEnv* env, jintArray target, const hnr::GraphicsFrame& frame) {
+    std::vector<uint32_t> pixels;
+    const bool vulkan = hnr::render_vulkan(frame, pixels);
+    if (!vulkan) pixels = hnr::render_software(frame);
+    const jint metadata[] = { static_cast<jint>(frame.width), static_cast<jint>(frame.height), vulkan ? 1 : 2 };
+    env->SetIntArrayRegion(target, 0, hnr::kFrameMetadataInts, metadata);
+    if (!env->ExceptionCheck()) {
+        static_assert(sizeof(jint) == sizeof(uint32_t));
+        env->SetIntArrayRegion(target, hnr::kFrameMetadataInts, static_cast<jsize>(pixels.size()),
+                               reinterpret_cast<const jint*>(pixels.data()));
+    }
+}
 }
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_hnr_experimental_NativeRuntime_runNro(JNIEnv* env, jclass, jbyteArray input, jbyteArray output,
-                                              jboolean allow_native) {
+                                              jintArray frame_output, jboolean allow_native, jint buttons) {
     if (env->GetArrayLength(output) < static_cast<jsize>(hnr::kDebugLimit)) {
         return -static_cast<jlong>(hnr::Fault::debug_quota);
+    }
+    const auto frame_size = hnr::kFrameMetadataInts + hnr::kFramePixelsMax;
+    if (env->GetArrayLength(frame_output) < static_cast<jsize>(frame_size)) {
+        return -static_cast<jlong>(hnr::Fault::guest_memory);
     }
 
 #if defined(__aarch64__)
@@ -33,11 +50,15 @@ Java_org_hnr_experimental_NativeRuntime_runNro(JNIEnv* env, jclass, jbyteArray i
     try {
         std::vector<uint8_t> bytes;
         auto fault = read_image(env, input, bytes);
-        if (fault == hnr::Fault::none) fault = hnr::run_nro(bytes.data(), bytes.size(), engine, result);
+        if (fault == hnr::Fault::none) {
+            fault = hnr::run_nro(bytes.data(), bytes.size(), engine, result, static_cast<uint32_t>(buttons));
+        }
         if (fault != hnr::Fault::none) return -static_cast<jlong>(fault);
+        if (result.frame) deliver_frame(env, frame_output, *result.frame);
     } catch (const std::bad_alloc&) {
         return -static_cast<jlong>(hnr::Fault::map);
     }
+    if (env->ExceptionCheck()) return 0;
     const auto length = static_cast<jsize>(result.debug_output.size());
     if (length != 0) {
         env->SetByteArrayRegion(output, 0, length, reinterpret_cast<const jbyte*>(result.debug_output.data()));

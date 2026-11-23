@@ -18,12 +18,13 @@ std::vector<uint8_t> read_image(const char* path) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 5) return 2;
+    if (argc != 6) return 2;
     const auto image = read_image(argv[1]);
     const auto ipc_image = read_image(argv[2]);
     const auto tls_image = read_image(argv[3]);
     const auto loader_image = read_image(argv[4]);
-    if (image.empty() || ipc_image.empty() || tls_image.empty() || loader_image.empty()) return 3;
+    const auto graphics_image = read_image(argv[5]);
+    if (image.empty() || ipc_image.empty() || tls_image.empty() || loader_image.empty() || graphics_image.empty()) return 3;
     for (const auto engine : {hnr::Engine::interpreter, hnr::Engine::arm64}) {
         hnr::SessionResult result;
         const auto fault = hnr::run_nro(image.data(), image.size(), engine, result);
@@ -104,4 +105,25 @@ int main(int argc, char** argv) {
     }
     std::cout << "PASS: MOD0 RELA and RELR, zero BSS, heap query, allocation, shrink and zeroed regrowth.\n";
     std::cout << "PASS: read-only relocation destination and orphan RELR bitmap rejected during inspection.\n";
+    for (const auto engine : {hnr::Engine::interpreter, hnr::Engine::arm64}) {
+        for (uint32_t buttons : {0u, 2u}) {
+            hnr::SessionResult result;
+            const auto fault = hnr::run_nro(graphics_image.data(), graphics_image.size(), engine, result, buttons);
+            if (fault != hnr::Fault::none) {
+                std::cerr << hnr::fault_name(fault) << '\n';
+                return 21;
+            }
+            if (result.exit_value != 42 || !result.frame || result.debug_output != "HNR graphics submitted") return 22;
+            const auto pixels = hnr::render_software(*result.frame);
+            if (result.frame->width != 96 || result.frame->height != 54 || pixels[0] != 0xff102a38 ||
+                pixels[20 * 96 + (buttons == 2 ? 70 : 28)] != 0xffffb45f ||
+                pixels[20 * 96 + (buttons == 2 ? 28 : 70)] != 0xff176d79) return 23;
+        }
+        hnr::SessionResult rejected;
+        auto invalid = graphics_image;
+        replace_word(invalid, 0x1020, 0xffffffff); // Rectangle height outside the frame.
+        if (hnr::run_nro(invalid.data(), invalid.size(), engine, rejected) != hnr::Fault::none ||
+            rejected.frame || rejected.exit_value != 1) return 24;
+    }
+    std::cout << "PASS: guest frame commands, input-dependent placement and invalid rectangle rejection.\n";
 }
