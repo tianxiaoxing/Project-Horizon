@@ -1,0 +1,58 @@
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$toolsDir = Join-Path $root 'work/android-tools'
+$build = (New-Item -ItemType Directory -Force (Join-Path $root 'work/android-build')).FullName
+$output = Join-Path $root 'outputs/hnr-android-research.apk'
+$lock = Get-Content (Join-Path $PSScriptRoot 'toolchain.lock.json') -Raw | ConvertFrom-Json
+foreach ($entry in @(@('jdk.zip', $lock.jdk.sha256), @('platform-36_r02.zip', $lock.platform.sha256), @('build-tools_r36_windows.zip', $lock.buildTools.sha256))) {
+    if ((Get-FileHash (Join-Path $toolsDir $entry[0]) -Algorithm SHA256).Hash -ne $entry[1]) {
+        throw "Tool archive hash mismatch for $($entry[0])"
+    }
+}
+$jdk = @(Get-ChildItem "$toolsDir/jdk" -Directory -Filter 'jdk-17.0.20.1+1')
+$platform = @(Get-ChildItem "$toolsDir/platforms" -Filter android.jar -Recurse)
+$aapt = @(Get-ChildItem "$toolsDir/build-tools" -Filter aapt2.exe -Recurse)
+if ($jdk.Count -ne 1 -or $platform.Count -ne 1 -or $aapt.Count -ne 1) { throw 'Pinned Android tools absent or ambiguous' }
+$env:JAVA_HOME = $jdk[0].FullName
+$env:PATH = "$env:JAVA_HOME/bin;$env:PATH"
+$env:ANDROID_USER_HOME = (New-Item -ItemType Directory -Force "$build/android-user").FullName
+$env:GRADLE_USER_HOME = (New-Item -ItemType Directory -Force "$build/gradle-user").FullName
+$env:TEMP = $env:TMP = (New-Item -ItemType Directory -Force "$build/tmp").FullName
+$classes = (New-Item -ItemType Directory -Force "$build/classes").FullName
+$assets = (New-Item -ItemType Directory -Force "$build/assets").FullName
+$bt = $aapt[0].Directory.FullName
+$jar = $platform[0].FullName
+function Run($cmd, [string[]]$arguments) {
+    & $cmd @arguments
+    if ($LASTEXITCODE -ne 0) { throw "$cmd exited $LASTEXITCODE" }
+}
+Add-Type -Path (Join-Path $root 'src/Core.cs')
+[IO.File]::WriteAllBytes("$assets/exit42.nro", [Hnr.Fixture]::Make(42))
+[IO.File]::WriteAllBytes("$assets/exit7.nro", [Hnr.Fixture]::Make(7))
+$java = Join-Path $env:JAVA_HOME 'bin/java.exe'
+$javac = Join-Path $env:JAVA_HOME 'bin/javac.exe'
+$source = Join-Path $PSScriptRoot 'src/org/hnr/experimental'
+$testClasses = (New-Item -ItemType Directory -Force "$build/test-classes").FullName
+Run $javac @('-version')
+Run $javac @('-encoding','UTF-8','--release','11','-d',$testClasses,"$source/RuntimeCore.java","$PSScriptRoot/tests/CoreTest.java")
+Run $java @('-cp',$testClasses,'org.hnr.experimental.CoreTest',"$assets/exit42.nro","$assets/exit7.nro")
+Run $javac @('-encoding','UTF-8','--release','11','-classpath',$jar,'-d',$classes,"$source/RuntimeCore.java","$source/MainActivity.java")
+Run "$env:JAVA_HOME/bin/jar.exe" @('--create','--file',"$build/classes.jar",'-C',$classes,'.')
+Run $java @('-cp',"$bt/lib/d8.jar",'com.android.tools.r8.D8','--min-api','26','--lib',$jar,'--output',$build,"$build/classes.jar")
+Run "$bt/aapt2.exe" @('link','-o',"$build/unsigned.apk",'-I',$jar,'--manifest',"$PSScriptRoot/AndroidManifest.xml",'-A',$assets)
+Push-Location $build
+try { Run "$env:JAVA_HOME/bin/jar.exe" @('--update','--file','unsigned.apk','classes.dex') }
+finally { Pop-Location }
+Run "$bt/zipalign.exe" @('-f','-P','16','4',"$build/unsigned.apk","$build/aligned.apk")
+$key = "$build/hnr-debug.p12"
+if (!(Test-Path $key)) {
+    Run "$env:JAVA_HOME/bin/keytool.exe" @('-genkeypair','-storetype','PKCS12','-keystore',$key,'-storepass','android','-keypass','android','-alias','hnr-local-debug','-dname','CN=HNR Local Debug','-keyalg','RSA','-keysize','2048','-validity','10000')
+}
+$signer = "$bt/lib/apksigner.jar"
+$signed = "$build/signed.apk"
+Run $java @('-jar',$signer,'sign','--ks',$key,'--ks-pass','pass:android','--key-pass','pass:android','--out',$signed,"$build/aligned.apk")
+Run $java @('-jar',$signer,'verify','--verbose','--print-certs',$signed)
+Run "$bt/zipalign.exe" @('-c','-P','16','4',$signed)
+Run "$bt/aapt2.exe" @('dump','badging',$signed)
+Copy-Item $signed $output -Force
+Get-FileHash $output -Algorithm SHA256 | Format-List
