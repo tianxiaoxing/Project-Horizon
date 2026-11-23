@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 object NativeRuntime {
     const val SAMPLE = "native-exit.nro"
     private const val SAMPLE_SIZE = 0x3000
+    private const val DEBUG_LIMIT = 1024
 
     private val available = try {
         System.loadLibrary("hnr_runtime")
@@ -37,14 +38,22 @@ object NativeRuntime {
         }
         if (bytes.size() != SAMPLE_SIZE) throw RuntimeCore.Fault("NATIVE_SAMPLE_SIZE")
         if (cancelled.get()) throw RuntimeCore.Fault("STOPPED")
-        val result = runExitNro(bytes.toByteArray())
+        val debug = ByteArray(DEBUG_LIMIT)
+        val result = runNro(bytes.toByteArray(), debug)
         if (result < 0) throw RuntimeCore.Fault(faultName(-result.toInt()))
         if (cancelled.get()) throw RuntimeCore.Fault("STOPPED")
-        return Result(result.toInt(), result ushr 32 == 1L)
+        val length = (result ushr 33).toInt()
+        if (length > debug.size) throw RuntimeCore.Fault("NATIVE_DEBUG_LENGTH")
+        val text = String(debug, 0, length, Charsets.UTF_8)
+        return Result(result.toInt(), (result ushr 32 and 1L) != 0L, text)
     }
 
-    class Result(@JvmField val code: Int, @JvmField val nativeArm64: Boolean)
+    class Result(
+        @JvmField val code: Int,
+        @JvmField val nativeArm64: Boolean,
+        @JvmField val debugOutput: String
+    )
 
-    @JvmStatic private external fun runExitNro(image: ByteArray): Long
+    @JvmStatic private external fun runNro(image: ByteArray, debug: ByteArray): Long
     @JvmStatic private external fun faultName(fault: Int): String
 }

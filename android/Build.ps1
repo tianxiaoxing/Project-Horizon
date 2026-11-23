@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $toolsDir = Join-Path $root 'work/android-tools'
 $build = (New-Item -ItemType Directory -Force (Join-Path $root 'work/android-build')).FullName
-$output = Join-Path $root 'outputs/hnr-android-native-pilot.apk'
+$output = Join-Path $root 'outputs/hnr-android-horizon-svc.apk'
 $lock = Get-Content (Join-Path $PSScriptRoot 'toolchain.lock.json') -Raw | ConvertFrom-Json
 foreach ($entry in @(@('jdk.zip', $lock.jdk.sha256), @('platform-36_r02.zip', $lock.platform.sha256), @('build-tools_r36_windows.zip', $lock.buildTools.sha256))) {
     if ((Get-FileHash (Join-Path $toolsDir $entry[0]) -Algorithm SHA256).Hash -ne $entry[1]) {

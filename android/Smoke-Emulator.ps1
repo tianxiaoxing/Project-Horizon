@@ -5,8 +5,8 @@ $env:ANDROID_HOME = Join-Path $hnrRoot 'work/android-tools'
 $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 $env:ANDROID_USER_HOME = (New-Item -ItemType Directory -Force 'work/hnr-emulator').FullName
 $env:ANDROID_AVD_HOME = (New-Item -ItemType Directory -Force 'work/hnr-emulator/avd').FullName
-$env:ANDROID_ADB_SERVER_PORT = '15037'
-$env:ADB_SERVER_SOCKET = 'tcp:127.0.0.1:15037'
+$env:ANDROID_ADB_SERVER_PORT = '15039'
+$env:ADB_SERVER_SOCKET = 'tcp:127.0.0.1:15039'
 $env:TEMP = $env:TMP = (New-Item -ItemType Directory -Force 'work/hnr-emulator/tmp').FullName
 $adb = Join-Path $env:ANDROID_HOME 'platform-tools/adb.exe'
 $emulator = Join-Path $env:ANDROID_HOME 'emulator/emulator.exe'
@@ -35,19 +35,19 @@ tag.id=default
 "@ | Set-Content -LiteralPath "$avdData/config.ini" -Encoding ascii
 $hnrConsole = 5676
 $serial = "emulator-$hnrConsole"
-$ports = @(Get-NetTCPConnection -State Listen -LocalPort $hnrConsole,5677,15037 -ErrorAction SilentlyContinue)
+$ports = @(Get-NetTCPConnection -State Listen -LocalPort $hnrConsole,5677,15039 -ErrorAction SilentlyContinue)
 if ($ports.Count) { throw 'HNR emulator/ADB port is already in use' }
 function RunAdb([string[]]$arguments) {
-    & $adb -P 15037 -s $serial @arguments
+    & $adb -P 15039 -s $serial @arguments
     if ($LASTEXITCODE -ne 0) { throw "HNR simulator ADB exited $LASTEXITCODE" }
 }
-& $adb -P 15037 start-server
+& $adb -P 15039 start-server
 if ($LASTEXITCODE) { throw 'Could not start HNR ADB server' }
 try {
     $emuProcess = Start-Process -FilePath $emulator -ArgumentList @('-avd','HnrApi35','-port',"$hnrConsole",'-no-window','-no-snapshot','-no-audio','-no-boot-anim','-gpu','swiftshader_indirect') -WindowStyle Hidden -PassThru -RedirectStandardOutput 'work/hnr-emulator/stdout.txt' -RedirectStandardError 'work/hnr-emulator/stderr.txt'
     $ready = $false
     for ($attempt=0; $attempt -lt 90; $attempt++) {
-        if ((& $adb -P 15037 -s $serial shell getprop sys.boot_completed 2>$null) -eq '1') {
+        if ((& $adb -P 15039 -s $serial shell getprop sys.boot_completed 2>$null) -eq '1') {
             $ready = $true
             break
         }
@@ -56,12 +56,23 @@ try {
     }
     if (!$ready) { throw 'HNR emulator failed to boot within 180s' }
     RunAdb @('shell','getprop','ro.product.cpu.abi')
+    RunAdb @('shell','input','keyevent','KEYCODE_WAKEUP')
     RunAdb @('shell','wm','dismiss-keyguard')
-    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-native-pilot.apk")
+    RunAdb @('install','-r',"$hnrRoot/outputs/hnr-android-horizon-svc.apk")
     RunAdb @('shell','am','start','-W','-n','org.hnr.experimental/.MainActivity')
     function SnapshotHnr {
-        RunAdb @('shell','uiautomator','dump','/data/local/tmp/hnr-smoke.xml') | Out-Null
-        [xml]((RunAdb @('shell','cat','/data/local/tmp/hnr-smoke.xml')) -join "`n")
+        $remote = "/data/local/tmp/hnr-smoke-$([guid]::NewGuid().ToString('N')).xml"
+        try {
+            for ($attempt=0; $attempt -lt 6; $attempt++) {
+                $dump = (RunAdb @('shell','uiautomator','dump',$remote) 2>&1) -join "`n"
+                if ($dump.Contains('UI hierchary dumped') -or $dump.Contains('UI hierarchy dumped')) {
+                    $snapshot = [xml]((RunAdb @('shell','cat',$remote)) -join "`n")
+                    if ($snapshot.SelectSingleNode("//node[@package='org.hnr.experimental']")) { return $snapshot }
+                }
+                Start-Sleep -Seconds 2
+            }
+            throw 'HNR emulator window did not become ready'
+        } finally { RunAdb @('shell','rm','-f',$remote) | Out-Null }
     }
     $ui = SnapshotHnr
     if (!$ui.SelectSingleNode("//*[contains(@text,'JNI 运行核心可用')]")) { throw 'JNI library did not load' }
@@ -71,12 +82,15 @@ try {
     $ui = SnapshotHnr
     $result = $ui.SelectSingleNode("//*[contains(@text,'cpp-interpreter:42')]")
     if (!$result) { throw 'Guest did not exit with 42 on the Android JNI path' }
+    $guestDebug = $result.text.IndexOf('Horizon SVC reached HNR')
+    $guestExit = $result.text.IndexOf('cpp-interpreter:42')
+    if ($guestDebug -lt 0 -or $guestDebug -ge $guestExit) { throw 'Guest debug output did not arrive before exit' }
     $result.text
 } finally {
     if ($emuProcess) {
-        & $adb -P 15037 -s $serial emu kill 2>$null
+        & $adb -P 15039 -s $serial emu kill 2>$null
         if (!$emuProcess.WaitForExit(10000)) { Stop-Process -Id $emuProcess.Id -ErrorAction SilentlyContinue }
     }
-    & $adb -P 15037 kill-server
+    & $adb -P 15039 kill-server
 }
 Pop-Location

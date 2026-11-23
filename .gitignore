@@ -8,3 +8,4 @@ local.properties
 android/.cxx/
 android/.kotlin/
 outputs/android-native-sha256.txt
+outputs/android-horizon-svc-sha256.txt

@@ -2,20 +2,21 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
-#include <vector>
+#include <string>
 
 namespace hnr {
 enum class Fault {
-    none, image, segment, mod0, entry, instruction, syscall, budget, map, protect
+    none, image, segment, mod0, entry, instruction, syscall, budget, map, protect,
+    debug_range, debug_quota
 };
-const char* fault_name(Fault fault);
+enum class Engine { interpreter, arm64 };
+constexpr size_t kDebugLimit = 1024;
 
-// This plan may contain only register-only instructions using x0 through x7.
-// It always ends in RET. Loaders for broader guests need a different executor.
-struct ExitPlan {
-    std::vector<uint32_t> code;
+struct SessionResult {
+    uint32_t exit_value = 0;
+    std::string debug_output;
 };
-Fault compile_exit_plan(const uint8_t* image, size_t size, ExitPlan& plan);
-uint32_t interpret_exit_plan(const ExitPlan& plan);
-Fault execute_exit_plan_arm64(const ExitPlan& plan, uint32_t& result);
+
+const char* fault_name(Fault fault);
+Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& result);
 }

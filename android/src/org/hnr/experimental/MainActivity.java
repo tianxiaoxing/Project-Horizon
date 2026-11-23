@@ -244,6 +244,7 @@ public final class MainActivity extends Activity {
             event("running", session, NativeRuntime.SAMPLE);
             try (InputStream image = getAssets().open(NativeRuntime.SAMPLE)) {
                 NativeRuntime.Result result = NativeRuntime.runBundled(image, cancellation);
+                if (!result.debugOutput.isEmpty()) event("guest_debug", session, result.debugOutput);
                 event("exited", session, (result.nativeArm64 ? "arm64-native:" : "cpp-interpreter:") + result.code);
             } catch (RuntimeCore.Fault fault) {
                 event("STOPPED".equals(fault.getMessage()) ? "stopped" : "fault", session, fault.getMessage());
