@@ -1,0 +1,330 @@
+package com.droiddeck.launcher.ui
+
+import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyPress
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.droiddeck.launcher.R
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.projecthorizon.library.GameLibrary
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w1200dp-h752dp-land", application = android.app.Application::class)
+class NavTabsTest {
+    @get:Rule val compose = createRobolectricComposeRule()
+    private val ctx: Context = ApplicationProvider.getApplicationContext()
+    private val defaultBar = listOf(HORIZON_HOME, HORIZON_LIBRARY, "switch", HORIZON_ANDROID_GAMES, "pc", "setup", NavTabs.MORE)
+    private val defaultMore = listOf("downloads", "updates", "soundtracks", "components", "storage", "sync", "decky", "boot-movies")
+
+    @Before @After fun reset() {
+        ctx.getSharedPreferences("session", Context.MODE_PRIVATE).edit().clear().commit()
+        NavTabs.load(ctx)
+    }
+
+    @Test fun aFreshInstallShowsTheDefaultBarMoreAndHiddenTabs() {
+        assertEquals(defaultBar, navigationKeys(state()))
+        assertEquals(defaultMore, NavTabs.more(state()))
+        assertEquals(TabPlace.HIDDEN, NavTabs.place(state(), HORIZON_ANDROID_APPS))
+        assertEquals(TabPlace.HIDDEN, NavTabs.place(state(), "agent"))
+        assertFalse(com.droiddeck.launcher.agent.AgentTab.shown)
+        assertTrue(NavTabs.isDefault())
+    }
+
+    @Test fun showingMusicOnceKeepsItShownAfterReload() {
+        place("soundtracks", TabPlace.BAR)
+        NavTabs.load(ctx)
+        assertEquals(defaultBar.dropLast(1) + listOf("soundtracks", NavTabs.MORE), navigationKeys(state()))
+    }
+
+    @Test fun shelvedTabsLeaveTheBarAndAddMoreAtTheEnd() {
+        place("pc", TabPlace.MORE)
+        val s = state()
+        assertEquals(listOf("pc") + defaultMore, NavTabs.more(s))
+        assertEquals(NavTabs.MORE, navigationKeys(s).last())
+        assertFalse("pc" in navigationKeys(s))
+    }
+
+    @Test fun appsAndTheDevHarnessCanBeShownWithoutHomeScreenOrDeveloperTools() {
+        place(HORIZON_ANDROID_GAMES, TabPlace.MORE)
+        assertTrue(HORIZON_ANDROID_GAMES in NavTabs.more(state()))
+        place("agent", TabPlace.BAR)
+        assertTrue(com.droiddeck.launcher.agent.AgentTab.shown)
+    }
+
+    @Test fun resettingPutsBackTheDefaultLayout() {
+        place("downloads", TabPlace.BAR)
+        place("updates", TabPlace.HIDDEN)
+        moveTab("downloads", -1)
+        assertFalse(NavTabs.isDefault())
+        NavTabs.reset(ctx)
+        NavTabs.load(ctx)
+        assertTrue(NavTabs.isDefault())
+        assertEquals(defaultBar, navigationKeys(state()))
+    }
+
+    @Test fun anOldLayoutKeepsWhatItsSwitchesShowed() {
+        ctx.getSharedPreferences("session", Context.MODE_PRIVATE).edit().clear()
+            .putBoolean("gameStoresEnabled", false).putBoolean("soundtracksEnabled", false).commit()
+        NavTabs.load(ctx)
+        val s = state()
+        assertTrue(navigationKeys(s).containsAll(listOf(HORIZON_HOME, "pc", HORIZON_ANDROID_GAMES, "components", "setup")))
+        assertEquals(listOf("storage", "sync", "decky", "boot-movies"), NavTabs.more(s))
+        listOf("stores", "downloads", "soundtracks", "android-apps", "agent").forEach { assertEquals(it, TabPlace.HIDDEN, NavTabs.place(s, it)) }
+        val prefs = ctx.getSharedPreferences("session", Context.MODE_PRIVATE)
+        assertFalse(prefs.contains("gameStoresEnabled"))
+        assertFalse(prefs.contains("soundtracksEnabled"))
+    }
+
+    @Test fun hiddenTabsAreNowhereAndSetupCannotBeHidden() {
+        place("updates", TabPlace.HIDDEN)
+        place("setup", TabPlace.HIDDEN)
+        val s = state()
+        assertFalse("updates" in navigationKeys(s))
+        assertFalse("updates" in NavTabs.more(s))
+        assertTrue("setup" in navigationKeys(s))
+    }
+
+    @Test fun updatesAndMusicHideLikeAnyOtherTab() {
+        place("updates", TabPlace.HIDDEN)
+        place("soundtracks", TabPlace.HIDDEN)
+        assertEquals(TabPlace.HIDDEN, NavTabs.place(state(), "updates"))
+        assertEquals(TabPlace.MORE, NavTabs.place(state(), "components"))
+        assertEquals(TabPlace.MORE, NavTabs.place(state(), "downloads"))
+        assertEquals(listOf("downloads", "components", "storage", "sync", "decky", "boot-movies"), NavTabs.more(state()))
+    }
+
+    @Test fun movingSwapsWithTheNextVisibleTabAndPersists() {
+        moveTab("pc", -1)
+        val expected = listOf(HORIZON_HOME, HORIZON_LIBRARY, "switch", "pc", HORIZON_ANDROID_GAMES)
+        assertEquals(expected, navigationKeys(state()).take(5))
+        NavTabs.load(ctx)
+        assertEquals(expected, navigationKeys(state()).take(5))
+    }
+
+    @Test fun existingLayoutsFoldRelatedPagesIntoEachPlatformAndPreserveItsPosition() {
+        val saved = listOf("stores", "updates", "desktop", HORIZON_ANDROID_APPS, "pc", HORIZON_ANDROID_GAMES, "downloads", "setup")
+        val arranged = NavTabs.arrange(saved)
+        assertEquals(NavTabs.ALL.toSet(), arranged.toSet())
+        assertEquals(listOf("updates", "pc", HORIZON_ANDROID_GAMES, "downloads", "setup"),
+            arranged.filter { it in saved })
+        val legacy = NavTabs.arrange(listOf(HORIZON_ANDROID_APPS, "steam", "games", "desktop", "stores", "setup"))
+        assertEquals(listOf(HORIZON_ANDROID_GAMES, "pc", "setup"), legacy.filter { it in listOf(HORIZON_ANDROID_GAMES, "pc", "setup") })
+        assertEquals("pc", topLevelPage("stores"))
+        assertEquals(HORIZON_ANDROID_GAMES, topLevelPage(HORIZON_ANDROID_APPS))
+        assertEquals("pc", parentPage("steam"))
+    }
+
+    @Test fun storageAndSyncJoinMoreForUsersWithASavedLayout() {
+        ctx.getSharedPreferences("session", Context.MODE_PRIVATE).edit()
+            .putString("navTabOrder", "steam,games,soundtracks,stores,desktop,agent,components,android-apps,setup,updates")
+            .putString("navTabShelved", "soundtracks").commit()
+        NavTabs.load(ctx)
+        assertEquals(listOf("soundtracks", "storage", "sync", "decky", "boot-movies"), NavTabs.more(state()))
+        place("sync", TabPlace.BAR)
+        NavTabs.load(ctx)
+        assertTrue("sync" in navigationKeys(state()))
+    }
+
+    @Test fun moreCarriesTheDownloadCountAndBadgesOfShelvedTabs() {
+        place("downloads", TabPlace.MORE)
+        place("setup", TabPlace.MORE)
+        val s = state(downloads = 3, setupReady = false)
+        assertEquals(3, railCount(s, NavTabs.MORE))
+        assertTrue(railBadge(s, NavTabs.MORE))
+        place("downloads", TabPlace.BAR)
+        assertEquals(0, railCount(s, NavTabs.MORE))
+        assertEquals(3, railCount(s, "downloads"))
+        assertEquals(0, railCount(s, "stores"))
+    }
+
+    @Test fun sideRailShowsTheDownloadCountOnMoreWhenDownloadsIsShelved() {
+        place("downloads", TabPlace.MORE)
+        val s = state(downloads = 2)
+        compose.setContent {
+            DroidDeckTheme {
+                CompositionLocalProvider(LocalFrontFocus provides FrontFocus()) {
+                    Box(Modifier.height(752.dp)) { SideRail(s, HORIZON_HOME, {}, {}, actions(), Modifier) }
+                }
+            }
+        }
+        compose.onNodeWithTag("rail-downloads").assertDoesNotExist()
+        compose.onNode(hasTestTag("rail-more")).assertIsDisplayed()
+        compose.onNode(hasText("2") and hasParentTag("rail-more"), useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test fun morePageListsShelvedTabsWithTheirCount() {
+        place("downloads", TabPlace.MORE)
+        place("components", TabPlace.MORE)
+        val s = state(downloads = 4)
+        compose.setContent {
+            DroidDeckTheme {
+                CompositionLocalProvider(LocalFrontFocus provides FrontFocus()) {
+                    FocusGlideHost { Box(Modifier.fillMaxSize()) { MorePage(s, actions(), {}, Modifier.fillMaxSize()) } }
+                }
+            }
+        }
+        compose.onNodeWithTag("more-downloads").assertIsDisplayed()
+        compose.onNodeWithTag("more-components").assertIsDisplayed()
+        compose.onNode(hasText("4") and hasParentTag("more-downloads"), useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test fun backFromAShelvedTabReturnsToMore() {
+        place("pc", TabPlace.MORE)
+        var back: androidx.activity.OnBackPressedDispatcher? = null
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            back = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            DroidDeckTheme { FrontEndScreen(state(), actions(), page = null) }
+        }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onNodeWithTag("rail-more").performClick()
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onNodeWithTag("more-pc").performClick()
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onNodeWithTag("more-pc").assertDoesNotExist()
+        compose.runOnIdle { back!!.onBackPressed() }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithTag("more-pc").assertIsDisplayed()
+    }
+
+    @Test fun startupWithHomeHiddenNeverLandsOnABareComponentsSelection() {
+        place(HORIZON_HOME, TabPlace.HIDDEN)
+        repeat(NavTabs.ALL.size) { moveTab("components", -1) }
+        assertEquals("components", navigationKeys(state()).first())
+        compose.mainClock.autoAdvance = false
+        compose.setContent { DroidDeckTheme { FrontEndScreen(state(), actions(), page = null) } }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onNode(hasText(ctx.getString(com.droiddeck.launcher.R.string.content_page_gone))).assertDoesNotExist()
+        compose.onNode(hasTestTag("rail-$HORIZON_LIBRARY") and androidx.compose.ui.test.isSelected()).assertExists()
+    }
+
+    @Test fun androidPaneEntryTargetsGamesAndDirectionsReachAppsAndReturn() {
+        val focus = FrontFocus()
+        val route = mutableStateOf(HORIZON_ANDROID_GAMES)
+        compose.setContent {
+            CompositionLocalProvider(LocalFrontFocus provides focus) {
+                DroidDeckTheme { HorizonPlatformHeader(route.value, Modifier) { route.value = it } }
+            }
+        }
+        compose.runOnIdle { focus.paneEntry().requestFocus() }
+        val games = compose.onNodeWithText(ctx.getString(R.string.horizon_tab_games))
+        val apps = compose.onNodeWithText(ctx.getString(R.string.horizon_tab_apps))
+        games.assertIsSelected().assertIsFocused()
+        games.performKeyPress(pad(android.view.KeyEvent.KEYCODE_DPAD_RIGHT))
+        apps.assertIsSelected().assertIsFocused()
+        compose.runOnIdle { assertEquals(HORIZON_ANDROID_APPS, route.value) }
+        apps.performKeyPress(pad(android.view.KeyEvent.KEYCODE_DPAD_LEFT))
+        games.assertIsSelected().assertIsFocused()
+    }
+
+    @Test fun pcGamesOffersSteamLaunchAndSteamPageSeparately() {
+        val host = org.robolectric.Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).create()
+        val library = GameLibrary(host.get(), { emptyList() }, { false })
+        var starts = 0
+        var page: String? = null
+        compose.setContent {
+            DroidDeckTheme {
+                CompositionLocalProvider(LocalGameLibrary provides library) {
+                    HorizonGamePage("pc", state(), actions(onPlay = { starts++ }), Modifier.fillMaxSize()) { page = it }
+                }
+            }
+        }
+        val play = compose.onNodeWithTag("pc-play-steam")
+        play.assertIsDisplayed().requestFocus()
+        play.performKeyPress(pad(android.view.KeyEvent.KEYCODE_BUTTON_A))
+        compose.runOnIdle {
+            assertEquals(1, starts)
+            assertEquals(null, page)
+        }
+        compose.onNodeWithText(ctx.getString(R.string.horizon_pc_steam_page)).performClick()
+        compose.runOnIdle {
+            assertEquals(1, starts)
+            assertEquals("steam", page)
+        }
+    }
+
+    @Test fun setupListMovesATabAcrossTheMoreLineWithTheControllerAndHidesWithItsSwitch() {
+        moveTab("pc", 1)
+        compose.setContent {
+            DroidDeckTheme {
+                CompositionLocalProvider(LocalFrontFocus provides FrontFocus()) {
+                    androidx.compose.foundation.layout.Column(Modifier.height(752.dp).verticalScroll(rememberScrollState())) {
+                        TabsSettingsGroup(MenuHost(), state(), actions())
+                    }
+                }
+            }
+        }
+        val last = navigationKeys(state()).last { it != NavTabs.MORE }
+        compose.onNodeWithTag("tab-row-$last").requestFocus()
+        compose.onNodeWithTag("tab-row-$last").performKeyPress(pad(android.view.KeyEvent.KEYCODE_BUTTON_Y))
+        compose.onNodeWithTag("tab-row-$last").performKeyPress(pad(android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+        compose.onNodeWithTag("tab-row-$last").performKeyPress(pad(android.view.KeyEvent.KEYCODE_BUTTON_Y))
+        compose.runOnIdle { assertEquals(last, NavTabs.more(state()).first()) }
+        compose.onNodeWithTag("tab-shown-pc").performClick()
+        compose.runOnIdle { assertFalse("pc" in navigationKeys(state())) }
+        compose.onNodeWithTag("tab-shown-setup").performClick()
+        compose.runOnIdle { assertTrue("setup" in navigationKeys(state())) }
+    }
+
+    private fun pad(code: Int) = androidx.compose.ui.input.key.KeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
+
+    private fun place(key: String, where: TabPlace, s: FrontEndState = state()) {
+        NavTabs.setHidden(ctx, key, where == TabPlace.HIDDEN)
+        if (where == TabPlace.HIDDEN) return
+        val keys = NavTabs.listed(s)
+        val more = keys.filter { if (it == key) where == TabPlace.MORE else it in NavTabs.shelved }
+        NavTabs.rearrange(ctx, s, keys - more.toSet(), more)
+    }
+
+    private fun moveTab(key: String, step: Int, s: FrontEndState = state()) {
+        val keys = NavTabs.listed(s)
+        val rows = moveTabRow(tabRows(keys.filter { it !in NavTabs.shelved }, keys.filter { it in NavTabs.shelved }), key, step) ?: return
+        val split = rows.indexOf(rows.first { it !in keys })
+        NavTabs.rearrange(ctx, s, rows.subList(0, split), rows.subList(split + 1, rows.size))
+    }
+
+    private fun hasParentTag(tag: String) = androidx.compose.ui.test.hasAnyAncestor(hasTestTag(tag))
+
+    private fun state(downloads: Int = 0, setupReady: Boolean = true) = FrontEndState(
+        installed = "r9", ready = setupReady, available = null, busy = false, stage = "", percent = -1,
+        desktopInstalled = true, offlineAccount = null, offline = false, frameGenLabel = "", romsDir = null, logsEnabled = false,
+        steamGames = emptyList(), emulators = emptyList(), running = null,
+        storeDownloadsActive = downloads,
+    )
+
+    private fun actions(onPlay: () -> Unit = {}) = FrontEndActions(
+        onPlay = onPlay, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {}, onRom = {}, onResume = {},
+        onSteamSettings = {}, onDesktopSettings = {}, onInstallPackage = {}, onRemovePackage = {},
+        onRuntime = {}, onFrameGenPick = {}, onImportLossless = {}, onProtons = {}, onComponents = {},
+        onPerformance = {}, onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
+        
+        onSetPhantomProcessLimit = { _, _ -> }, onRemoveDesktop = {},
+    )
+}

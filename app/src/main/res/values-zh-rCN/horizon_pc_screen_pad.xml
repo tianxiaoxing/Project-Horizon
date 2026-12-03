@@ -1,0 +1,5 @@
+<resources>
+    <string name="horizon_pc_screen_pad">屏幕手柄</string>
+    <string name="horizon_pc_screen_pad_keys">键盘（十字键为方向，A 确认，B 返回，X 空格）</string>
+    <string name="horizon_pc_screen_pad_native">游戏手柄</string>
+</resources>

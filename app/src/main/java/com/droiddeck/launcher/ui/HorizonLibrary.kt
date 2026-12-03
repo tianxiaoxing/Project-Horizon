@@ -1,0 +1,565 @@
+package com.droiddeck.launcher.ui
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.view.KeyEvent
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.annotation.StringRes
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.droiddeck.launcher.BuildConfig
+import com.droiddeck.launcher.R
+import java.io.File
+import java.io.IOException
+import java.text.DateFormat
+import java.util.Date
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.projecthorizon.library.EntryStatus
+import org.projecthorizon.library.Game
+import org.projecthorizon.library.GameCore
+import org.projecthorizon.library.GameLibrary
+import org.projecthorizon.library.GamePlatform
+import org.projecthorizon.library.GameRuntime
+import org.projecthorizon.library.GameStore
+import org.projecthorizon.library.InstallStatus
+import org.projecthorizon.library.LaunchEntry
+
+internal const val HORIZON_HOME = "horizon-home"
+internal const val HORIZON_LIBRARY = "horizon-library"
+internal const val HORIZON_ANDROID_GAMES = "android-games"
+internal const val HORIZON_ANDROID_APPS = "android-apps"
+internal val LocalGameLibrary = staticCompositionLocalOf<GameLibrary?> { null }
+
+private enum class LibraryFilter(@StringRes val label: Int, val platform: GamePlatform? = null) {
+    ALL(R.string.horizon_game_all),
+    SWITCH(R.string.horizon_switch_platform, GamePlatform.SWITCH),
+    ANDROID(R.string.horizon_android_platform, GamePlatform.ANDROID),
+    PC(R.string.horizon_pc_tab, GamePlatform.PC),
+    FAVORITES(R.string.horizon_game_favorites),
+}
+
+private enum class GameDialog { GAME, APK, DROIDDECK, REMOVE }
+
+@Composable
+internal fun HorizonPlatformHeader(route: String, modifier: Modifier, onSelect: (String) -> Unit) {
+    val isPc = topLevelPage(route) == "pc"
+    val sections = if (isPc) listOf("pc", "desktop", "stores") else listOf(HORIZON_ANDROID_GAMES, HORIZON_ANDROID_APPS)
+    val labels = if (isPc) listOf(R.string.horizon_tab_games, R.string.horizon_tab_desktop_runtime, R.string.rail_stores)
+        else listOf(R.string.horizon_tab_games, R.string.horizon_tab_apps)
+    val selected = when {
+        route in sections -> sections.indexOf(route)
+        isPc && (route.startsWith("emu:") || route.startsWith("rom:") || route.startsWith("user:") ||
+            route in setOf("store", "pc-runtime")) -> 1
+        else -> 0
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Title(stringResource(if (isPc) R.string.horizon_pc_tab else R.string.horizon_android_platform))
+        SheetChips(
+            labels.map { stringResource(it) }, selected,
+            selectedModifier = if (isPc) Modifier else Modifier.paneEntry(),
+        ) { onSelect(sections[it]) }
+    }
+}
+
+@Composable
+internal fun HorizonGamePage(route: String, s: FrontEndState, a: FrontEndActions, modifier: Modifier, onSelect: (String) -> Unit) {
+    val library = LocalGameLibrary.current ?: return
+    val fixedFilter = when (route) {
+        "switch" -> LibraryFilter.SWITCH
+        "pc" -> LibraryFilter.PC
+        HORIZON_ANDROID_GAMES -> LibraryFilter.ANDROID
+        else -> null
+    }
+    var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var gameId by rememberSaveable { mutableStateOf<String?>(null) }
+    var dialog by rememberSaveable { mutableStateOf<GameDialog?>(null) }
+    var cardToRestore by rememberSaveable { mutableStateOf<String?>(null) }
+    val game = library.games.firstOrNull { it.id == gameId }
+    val grid = rememberLazyGridState()
+    val homeScroll = rememberScrollState()
+    val focus = LocalFrontFocus.current
+    val keyboardMode = LocalInputModeManager.current.inputMode != InputMode.Touch
+    fun back() {
+        library.clearMessage()
+        gameId = null
+    }
+    val open: (Game, String) -> Unit = { item, focusKey ->
+        cardToRestore = focusKey
+        library.clearMessage()
+        gameId = item.id
+    }
+    LaunchedEffect(gameId, cardToRestore) {
+        val key = cardToRestore ?: return@LaunchedEffect
+        if (gameId == null) {
+            if (keyboardMode && focus != null) {
+                focusWithinFrames(done = { focus.last == key }, target = { focus.items[key] ?: FocusRequester.Default })
+            }
+            cardToRestore = null
+        }
+    }
+
+    BackHandler(gameId != null && dialog == null) { back() }
+    val content = modifier.backButton(gameId != null && dialog == null, ::back)
+    if (gameId != null) {
+        if (game != null) HorizonGameDetail(game, library, a, content, ::back) { dialog = it }
+        else Column(content, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SecondaryButton(stringResource(R.string.horizon_game_back), onClick = ::back)
+            Text(stringResource(if (library.discovery == null && !library.scanFailed) R.string.horizon_game_scanning else R.string.horizon_game_missing))
+        }
+    } else if (route == HORIZON_HOME) {
+        Column(content.verticalScroll(homeScroll), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Title(stringResource(R.string.horizon_game_home))
+            val platforms = LibraryFilter.entries.filter { it != LibraryFilter.FAVORITES }
+            SheetChips(platforms.map { stringResource(it.label) }, platforms.indexOf(filter).coerceAtLeast(0)) { filter = platforms[it] }
+            val games = library.games.filter { filter.platform == null || it.platform == filter.platform }
+            val recent = games.filter { it.lastPlayed > 0 }.sortedByDescending { it.lastPlayed }.take(6)
+            val quick = recent.firstOrNull { row -> library.default(row)?.let { library.status(it) == EntryStatus.READY } == true }
+            LibraryMessage(library)
+            HomeGames(R.string.horizon_game_recent, "recent", recent, library, open) {
+                if (quick != null) SecondaryButton(stringResource(R.string.horizon_game_continue, quick.title)) {
+                    library.default(quick)?.let { library.launch(quick, it, a.onSteamGame) }
+                }
+            }
+            HomeGames(R.string.horizon_game_favorites, "favorites", games.filter(library::favorite).take(8), library, open)
+        }
+    } else {
+        val shownFilter = fixedFilter ?: if (filter == LibraryFilter.FAVORITES) filter else LibraryFilter.ALL
+        val games = library.games.filter { row ->
+            (shownFilter.platform == null || row.platform == shownFilter.platform) &&
+                (shownFilter != LibraryFilter.FAVORITES || library.favorite(row)) &&
+                (query.isBlank() || row.title.contains(query.trim(), true) || row.platformId?.contains(query.trim(), true) == true)
+        }
+        Column(content, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (route != "pc" && route != HORIZON_ANDROID_GAMES) Title(stringResource(fixedFilter?.label ?: R.string.horizon_game_library))
+            if (fixedFilter == null) {
+                val views = listOf(LibraryFilter.ALL, LibraryFilter.FAVORITES)
+                SheetChips(views.map { stringResource(it.label) }, views.indexOf(shownFilter)) { filter = views[it] }
+            }
+            Actions {
+                if (fixedFilter == LibraryFilter.PC) {
+                    PrimaryButton(
+                        stringResource(R.string.games_play_steam), enabled = !s.busy, main = true,
+                        icon = Icons.Filled.PlayArrow,
+                        modifier = Modifier.testTag("pc-play-steam").controllerConfirm(!s.busy, a.onPlay),
+                        onClick = a.onPlay,
+                    )
+                    SecondaryButton(stringResource(R.string.horizon_pc_steam_page)) { onSelect("steam") }
+                }
+                SearchFilterButton(query, { query = it }, stringResource(R.string.horizon_game_search))
+                SecondaryButton(stringResource(R.string.horizon_game_add), modifier = Modifier.paneItem("horizon:add")) { dialog = GameDialog.GAME }
+                if (fixedFilter != LibraryFilter.PC) SecondaryButton(stringResource(R.string.horizon_game_bind_apk)) { dialog = GameDialog.APK }
+                if (fixedFilter == LibraryFilter.SWITCH && BuildConfig.DEBUG) {
+                    SecondaryButton(stringResource(R.string.horizon_game_embedded_switch)) { onSelect("switch-tools") }
+                }
+                if (fixedFilter == LibraryFilter.PC) {
+                    PcGameImportActions(s, a)
+                    SecondaryButton(stringResource(R.string.horizon_pc_manage_games)) { onSelect("games") }
+                    if (library.discovery?.droidDeck != null) SecondaryButton(stringResource(R.string.horizon_game_open_droiddeck), onClick = library::openDroidDeck)
+                }
+            }
+            LibraryMessage(library)
+            if (games.isEmpty()) Text(stringResource(when {
+                library.discovery == null && !library.scanFailed -> R.string.horizon_game_scanning
+                query.isNotBlank() -> R.string.horizon_game_no_results
+                else -> R.string.horizon_game_empty
+            }), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LazyVerticalGrid(GridCells.Adaptive(140.dp), state = grid, modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(games, key = Game::id) { row ->
+                    GameCard(row, library, showPlatform = fixedFilter == null) { open(row, "horizon:grid:${row.id}") }
+                }
+            }
+        }
+    }
+
+    fun setGame(id: String?) {
+        if (id != null) {
+            gameId = id
+            dialog = null
+        }
+    }
+    when (dialog) {
+        GameDialog.GAME -> MetadataDialog(game, fixedFilter?.platform ?: filter.platform, library, { dialog = null }, ::setGame)
+        GameDialog.APK -> ApkBindingDialog(game, fixedFilter == LibraryFilter.SWITCH, library, { dialog = null }, ::setGame)
+        GameDialog.DROIDDECK -> if (game != null) DroidDeckBindingDialog(game, library, { dialog = null }, ::setGame)
+        GameDialog.REMOVE -> if (game != null) LibraryDialog(
+            stringResource(R.string.horizon_game_remove), { dialog = null },
+            text = { Text(stringResource(R.string.horizon_game_remove_confirm)) },
+        ) {
+            SecondaryButton(stringResource(R.string.horizon_game_remove)) {
+                if (library.remove(game)) {
+                    dialog = null
+                    back()
+                }
+            }
+        }
+        null -> Unit
+    }
+}
+
+@Composable
+private fun HomeGames(
+    @StringRes title: Int,
+    row: String,
+    games: List<Game>,
+    library: GameLibrary,
+    open: (Game, String) -> Unit,
+    action: @Composable () -> Unit = {},
+) {
+    HorizonWorkspaceSection(stringResource(title)) {
+        action()
+        if (games.isEmpty()) Text(stringResource(R.string.horizon_game_empty_section), style = MaterialTheme.typography.bodyMedium)
+        else ArtGrid(games.map { game ->
+            val key = "$row:${game.id}"
+            Tile(game.title, stringResource(game.platform.label()), game.cover, key, iconBitmap = game.icon(library)) { open(game, "tile:$key") }
+        }, wide = true)
+    }
+}
+
+@Composable
+private fun GameCard(game: Game, library: GameLibrary, showPlatform: Boolean, open: () -> Unit) {
+    val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val hot = rememberHot(src)
+    val pal = LocalPalette.current
+    Column(Modifier.fillMaxWidth().paneItem("horizon:grid:${game.id}").glideBorder(hot, Shape12, pal.signal)
+        .background(pal.surface, Shape12).clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, onClick = open)
+        .controllerConfirm(onClick = open).padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Art(game.cover, null, game.title, Modifier.fillMaxWidth(), true, game.icon(library))
+        Text(game.title, style = MaterialTheme.typography.titleSmall, color = pal.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (showPlatform) Text(stringResource(game.platform.label()), style = MaterialTheme.typography.labelMedium, color = pal.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun HorizonGameDetail(game: Game, library: GameLibrary, a: FrontEndActions, modifier: Modifier, back: () -> Unit, open: (GameDialog) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val latestGame by rememberUpdatedState(game)
+    var background by rememberSaveable { mutableStateOf(false) }
+    var imageProblem by remember(game.id) { mutableStateOf(false) }
+    var importing by remember { mutableStateOf(false) }
+    val importArt = rememberLauncherForActivityResult(OpenDocument()) { uri ->
+        if (uri != null) {
+            importing = true
+            val isBackground = background
+            scope.launch {
+                try {
+                    val file = withContext(Dispatchers.IO) { importImage(context, uri, if (isBackground) 1440 else 800) }
+                    val current = latestGame
+                    val before = if (isBackground) current.background else current.cover
+                    val updated = if (isBackground) current.copy(background = file) else current.copy(cover = file)
+                    if (library.save(updated)) {
+                        if (before?.parentFile == file.parentFile && library.games.none { it.cover == before || it.background == before }) before?.delete()
+                    } else file.delete()
+                    imageProblem = false
+                } catch (_: IOException) {
+                    imageProblem = true
+                } catch (_: SecurityException) {
+                    imageProblem = true
+                } finally {
+                    importing = false
+                }
+            }
+        }
+    }
+    val chosen = library.default(game)
+    val playable = chosen != null && library.status(chosen) == EntryStatus.READY
+    val playFocus = remember(game.id, playable) { FocusRequester() }
+    var focused by remember(game.id, playable) { mutableStateOf(false) }
+    val requestPlayFocus = Modifier.focusRequester(playFocus).onFocusChanged { focused = it.isFocused }
+    val keyboardMode = LocalInputModeManager.current.inputMode != InputMode.Touch
+    LaunchedEffect(game.id) { if (keyboardMode) focusWithinFrames(done = { focused }) { playFocus } }
+    Box(modifier) {
+        game.background?.let { CoverImage(it, Modifier.fillMaxSize().alpha(0.16f)) }
+        HorizonWorkspace(game.title, Modifier.fillMaxSize(), stringResource(game.platform.label())) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (game.cover != null || game.icon(library) != null) Art(game.cover, null, game.title, Modifier.size(96.dp), true, game.icon(library))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    game.platformId?.let { Text(stringResource(R.string.horizon_game_original_id, it)) }
+                    Text(stringResource(when (library.installation(game)) {
+                        InstallStatus.INSTALLED -> R.string.horizon_game_installed
+                        InstallStatus.UNKNOWN -> R.string.horizon_game_installation_external
+                        InstallStatus.MISSING -> R.string.horizon_game_not_installed
+                    }))
+                    val recent = game.lastPlayed.takeIf { it > 0 }?.let { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)) }
+                    Text(recent?.let { stringResource(R.string.horizon_game_last_played, it) } ?: stringResource(R.string.horizon_game_never_played))
+                    Text(stringResource(R.string.horizon_game_playtime, game.playedMillis / 3_600_000, game.playedMillis / 60_000 % 60))
+                }
+            }
+            if (game.description.isNotBlank()) Text(game.description)
+            LibraryMessage(library)
+            Actions {
+                PrimaryButton(stringResource(R.string.horizon_game_play), enabled = playable, main = true,
+                    modifier = Modifier.testTag("horizon-play").then(if (playable) requestPlayFocus else Modifier)) {
+                    chosen?.let { library.launch(game, it, a.onSteamGame) }
+                }
+                SecondaryButton(stringResource(R.string.horizon_game_back), modifier = if (!playable) requestPlayFocus else Modifier, onClick = back)
+                SecondaryButton(stringResource(if (library.favorite(game)) R.string.horizon_game_unfavorite else R.string.horizon_game_favorite)) { library.toggleFavorite(game) }
+                SecondaryButton(stringResource(R.string.horizon_game_edit)) { open(GameDialog.GAME) }
+            }
+            HorizonWorkspaceSection(stringResource(R.string.horizon_game_entries)) {
+                if (game.entries.isEmpty()) Text(stringResource(R.string.horizon_game_no_entries))
+                for (entry in game.entries) {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        val runtime = stringResource(entry.runtime.label())
+                        Text(if (entry.id == chosen?.id) stringResource(R.string.horizon_game_default, runtime) else runtime,
+                            style = MaterialTheme.typography.titleSmall)
+                        if (entry.runtime.isApk || entry.runtime.usesDroidDeck) {
+                            Text(library.app(entry)?.app?.packageName ?: entry.target.substringBefore('#'), style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text(stringResource(library.status(entry).label(entry.runtime)), style = MaterialTheme.typography.bodyMedium)
+                        Actions {
+                            if (game.entries.size > 1 && entry.id != game.defaultEntryId) {
+                                SecondaryButton(stringResource(R.string.horizon_game_set_default)) { library.chooseDefault(game, entry) }
+                            }
+                            if (entry.id != chosen?.id && library.status(entry) == EntryStatus.READY) {
+                                SecondaryButton(stringResource(R.string.horizon_game_play_once)) { library.launch(game, entry, a.onSteamGame) }
+                            }
+                            if (entry.runtime.usesDroidDeck) SecondaryButton(stringResource(R.string.horizon_game_unbind)) { library.unbind(game, entry) }
+                        }
+                    }
+                }
+                Actions {
+                    SecondaryButton(stringResource(R.string.horizon_game_bind_apk)) { open(GameDialog.APK) }
+                    SecondaryButton(stringResource(R.string.horizon_game_bind_droiddeck)) { open(GameDialog.DROIDDECK) }
+                    if (game.entries.any { it.runtime.usesDroidDeck } && library.discovery?.droidDeck != null) {
+                        SecondaryButton(stringResource(R.string.horizon_game_open_droiddeck), onClick = library::openDroidDeck)
+                    }
+                }
+            }
+            Actions {
+                SecondaryButton(stringResource(R.string.horizon_game_cover), enabled = !importing) { background = false; importArt.launch(arrayOf("image/*")) }
+                SecondaryButton(stringResource(R.string.horizon_game_background), enabled = !importing) { background = true; importArt.launch(arrayOf("image/*")) }
+                if (GameStore.records.any { it.id == game.id }) SecondaryButton(stringResource(R.string.horizon_game_remove)) { open(GameDialog.REMOVE) }
+            }
+            if (imageProblem) Text(stringResource(R.string.horizon_game_image_error), color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+
+@Composable
+private fun LibraryMessage(library: GameLibrary) {
+    val message = library.message ?: when {
+        !GameStore.readable -> R.string.horizon_game_store_error
+        library.scanFailed -> R.string.horizon_game_scan_failed
+        else -> null
+    }
+    if (message != null) Text(stringResource(message), color = MaterialTheme.colorScheme.error)
+}
+
+@Composable
+private fun LibraryDialog(title: String, close: () -> Unit, text: @Composable () -> Unit, confirm: @Composable () -> Unit = {}) {
+    AlertDialog(onDismissRequest = close, modifier = Modifier.backButton(true, close), title = { Text(title) },
+        text = text, confirmButton = confirm, dismissButton = { SecondaryButton(stringResource(R.string.common_cancel), onClick = close) })
+}
+
+@Composable
+private fun MetadataDialog(game: Game?, initial: GamePlatform?, library: GameLibrary, close: () -> Unit, done: (String?) -> Unit) {
+    val confirmedSwitch = game?.entries?.any { library.app(it)?.isNxExport == true } == true
+    val choices = if (confirmedSwitch) listOf(GamePlatform.SWITCH) else GamePlatform.entries
+    var platform by rememberSaveable { mutableStateOf(game?.platform ?: initial ?: GamePlatform.UNSPECIFIED) }
+    var title by rememberSaveable { mutableStateOf(game?.title.orEmpty()) }
+    var originalId by rememberSaveable { mutableStateOf(game?.platformId.orEmpty()) }
+    var description by rememberSaveable { mutableStateOf(game?.description.orEmpty()) }
+    val selectedPlatform = if (confirmedSwitch) GamePlatform.SWITCH else platform
+    val invalid = selectedPlatform == GamePlatform.SWITCH && originalId.isNotBlank() && GameCore.platformId(selectedPlatform, originalId) == null
+    LibraryDialog(stringResource(if (game == null) R.string.horizon_game_add else R.string.horizon_game_edit), close, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(title, { title = it }, label = { Text(stringResource(R.string.horizon_game_name)) }, singleLine = true)
+            if (confirmedSwitch) Text(stringResource(R.string.horizon_switch_platform))
+            else SheetChips(choices.map { stringResource(it.label()) }, choices.indexOf(platform)) {
+                val next = choices[it]
+                if (platform != next) originalId = ""
+                platform = next
+            }
+            OutlinedTextField(originalId, { originalId = it }, label = {
+                Text(stringResource(if (selectedPlatform == GamePlatform.SWITCH) R.string.horizon_game_title_id_field else R.string.horizon_game_id_field))
+            }, singleLine = true, isError = invalid)
+            if (invalid) Text(stringResource(R.string.horizon_game_bad_title_id), color = MaterialTheme.colorScheme.error)
+            OutlinedTextField(description, { description = it }, label = { Text(stringResource(R.string.horizon_game_description)) }, maxLines = 3)
+        }
+    }) {
+        PrimaryButton(stringResource(R.string.horizon_game_save), enabled = title.isNotBlank() && !invalid && GameStore.readable) {
+            done(library.edit(game, selectedPlatform, originalId, title, description))
+        }
+    }
+}
+
+@Composable
+private fun ApkBindingDialog(game: Game?, switch: Boolean, library: GameLibrary, close: () -> Unit, done: (String?) -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var nx by rememberSaveable { mutableStateOf(switch || game?.platform == GamePlatform.SWITCH) }
+    val apps = library.discovery?.apps.orEmpty().filter {
+        (game == null || game.platform == GamePlatform.SWITCH || !it.isNxExport) &&
+            (it.app.label.contains(query.trim(), true) || it.app.packageName.contains(query.trim(), true))
+    }
+    LibraryDialog(stringResource(R.string.horizon_game_bind_apk), close, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val nativeLabel = stringResource(R.string.horizon_runtime_android)
+            val nxLabel = stringResource(if (game == null) R.string.horizon_game_classify_switch_apk else R.string.horizon_runtime_nx_android)
+            SheetChips(listOf(nativeLabel, nxLabel), if (nx) 1 else 0) { nx = it == 1 }
+            SearchFilterButton(query, { query = it }, stringResource(R.string.horizon_game_apk_search))
+            if (game != null) Text(stringResource(R.string.horizon_game_move_binding), style = MaterialTheme.typography.bodySmall)
+            LazyColumn(Modifier.heightIn(max = 220.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                items(apps, key = { it.target }) { item ->
+                    Row(Modifier.fillMaxWidth().clickable(enabled = GameStore.readable) {
+                        val useNx = nx || item.isNxExport
+                        done(library.bind(game, LaunchEntry(if (useNx) GameRuntime.NX2ARM_ANDROID else GameRuntime.ANDROID_NATIVE, item.target), game == null && useNx))
+                    }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        item.app.icon?.let { Image(it.asImageBitmap(), null, Modifier.size(32.dp)) }
+                        Column {
+                            Text(item.app.label, style = MaterialTheme.typography.titleSmall)
+                            Text(item.app.packageName, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+            if (apps.isEmpty()) Text(stringResource(R.string.horizon_game_no_results))
+        }
+    })
+}
+
+@Composable
+private fun DroidDeckBindingDialog(game: Game, library: GameLibrary, close: () -> Unit, done: (String?) -> Unit) {
+    var target by rememberSaveable { mutableStateOf("") }
+    var linux by rememberSaveable { mutableStateOf(false) }
+    val id = GameCore.droidDeckId(target)
+    LibraryDialog(stringResource(R.string.horizon_game_bind_droiddeck), close, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SheetChips(listOf(stringResource(R.string.horizon_runtime_droiddeck), stringResource(R.string.horizon_runtime_nx_linux)), if (linux) 1 else 0) {
+                linux = it == 1
+            }
+            Text(stringResource(if (linux) R.string.horizon_game_bind_linux_hint else R.string.horizon_game_bind_deck_hint))
+            OutlinedTextField(target, { target = it }, label = { Text(stringResource(R.string.horizon_game_deck_id)) }, singleLine = true,
+                isError = target.isNotBlank() && id == null)
+            Text(stringResource(R.string.horizon_game_move_binding), style = MaterialTheme.typography.bodySmall)
+        }
+    }) {
+        PrimaryButton(stringResource(R.string.horizon_game_save), enabled = id != null && GameStore.readable) {
+            id?.let { done(library.bind(game, LaunchEntry(if (linux) GameRuntime.NX2ARM_LINUX else GameRuntime.DROIDDECK, it))) }
+        }
+    }
+}
+
+private fun Modifier.backButton(enabled: Boolean, back: () -> Unit) = if (!enabled) this else onPreviewKeyEvent {
+    val event = it.nativeKeyEvent
+    if (event.keyCode != KeyEvent.KEYCODE_BUTTON_B) false else {
+        if (event.action == KeyEvent.ACTION_UP) back()
+        true
+    }
+}
+
+private fun Game.icon(library: GameLibrary): Bitmap? = entries.firstNotNullOfOrNull { library.app(it)?.app?.icon }
+
+@StringRes
+private fun GamePlatform.label(): Int = when (this) {
+    GamePlatform.SWITCH -> R.string.horizon_switch_platform
+    GamePlatform.PC -> R.string.horizon_pc_tab
+    GamePlatform.ANDROID -> R.string.horizon_android_platform
+    GamePlatform.UNSPECIFIED -> R.string.horizon_game_unspecified_platform
+}
+
+@StringRes
+private fun GameRuntime.label(): Int = when (this) {
+    GameRuntime.ANDROID_NATIVE -> R.string.horizon_runtime_android
+    GameRuntime.NX2ARM_ANDROID -> R.string.horizon_runtime_nx_android
+    GameRuntime.NX2ARM_LINUX -> R.string.horizon_runtime_nx_linux
+    GameRuntime.DROIDDECK -> R.string.horizon_runtime_droiddeck
+    GameRuntime.EMBEDDED_SWITCH -> R.string.horizon_game_embedded_switch
+    GameRuntime.EMBEDDED_PC -> R.string.horizon_game_embedded_pc
+    GameRuntime.HNR -> R.string.horizon_runtime_hnr
+    GameRuntime.PROJECT_ANYWHERE -> R.string.horizon_runtime_anywhere
+}
+
+@StringRes
+private fun EntryStatus.label(runtime: GameRuntime): Int = when (this) {
+    EntryStatus.READY -> if (runtime.usesDroidDeck) R.string.horizon_game_droiddeck_ready else R.string.horizon_game_entry_ready
+    EntryStatus.MISSING -> if (runtime.usesDroidDeck) R.string.horizon_game_droiddeck_missing else R.string.horizon_game_not_installed
+    EntryStatus.NEEDS_SETUP -> R.string.horizon_game_entry_setup
+    EntryStatus.UNSUPPORTED -> if (runtime.usesDroidDeck) R.string.horizon_game_droiddeck_old else R.string.horizon_game_entry_unsupported
+}
+
+private fun importImage(context: Context, uri: Uri, longEdge: Int): File {
+    val resolver = context.contentResolver
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+    val size = maxOf(options.outWidth, options.outHeight)
+    if (size <= 0 || size > 32_768) throw IOException("Unsupported image dimensions")
+    options.inJustDecodeBounds = false
+    options.inSampleSize = Integer.highestOneBit((size / longEdge).coerceAtLeast(1))
+    val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        ?: throw IOException("Image decode failed")
+    val ratio = maxOf(bitmap.width, bitmap.height).toFloat() / longEdge
+    val scaled = if (ratio > 1) Bitmap.createScaledBitmap(bitmap, (bitmap.width / ratio).toInt().coerceAtLeast(1),
+        (bitmap.height / ratio).toInt().coerceAtLeast(1), true) else bitmap
+    val directory = File(context.filesDir, "horizon-art")
+    val file = File(directory, "${UUID.randomUUID()}.jpg")
+    try {
+        if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Artwork directory cannot be created")
+        file.outputStream().use { if (!scaled.compress(Bitmap.CompressFormat.JPEG, 88, it)) throw IOException("Image encode failed") }
+        return file
+    } catch (e: IOException) {
+        file.delete()
+        throw e
+    } finally {
+        if (scaled !== bitmap) scaled.recycle()
+        bitmap.recycle()
+    }
+}

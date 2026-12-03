@@ -1,0 +1,12 @@
+#!/bin/bash
+unset DD_X64_ARM_WEBHELPER
+if [ "${DD_WEBHELPER_ARGS:-}" != stock ]; then
+  export DISABLE_GAMESCOPE_WSI=1 vk_xwayland_wait_ready=true LIBGL_KOPPER_DISABLE=true
+fi
+export DD_WEBHELPER_ARGS=stock
+webhelper=./steamwebhelper
+[ -x "$webhelper" ] || webhelper=$HOME/.local/share/Steam/steamrt64/steamwebhelper
+if [ -n "${DD_WATT_STEAM_PAC:-}" ]; then
+  exec /usr/local/bin/droiddeck-steam-web-proxy "$webhelper" "$@"
+fi
+exec "$webhelper" "$@"

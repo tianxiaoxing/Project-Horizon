@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Watt Toolkit
+Name[zh_CN]=瓦特工具箱
+Exec=/usr/local/bin/horizon-watt
+TryExec=/opt/horizon-watt/app/Steam++
+Icon=/opt/horizon-watt/app/Icons/Watt-Toolkit.png
+Terminal=false
+Categories=Network;Utility;

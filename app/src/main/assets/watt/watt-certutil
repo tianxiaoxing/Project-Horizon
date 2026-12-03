@@ -1,0 +1,26 @@
+#!/bin/bash
+set -euo pipefail
+
+certutil=/opt/horizon-watt/app/horizon/bin/certutil-real
+db="$HOME/.pki/nssdb"
+cert="$XDG_DATA_HOME/Steam++/Plugins/Accelerator/SteamTools.Certificate.cer"
+
+if [[ $# == 3 && $1 == -L && $2 == -d && $3 == "$db" ]]; then
+    [[ -s $cert ]] || exit 1
+    umask 077
+    mkdir -p "$db"
+    if [[ ! -s $db/cert9.db ]]; then
+        "$certutil" -N --empty-password -d "sql:$db"
+    fi
+    fingerprint=$(/usr/bin/openssl x509 -in "$cert" -noout -fingerprint -sha256)
+    installed=$("$certutil" -L -d "sql:$db" -n SteamTools -a 2>/dev/null \
+        | /usr/bin/openssl x509 -noout -fingerprint -sha256 2>/dev/null) || installed=
+    if [[ $fingerprint != "$installed" ]]; then
+        if [[ -n $installed ]]; then
+            "$certutil" -D -d "sql:$db" -n SteamTools
+        fi
+        "$certutil" -A -d "sql:$db" -n SteamTools -t C,, -i "$cert"
+    fi
+fi
+
+exec "$certutil" "$@"

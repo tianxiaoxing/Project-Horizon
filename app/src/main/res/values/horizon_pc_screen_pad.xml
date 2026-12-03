@@ -1,0 +1,5 @@
+<resources>
+    <string name="horizon_pc_screen_pad">On-screen controller</string>
+    <string name="horizon_pc_screen_pad_keys">Keyboard (D-pad arrows / A Enter / B Esc / X Space)</string>
+    <string name="horizon_pc_screen_pad_native">Gamepad</string>
+</resources>

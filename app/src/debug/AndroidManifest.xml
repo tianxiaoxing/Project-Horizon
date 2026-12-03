@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <application>
+        <activity android:name="org.projecthorizon.sx.SxBuildActivity" android:exported="false" />
+        <activity android:name="org.projecthorizon.sx.SxPlayActivity" android:exported="false" android:enableOnBackInvokedCallback="false" android:process=":play" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode" />
+        <service android:name="org.projecthorizon.sx.SxBuildService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <activity android:name="org.projecthorizon.runtime.SwitchHomebrewActivity" android:exported="false" android:process=":switch_homebrew" android:launchMode="singleInstance" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name="org.projecthorizon.runtime.SwitchWorkloadActivity" android:exported="false" android:process=":switch_workload" android:configChanges="orientation|screenSize|keyboardHidden" android:launchMode="singleInstance" />
+        <activity android:name="org.projecthorizon.runtime.SwitchProbeActivity" android:exported="false" android:process=":switch_probe" />
+        <service android:name="org.projecthorizon.sx.SxSaveSyncJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+    </application>
+    <instrumentation android:targetProcesses="${applicationId}:switch_probe" android:name="org.projecthorizon.runtime.NativeSwitchHostInstrumentation" android:targetPackage="${applicationId}" />
+    <instrumentation android:name="org.projecthorizon.runtime.SwitchWorkloadInstrumentation" android:targetPackage="${applicationId}" android:targetProcesses="${applicationId}:switch_workload" />
+</manifest>

@@ -1,0 +1,13 @@
+<resources>
+    <color name="horizon_icon_background">#0C172B</color>
+    <string name="horizon_upstream_notice">Project Horizon incorporates DroidDeck and nx2android. See the accompanying GPL license and third-party notices.</string>
+    <string name="horizon_switch_title">Switch Library</string>
+    <string name="horizon_switch_empty">No Switch titles are registered. Game launch is unavailable in this version.</string>
+    <string name="horizon_switch_pending">Vulkan graphics test pending</string>
+    <string name="horizon_switch_running">Running the Vulkan graphics test…</string>
+    <string name="horizon_switch_passed">Vulkan graphics test passed</string>
+    <string name="horizon_switch_failed">Vulkan graphics test failed</string>
+    <string name="horizon_switch_test">Run Vulkan test</string>
+    <string name="horizon_switch_platform" translatable="false">Nintendo Switch</string>
+    <string name="horizon_android_platform" translatable="false">Android</string>
+</resources>

@@ -1,0 +1,10 @@
+<resources>
+    <string name="horizon_switch_title">Switch 游戏库</string>
+    <string name="horizon_switch_empty">尚无已登记的 Switch 游戏。当前版本不支持启动游戏。</string>
+    <string name="horizon_switch_pending">Vulkan 图形测试待运行</string>
+    <string name="horizon_switch_running">正在执行 Vulkan 图形测试…</string>
+    <string name="horizon_switch_passed">Vulkan 图形测试通过</string>
+    <string name="horizon_switch_failed">Vulkan 图形测试未通过</string>
+    <string name="horizon_switch_test">运行 Vulkan 测试</string>
+    <string name="horizon_upstream_notice">Project Horizon 使用 DroidDeck 和 nx2android。许可和第三方署名随 APK 提供。</string>
+</resources>

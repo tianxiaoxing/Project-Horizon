@@ -1,0 +1,3 @@
+#!/bin/sh
+echo 'Watt Toolkit uses its own certificate store in Horizon.' >&2
+exit 126

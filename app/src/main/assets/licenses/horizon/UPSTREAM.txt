@@ -1,0 +1,7 @@
+Project Horizon is based on DroidDeck and integrates nx2Arm.
+DroidDeck source: https://github.com/Droid-Deck/DroidDeck/tree/4349563fd10a3035810552c846f9348c3fc604ea
+nx2Arm source: https://github.com/zFitness/nx2androidX/tree/v0.4.1-alpha04
+nx2Arm profile revision: bf1e4edd48b448bbe3f8fadab6a14ff1819ac742
+Earlier nx2android diagnostics source: https://github.com/shirai91/nx2android/tree/d6980c39410189dc426f007822bc53f96a624171
+Optional Watt Toolkit source: https://github.com/BeyondDimension/SteamTools/tree/3.3.0
+Build instructions: https://github.com/tianxiaoxing/Project-Horizon/blob/main/docs/horizon-source-build.md

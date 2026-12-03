@@ -1,0 +1,35 @@
+<resources>
+    <string name="horizon_pc_tab">PC</string>
+    <string name="horizon_pc_title">PC runtime</string>
+    <string name="horizon_pc_preparing">Preparing the Linux runtime…</string>
+    <string name="horizon_pc_ready">Internal Linux runtime %1$s is ready</string>
+    <string name="horizon_pc_missing">Install the internal Linux runtime to run PC software.</string>
+    <string name="horizon_pc_session">Current session %1$s</string>
+    <string name="horizon_pc_resume">Resume session</string>
+    <string name="horizon_pc_install">Install Linux runtime</string>
+    <string name="horizon_pc_retry_catalog">Retry runtime catalog</string>
+    <string name="horizon_pc_no_catalog">The runtime catalog is unavailable. Check the download source in Setup.</string>
+    <string name="horizon_pc_checking">Running GNU uname inside Linux…</string>
+    <string name="horizon_pc_cancelling">Stopping the Linux check…</string>
+    <string name="horizon_pc_check">Run internal Linux check</string>
+    <string name="horizon_pc_busy">Wait for the current runtime operation or session to finish.</string>
+    <string name="horizon_pc_proton">Manage Proton</string>
+    <string name="horizon_pc_passed">Linux check passed (aarch64)</string>
+    <string name="horizon_pc_failed">Linux check failed. Open diagnostics or retry.</string>
+    <string name="horizon_pc_cancelled">Linux check cancelled</string>
+    <string name="horizon_pc_timed_out">Linux check timed out</string>
+    <string name="horizon_pc_interrupted">Previous Linux check was interrupted</string>
+    <string name="horizon_pc_logs">Open diagnostics</string>
+    <string name="horizon_pc_recent">Recently played</string>
+    <string name="horizon_pc_sample">Open Win64 sample in Library</string>
+    <string name="horizon_pc_sample_opening">Registering Win64 sample…</string>
+    <string name="horizon_pc_sample_failed">Could not add the Win64 sample. Check the sample folder and retry.</string>
+    <string name="horizon_pc_workspace_game">Add Windows program from workspace</string>
+    <string name="horizon_pc_import_tree">Import Windows game folder</string>
+    <string name="horizon_pc_import_copying">Importing the selected folder…</string>
+    <string name="horizon_pc_import_failed">Unable to import or register the selected game. Check the folder and retry.</string>
+    <string name="horizon_pc_compat_note">Compatibility notes</string>
+    <string name="horizon_pc_gamehub_open">Open GameHub</string>
+    <string name="horizon_pc_gamehub_missing">GameHub · not installed</string>
+    <string name="horizon_pc_gamehub_official">Install GameHub from the official GameSir website or Google Play.</string>
+</resources>

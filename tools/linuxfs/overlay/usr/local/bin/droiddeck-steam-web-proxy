@@ -1,0 +1,22 @@
+#!/bin/bash
+webhelper=$1
+shift
+
+# The browser process chooses the proxy and certificate store for its children.
+for arg in "$@"; do
+  case $arg in --type=*) exec -- "$webhelper" "$@" ;; esac
+done
+
+case ${DD_WATT_STEAM_PAC:-} in
+  data:*|file:///*)
+    if [[ ${DD_WATT_STEAM_HOME:-} == /* && -r $DD_WATT_STEAM_HOME/.pki/nssdb/cert9.db ]]; then
+      export XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
+      export XDG_CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
+      export XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
+      export HOME=$DD_WATT_STEAM_HOME
+      set -- "$@" "--proxy-pac-url=$DD_WATT_STEAM_PAC"
+    fi
+    ;;
+esac
+unset DD_WATT_STEAM_HOME DD_WATT_STEAM_PAC
+exec -- "$webhelper" "$@"

@@ -1,0 +1,35 @@
+<resources>
+    <string name="horizon_pc_tab">PC</string>
+    <string name="horizon_pc_title">PC 运行环境</string>
+    <string name="horizon_pc_preparing">正在准备 Linux 运行环境…</string>
+    <string name="horizon_pc_ready">内置 Linux 运行环境 %1$s 已就绪</string>
+    <string name="horizon_pc_missing">安装内置 Linux 运行环境后即可运行 PC 软件。</string>
+    <string name="horizon_pc_session">当前会话 %1$s</string>
+    <string name="horizon_pc_resume">返回运行会话</string>
+    <string name="horizon_pc_install">安装 Linux 运行环境</string>
+    <string name="horizon_pc_retry_catalog">重新获取运行环境目录</string>
+    <string name="horizon_pc_no_catalog">暂时无法获取运行环境目录。请在设置中检查下载来源。</string>
+    <string name="horizon_pc_checking">正在内置 Linux 中运行 GNU uname…</string>
+    <string name="horizon_pc_cancelling">正在停止 Linux 检查…</string>
+    <string name="horizon_pc_check">运行内置 Linux 检查</string>
+    <string name="horizon_pc_busy">请等待当前运行环境操作或会话结束。</string>
+    <string name="horizon_pc_proton">管理 Proton</string>
+    <string name="horizon_pc_passed">Linux 检查通过（aarch64）</string>
+    <string name="horizon_pc_failed">Linux 检查失败。可打开诊断或重试。</string>
+    <string name="horizon_pc_cancelled">Linux 检查已取消</string>
+    <string name="horizon_pc_timed_out">Linux 检查超时</string>
+    <string name="horizon_pc_interrupted">上次 Linux 检查已中断</string>
+    <string name="horizon_pc_logs">打开诊断</string>
+    <string name="horizon_pc_recent">最近运行</string>
+    <string name="horizon_pc_sample">在游戏库打开 Win64 样例</string>
+    <string name="horizon_pc_sample_opening">正在登记 Win64 样例…</string>
+    <string name="horizon_pc_sample_failed">无法添加 Win64 样例。请检查样例目录后重试。</string>
+    <string name="horizon_pc_workspace_game">从工作区添加 Windows 程序</string>
+    <string name="horizon_pc_import_tree">导入 Windows 游戏文件夹</string>
+    <string name="horizon_pc_import_copying">正在导入所选文件夹…</string>
+    <string name="horizon_pc_import_failed">无法导入或登记所选游戏。请检查文件夹后重试。</string>
+    <string name="horizon_pc_compat_note">兼容性备注</string>
+    <string name="horizon_pc_gamehub_open">打开盖世游戏 GameHub</string>
+    <string name="horizon_pc_gamehub_missing">盖世游戏 GameHub · 未安装</string>
+    <string name="horizon_pc_gamehub_official">请从盖世小鸡官网或 Google Play 自行安装 GameHub。</string>
+</resources>
