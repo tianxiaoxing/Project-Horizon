@@ -98,22 +98,35 @@ private enum class GameDialog { GAME, APK, DROIDDECK, REMOVE }
 
 @Composable
 internal fun HorizonPlatformHeader(route: String, modifier: Modifier, onSelect: (String) -> Unit) {
-    val isPc = topLevelPage(route) == "pc"
-    val sections = if (isPc) listOf("pc", "desktop", "stores") else listOf(HORIZON_ANDROID_GAMES, HORIZON_ANDROID_APPS)
-    val labels = if (isPc) listOf(R.string.horizon_tab_games, R.string.horizon_tab_desktop_runtime, R.string.rail_stores)
-        else listOf(R.string.horizon_tab_games, R.string.horizon_tab_apps)
-    val selected = when {
-        route in sections -> sections.indexOf(route)
-        isPc && (route.startsWith("emu:") || route.startsWith("rom:") || route.startsWith("user:") ||
-            route in setOf("store", "pc-runtime")) -> 1
-        else -> 0
+    val (title, sections) = when (topLevelPage(route)) {
+        "pc" -> R.string.horizon_pc_tab to listOf(
+            "pc" to R.string.horizon_tab_games,
+            "desktop" to R.string.horizon_tab_desktop_runtime,
+            "stores" to R.string.rail_stores,
+        )
+        "switch" -> R.string.horizon_switch_platform to buildList {
+            add("switch" to R.string.horizon_tab_games)
+            if (BuildConfig.DEBUG) add("switch-tools" to R.string.horizon_game_embedded_switch)
+        }
+        else -> R.string.horizon_android_platform to listOf(
+            HORIZON_ANDROID_GAMES to R.string.horizon_tab_games,
+            HORIZON_ANDROID_APPS to R.string.horizon_tab_apps,
+        )
     }
+    val section = if (route.startsWith("emu:") || route.startsWith("rom:") || route.startsWith("user:") ||
+        route in setOf("store", "pc-runtime")) "desktop" else route
+    val selected = sections.indexOfFirst { it.first == section }.coerceAtLeast(0)
+    val enterOnTabs = route in setOf("pc", "switch", HORIZON_ANDROID_GAMES, HORIZON_ANDROID_APPS)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Title(stringResource(if (isPc) R.string.horizon_pc_tab else R.string.horizon_android_platform))
-        SheetChips(
-            labels.map { stringResource(it) }, selected,
-            selectedModifier = if (isPc) Modifier else Modifier.paneEntry(),
-        ) { onSelect(sections[it]) }
+        Title(stringResource(title))
+        if (sections.size > 1) {
+            SheetChips(
+                sections.map { stringResource(it.second) }, selected,
+                selectedModifier = if (enterOnTabs) Modifier.paneEntry() else Modifier,
+            ) {
+                onSelect(sections[it].first)
+            }
+        }
     }
 }
 
@@ -187,28 +200,25 @@ internal fun HorizonGamePage(route: String, s: FrontEndState, a: FrontEndActions
                 (query.isBlank() || row.title.contains(query.trim(), true) || row.platformId?.contains(query.trim(), true) == true)
         }
         Column(content, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (route != "pc" && route != HORIZON_ANDROID_GAMES) Title(stringResource(fixedFilter?.label ?: R.string.horizon_game_library))
             if (fixedFilter == null) {
+                Title(stringResource(R.string.horizon_game_library))
                 val views = listOf(LibraryFilter.ALL, LibraryFilter.FAVORITES)
                 SheetChips(views.map { stringResource(it.label) }, views.indexOf(shownFilter)) { filter = views[it] }
             }
             Actions {
                 if (fixedFilter == LibraryFilter.PC) {
                     PrimaryButton(
-                        stringResource(R.string.games_play_steam), enabled = !s.busy, main = true,
+                        stringResource(R.string.games_play_steam), enabled = !s.busy,
                         icon = Icons.Filled.PlayArrow,
                         modifier = Modifier.testTag("pc-play-steam").controllerConfirm(!s.busy, a.onPlay),
                         onClick = a.onPlay,
                     )
-                    SecondaryButton(stringResource(R.string.horizon_pc_steam_page)) { onSelect("steam") }
                 }
                 SearchFilterButton(query, { query = it }, stringResource(R.string.horizon_game_search))
                 SecondaryButton(stringResource(R.string.horizon_game_add), modifier = Modifier.paneItem("horizon:add")) { dialog = GameDialog.GAME }
                 if (fixedFilter != LibraryFilter.PC) SecondaryButton(stringResource(R.string.horizon_game_bind_apk)) { dialog = GameDialog.APK }
-                if (fixedFilter == LibraryFilter.SWITCH && BuildConfig.DEBUG) {
-                    SecondaryButton(stringResource(R.string.horizon_game_embedded_switch)) { onSelect("switch-tools") }
-                }
                 if (fixedFilter == LibraryFilter.PC) {
+                    SecondaryButton(stringResource(R.string.horizon_pc_steam_page)) { onSelect("steam") }
                     PcGameImportActions(s, a)
                     SecondaryButton(stringResource(R.string.horizon_pc_manage_games)) { onSelect("games") }
                     if (library.discovery?.droidDeck != null) SecondaryButton(stringResource(R.string.horizon_game_open_droiddeck), onClick = library::openDroidDeck)

@@ -530,8 +530,19 @@ public final class PadBridge {
         float ly = event.getAxisValue(MotionEvent.AXIS_Y);
         boolean wired = wiredXboxLayout(device, event.getSource());
         boolean rxRyStick = rightStickUsesRxRy(event, device, rightStickLayouts);
-        float rx = event.getAxisValue(rxRyStick ? MotionEvent.AXIS_RX : MotionEvent.AXIS_Z);
-        float ry = event.getAxisValue(rxRyStick ? MotionEvent.AXIS_RY : MotionEvent.AXIS_RZ);
+        int rightXAxis = rxRyStick ? MotionEvent.AXIS_RX : MotionEvent.AXIS_Z;
+        int rightYAxis = rxRyStick ? MotionEvent.AXIS_RY : MotionEvent.AXIS_RZ;
+        float rx = event.getAxisValue(rightXAxis);
+        float ry = event.getAxisValue(rightYAxis);
+        int offsets = SwitchStickCenter.offsets(event, device, rightXAxis, rightYAxis);
+        if ((offsets & SwitchStickCenter.LEFT) != 0) {
+            lx = SwitchStickCenter.horizontal(lx);
+            ly = SwitchStickCenter.vertical(ly);
+        }
+        if ((offsets & SwitchStickCenter.RIGHT) != 0) {
+            rx = SwitchStickCenter.horizontal(rx);
+            ry = SwitchStickCenter.vertical(ry);
+        }
         retainStick(slot, JoyCon.LEFT, lx, ly);
         retainStick(slot, JoyCon.RIGHT, rx, ry);
         projectSticks(slot);
@@ -815,6 +826,8 @@ public final class PadBridge {
     }
 
     public synchronized void onDeviceRemoved(int deviceId) {
+        SwitchStickCenter.removeDevice(deviceId);
+        rightStickLayouts.remove(deviceId);
         for (int slot = 0; slot < SLOTS; slot++) {
             if (owners[slot] == deviceId || partners[slot] == deviceId) leave(slot, deviceId);
         }

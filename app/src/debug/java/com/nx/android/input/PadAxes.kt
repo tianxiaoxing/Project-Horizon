@@ -2,6 +2,7 @@ package com.nx.android.input
 
 import android.view.InputDevice
 import android.view.MotionEvent
+import com.droiddeck.launcher.input.SwitchStickCenter
 
 /**
  * 轴事件的集合与轴角色的推断。
@@ -28,7 +29,29 @@ object PadAxes {
     )
 
     /** 从事件里读出整组轴（App 与手柄中心共用这一个构造，两边看到的是同一份）。 */
-    fun read(event: MotionEvent): FloatArray = read { event.getAxisValue(it) }
+    fun read(event: MotionEvent): FloatArray {
+        val values = read { event.getAxisValue(it) }
+        val device = event.device ?: return values
+        val source = event.source
+        val zStick = device.getMotionRange(AXIS_Z, source)?.let { it.min < 0f && it.max > 0f } == true &&
+            device.getMotionRange(AXIS_RZ, source)?.let { it.min < 0f && it.max > 0f } == true
+        val rxStick = !zStick && device.getMotionRange(AXIS_RX, source)?.let { it.min < 0f && it.max > 0f } == true &&
+            device.getMotionRange(AXIS_RY, source)?.let { it.min < 0f && it.max > 0f } == true
+        val right = if (rxStick) 10 else 2
+        val offsets = SwitchStickCenter.offsets(event, device, SLOT_AXES[right], SLOT_AXES[right + 1])
+        if ((offsets and SwitchStickCenter.LEFT) != 0) {
+            values[0] = SwitchStickCenter.horizontal(values[0])
+            values[1] = SwitchStickCenter.vertical(values[1])
+        }
+        if ((offsets and SwitchStickCenter.RIGHT) != 0) {
+            values[right] = SwitchStickCenter.horizontal(values[right])
+            values[right + 1] = SwitchStickCenter.vertical(values[right + 1])
+            // Both supported native hosts read the right stick from the Z/RZ slots.
+            values[2] = values[right]
+            values[3] = values[right + 1]
+        }
+        return values
+    }
 
     /** 读法的本体（注入取值，测试不用构造 MotionEvent）。 */
     fun read(read: (Int) -> Float): FloatArray = FloatArray(COUNT) { i -> read(SLOT_AXES[i]) }

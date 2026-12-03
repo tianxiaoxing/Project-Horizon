@@ -91,10 +91,19 @@ class PadMouse(private val listener: Listener, private val clock: () -> Long = S
         val device = event.device
         val wired = wiredLayout.getOrPut(event.deviceId) { PadBridge.wiredXboxLayout(device, event.source) }
         val rxRyStick = PadBridge.rightStickUsesRxRy(event, device, rightStickLayouts)
-        sticks.leftX = event.getAxisValue(MotionEvent.AXIS_X)
-        sticks.leftY = event.getAxisValue(MotionEvent.AXIS_Y)
-        sticks.rightX = scrollAxis(event, if (rxRyStick) MotionEvent.AXIS_RX else MotionEvent.AXIS_Z)
-        sticks.rightY = scrollAxis(event, if (rxRyStick) MotionEvent.AXIS_RY else MotionEvent.AXIS_RZ)
+        val rightXAxis = if (rxRyStick) MotionEvent.AXIS_RX else MotionEvent.AXIS_Z
+        val rightYAxis = if (rxRyStick) MotionEvent.AXIS_RY else MotionEvent.AXIS_RZ
+        val offsets = device?.let { SwitchStickCenter.offsets(event, it, rightXAxis, rightYAxis) } ?: 0
+        val leftX = event.getAxisValue(MotionEvent.AXIS_X)
+        val leftY = event.getAxisValue(MotionEvent.AXIS_Y)
+        val rightX = event.getAxisValue(rightXAxis)
+        val rightY = event.getAxisValue(rightYAxis)
+        val leftOffset = (offsets and SwitchStickCenter.LEFT) != 0
+        val rightOffset = (offsets and SwitchStickCenter.RIGHT) != 0
+        sticks.leftX = if (leftOffset) SwitchStickCenter.horizontal(leftX) else leftX
+        sticks.leftY = if (leftOffset) SwitchStickCenter.vertical(leftY) else leftY
+        sticks.rightX = scrollAxis(if (rightOffset) SwitchStickCenter.horizontal(rightX) else rightX)
+        sticks.rightY = scrollAxis(if (rightOffset) SwitchStickCenter.vertical(rightY) else rightY)
         val signedLeft = PadBridge.signedZTriggers(event, device, wired, rxRyStick, true)
         val signedRight = PadBridge.signedZTriggers(event, device, wired, rxRyStick, false)
         val analogTriggers = hasTriggerAxes(event)
@@ -359,8 +368,8 @@ class PadMouse(private val listener: Listener, private val clock: () -> Long = S
             return scaled * scaled / length
         }
 
-        private fun scrollAxis(event: MotionEvent, axis: Int): Float =
-            event.getAxisValue(axis).let { if (abs(it) < SCROLL_AXIS_DEAD_ZONE) 0f else it }
+        private fun scrollAxis(value: Float): Float =
+            if (abs(value) < SCROLL_AXIS_DEAD_ZONE) 0f else value
 
         private fun source(deviceId: Int, kind: Int): Int = deviceId * 2 + kind
 

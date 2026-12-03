@@ -11,7 +11,9 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import java.time.Duration
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -21,14 +23,18 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.util.ReflectionHelpers
 import org.robolectric.shadows.InputDeviceBuilder
 import org.robolectric.shadows.ShadowKeyEvent
 import org.robolectric.shadows.ShadowMotionEvent
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], manifest = Config.NONE, shadows = [PadBridgeRoutingTest.RegisteredKeyEvent::class,
-    PadBridgeRoutingTest.RegisteredMotionEvent::class])
+@Config(sdk = [34], manifest = Config.NONE, instrumentedPackages = ["com.droiddeck.launcher.input.FakeInputWriter"],
+    shadows = [PadBridgeRoutingTest.RegisteredKeyEvent::class, PadBridgeRoutingTest.RegisteredMotionEvent::class,
+        JoyConPadTest.RecordingWriter::class])
 class PadBridgeRoutingTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test fun aCompositeKeyboardDoesNotCountAsAConnectedPad() {
         val keyboard = device(COMPOSITE, InputDevice.KEYBOARD_TYPE_ALPHABETIC)
         assertFalse(PadBridge.isFromController(keyboard))
@@ -173,6 +179,7 @@ class PadBridgeRoutingTest {
         val navigation = LauncherStickNavigation(Handler(Looper.getMainLooper())) { keys.add(it) }
         assertFalse(stickMove(navigation, generic, 0.5f, x = -0.5f))
         assertFalse(stickMove(navigation, switchPro, 0f))
+        assertFalse(stickMove(navigation, switchPro, .5f, x = -.5f))
         assertFalse(stickMove(navigation, switchPro, -0.9f))
         assertTrue(keys.isEmpty())
     }
@@ -182,7 +189,7 @@ class PadBridgeRoutingTest {
         val keys = mutableListOf<KeyEvent>()
         val navigation = LauncherStickNavigation(Handler(Looper.getMainLooper())) { keys.add(it) }
 
-        assertTrue(stickMove(navigation, stick, 0.50f, x = -0.50f))
+        assertTrue(stickMove(navigation, stick, 0.50f, x = -0.50f, rightOffset = true))
         assertTrue(stickMove(navigation, stick, 0.65f, x = -0.50f))
         assertTrue(keys.isEmpty())
         assertTrue(stickMove(navigation, stick, 0.99f, x = -0.50f))
@@ -208,7 +215,7 @@ class PadBridgeRoutingTest {
         val stick = switchPro()
         val keys = mutableListOf<KeyEvent>()
         val navigation = LauncherStickNavigation(Handler(Looper.getMainLooper())) { keys.add(it) }
-        assertTrue(stickMove(navigation, stick, 0.50f, x = -0.50f, hatY = -1f))
+        assertTrue(stickMove(navigation, stick, 0.50f, x = -0.50f, hatY = -1f, rightOffset = true))
         assertTrue(stickMove(navigation, stick, 0.50f, x = -0.50f))
         assertTrue(stickMove(navigation, stick, 0.50f, x = -0.50f, hatY = 1f))
         navigation.removeDevice(stick.id)
@@ -221,33 +228,73 @@ class PadBridgeRoutingTest {
         assertFalse(stickMove(navigation, stick, -0.9f))
     }
 
-    @Test fun launcherCanRecognizeOffsetFromTheIdleRightStickWhileLeftMovesUp() {
+    @Test fun launcherWaitsForBothOffsetSticksBeforeOverridingTheOriginalPath() {
         val keys = mutableListOf<KeyEvent>()
         val navigation = LauncherStickNavigation(Handler(Looper.getMainLooper())) { keys.add(it) }
-        assertTrue(stickMove(navigation, switchPro(), 0f, x = -0.43f, rightOffset = true))
+        val stick = switchPro()
+        assertFalse(stickMove(navigation, stick, 0f, x = -0.43f, rightOffset = true))
+        assertTrue(stickMove(navigation, stick, 0.5f, x = -0.5f, rightOffset = true))
+        assertTrue(stickMove(navigation, stick, 0f, x = -0.43f, rightOffset = true))
         assertEquals(KeyEvent.KEYCODE_DPAD_UP, keys.single().keyCode)
         navigation.cancel()
     }
 
-    private fun switchPro() = device(InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE, vendor = 0x057e, product = 0x2009)
+    @Test fun sessionCentersBothOffsetSticksAndReconnectLeavesNormalInputUnchanged() {
+        for (rightAxes in listOf(MotionEvent.AXIS_Z to MotionEvent.AXIS_RZ, MotionEvent.AXIS_RX to MotionEvent.AXIS_RY)) {
+            val bridge = PadBridge(temporaryFolder.newFolder())
+            val controller = switchPro(rightAxes = rightAxes)
+            val state = ReflectionHelpers.getField<PadState>(bridge, "state")
+            fun report(device: InputDevice, lx: Float, ly: Float, rx: Float, ry: Float) {
+                val event = stickReport(device, lx, ly, rightAxes = rightAxes, rx = rx, ry = ry)
+                try { assertTrue(bridge.onMotionEvent(event)) } finally { event.recycle() }
+            }
+            try {
+                report(controller, -.497f, .497f, -.5f, .5f)
+                assertArrayEquals(floatArrayOf(0f, 0f, 0f, 0f),
+                    floatArrayOf(state.leftX, state.leftY, state.rightX, state.rightY), .001f)
+                report(controller, 0f, 1f, -1f, 0f)
+                assertArrayEquals(floatArrayOf(1f, 1f, -1f, -1f),
+                    floatArrayOf(state.leftX, state.leftY, state.rightX, state.rightY), .001f)
+                report(controller, -.5f, .5f, -.5f, .5f)
+                assertArrayEquals(floatArrayOf(0f, 0f, 0f, 0f),
+                    floatArrayOf(state.leftX, state.leftY, state.rightX, state.rightY), .001f)
+
+                bridge.onDeviceRemoved(controller.id)
+                report(controller, -.5f, .5f, 0f, 0f)
+                assertArrayEquals(floatArrayOf(-.5f, .5f, 0f, 0f),
+                    floatArrayOf(state.leftX, state.leftY, state.rightX, state.rightY), .001f)
+            } finally {
+                bridge.stop()
+            }
+        }
+    }
+
+    private fun switchPro(id: Int = nextId++, rightAxes: Pair<Int, Int> = MotionEvent.AXIS_Z to MotionEvent.AXIS_RZ) =
+        device(InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE, id = id, vendor = 0x057e, product = 0x2009,
+            rangeSource = InputDevice.SOURCE_JOYSTICK,
+            axes = intArrayOf(MotionEvent.AXIS_X, MotionEvent.AXIS_Y, rightAxes.first, rightAxes.second))
 
     private fun stickMove(
         navigation: LauncherStickNavigation, device: InputDevice, y: Float, x: Float = 0f, hatY: Float = 0f, rightOffset: Boolean = false,
     ): Boolean {
-        val event = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, 1,
+        val event = stickReport(device, x, y, hatY, rx = if (rightOffset) -.5f else 0f, ry = if (rightOffset) .5f else 0f)
+        return try { navigation.handle(event) } finally { event.recycle() }
+    }
+
+    private fun stickReport(
+        device: InputDevice, x: Float, y: Float, hatY: Float = 0f,
+        rightAxes: Pair<Int, Int> = MotionEvent.AXIS_Z to MotionEvent.AXIS_RZ, rx: Float, ry: Float,
+    ): MotionEvent =
+        MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, 1,
             arrayOf(MotionEvent.PointerProperties().apply { id = 0 }),
             arrayOf(MotionEvent.PointerCoords().apply {
                 setAxisValue(MotionEvent.AXIS_X, x)
                 setAxisValue(MotionEvent.AXIS_Y, y)
                 setAxisValue(MotionEvent.AXIS_HAT_Y, hatY)
-                if (rightOffset) {
-                    setAxisValue(MotionEvent.AXIS_Z, -0.50f)
-                    setAxisValue(MotionEvent.AXIS_RZ, 0.50f)
-                }
+                setAxisValue(rightAxes.first, rx)
+                setAxisValue(rightAxes.second, ry)
             }),
             0, 0, 1f, 1f, device.id, 0, InputDevice.SOURCE_JOYSTICK, 0)
-        return try { navigation.handle(event) } finally { event.recycle() }
-    }
 
     private fun key(device: InputDevice, code: Int, action: Int, source: Int = InputDevice.SOURCE_KEYBOARD): KeyEvent {
         val event = KeyEvent(0L, 0L, action, code, 0, 0, device.id, 0, 0, source)
@@ -259,12 +306,12 @@ class PadBridgeRoutingTest {
 
     private fun device(sources: Int, type: Int, keys: IntArray = intArrayOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_DPAD_UP),
         rangeSource: Int? = null, axis: Int = MotionEvent.AXIS_X, id: Int = nextId++, name: String = "routing fixture $id",
-        vendor: Int = 0, product: Int = 0): InputDevice {
+        vendor: Int = 0, product: Int = 0, axes: IntArray = intArrayOf(axis)): InputDevice {
         val builder = InputDeviceBuilder.newBuilder().setId(id).setName(name)
             .setDescriptor("routing-$id").setExternal(true).setSources(sources).setKeyboardType(type)
             .setVendorId(vendor).setProductId(product)
             .setKeyCharacterMap(KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD))
-        if (rangeSource != null) builder.addMotionRange(axis, rangeSource, -1f, 1f, 0f, 0f, 0f)
+        if (rangeSource != null) for (reportedAxis in axes) builder.addMotionRange(reportedAxis, rangeSource, -1f, 1f, 0f, 0f, 0f)
         val device = builder.build()
         val manager = RuntimeEnvironment.getApplication().getSystemService(InputManager::class.java)
         shadowOf(manager).addInputDevice(device)

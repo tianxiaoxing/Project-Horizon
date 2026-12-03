@@ -148,7 +148,7 @@ internal fun Pane(
             PageSwipe.direction = 0
         }
         Column(Modifier.fillMaxSize()) {
-        if (s.pageKey == null && !s.shortcutPicker && topLevelPage(selected) in setOf(HORIZON_ANDROID_GAMES, "pc")) {
+        if (s.pageKey == null && !s.shortcutPicker && topLevelPage(selected) in setOf(HORIZON_ANDROID_GAMES, "switch", "pc")) {
             val narrow = LocalNarrowPane.current
             HorizonPlatformHeader(selected, Modifier.fillMaxWidth().padding(horizontal = if (narrow) 16.dp else 22.dp)
                 .padding(top = if (narrow) 12.dp else 18.dp), onSelect)

@@ -18,7 +18,7 @@ internal fun SwitchShelf(modifier: Modifier, canTest: Boolean) {
             if (option != null) putExtra(option, true)
         })
     }
-    HorizonWorkspace(stringResource(R.string.horizon_switch_platform), modifier) {
+    HorizonWorkspace(title = null, modifier = modifier) {
         if (BuildConfig.DEBUG) {
             HorizonWorkspaceSection(stringResource(R.string.horizon_workspace_switch_games)) {
                 PrimaryButton(stringResource(R.string.horizon_workspace_open_library), main = true) {

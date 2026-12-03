@@ -8,11 +8,16 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
+import com.droiddeck.launcher.BuildConfig
+import com.droiddeck.launcher.R
+import org.junit.Assert.assertEquals
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -40,6 +45,31 @@ class NavigationSelectionTest {
         val selected = mutableIntStateOf(0)
         compose.setContent { DroidDeckTheme { SegmentedTabs(listOf(0 to "First", 1 to "Second"), selected.intValue) { selected.intValue = it } } }
         verify("First", "Second")
+    }
+
+    @Test fun switchGameHeaderKeepsTheRuntimeRouteAndTheWayBackToGames() {
+        assumeTrue(BuildConfig.DEBUG)
+        val current = mutableStateOf("switch")
+        compose.setContent {
+            DroidDeckTheme {
+                HorizonPlatformHeader(current.value, Modifier.size(360.dp, 600.dp)) { current.value = it }
+            }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        val context = RuntimeEnvironment.getApplication()
+        val games = compose.onNodeWithText(context.getString(R.string.horizon_tab_games))
+        val runtime = compose.onNodeWithText(context.getString(R.string.horizon_game_embedded_switch))
+        assertTab(games, true)
+        assertTab(runtime, false)
+
+        runtime.performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals("switch-tools", current.value)
+        assertTab(runtime, true)
+        games.performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals("switch", current.value)
+        assertTab(games, true)
     }
 
     @Test fun sideRailExposesSelectionEvenWhenOnlyIconsAreVisible() {
@@ -94,7 +124,6 @@ class NavigationSelectionTest {
         onInstallPackage = {}, onRemovePackage = {}, onRuntime = {}, onFrameGenPick = {},
         onImportLossless = {}, onProtons = {}, onComponents = {}, onPerformance = {},
         onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
-        
         onSetPhantomProcessLimit = { _, _ -> },
     )
 }

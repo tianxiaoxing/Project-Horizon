@@ -13,7 +13,6 @@ internal class LauncherStickNavigation(
     private val dispatch: (KeyEvent) -> Boolean,
 ) {
     private var held: KeyEvent? = null
-    private val offsetDevices = mutableSetOf<Int>()
     private val repeat = object : Runnable {
         override fun run() {
             val previous = held ?: return
@@ -25,28 +24,24 @@ internal class LauncherStickNavigation(
     }
 
     fun handle(event: MotionEvent): Boolean {
+        if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK)) return false
         val input = event.device ?: return false
-        if (input.vendorId != SWITCH_VENDOR || input.productId != SWITCH_PRO ||
-            !PadBridge.isControllerMotionEvent(event, input)) return false
         val device = input.id
+        if (SwitchStickCenter.offsets(event, input) and SwitchStickCenter.LEFT == 0) {
+            cancel(device)
+            return false
+        }
         if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
-            if (device !in offsetDevices) return false
             cancel(event.deviceId)
             return true
         }
         if (event.actionMasked != MotionEvent.ACTION_MOVE) return false
         val x = event.getAxisValue(MotionEvent.AXIS_X)
         val y = event.getAxisValue(MotionEvent.AXIS_Y)
-        if (device !in offsetDevices) {
-            // This report format centers both sticks at (-0.5, 0.5) in Android's nominal [-1, 1] range.
-            if (!offsetCenter(x, y) && !offsetCenter(event.getAxisValue(MotionEvent.AXIS_Z), event.getAxisValue(MotionEvent.AXIS_RZ))) {
-                return false
-            }
-            offsetDevices += device
-        }
         val current = held?.takeIf { it.deviceId == device }?.keyCode ?: KeyEvent.KEYCODE_UNKNOWN
         val hat = direction(event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y), current)
-        val key = if (hat != KeyEvent.KEYCODE_UNKNOWN) hat else direction((x + 0.5f) * 2f, (y - 0.5f) * 2f, current)
+        val key = if (hat != KeyEvent.KEYCODE_UNKNOWN) hat else
+            direction(SwitchStickCenter.horizontal(x), SwitchStickCenter.vertical(y), current)
         if (current == key) return true
 
         release(canceled = false)
@@ -62,7 +57,7 @@ internal class LauncherStickNavigation(
     }
 
     fun removeDevice(device: Int) {
-        offsetDevices -= device
+        SwitchStickCenter.removeDevice(device)
         cancel(device)
     }
 
@@ -80,12 +75,9 @@ internal class LauncherStickNavigation(
     }
 
     companion object {
-        private const val SWITCH_VENDOR = 0x057e
-        private const val SWITCH_PRO = 0x2009
         private const val PRESS = 0.40f
         private const val RELEASE = 0.25f
 
-        private fun offsetCenter(x: Float, y: Float) = abs(x + 0.5f) < 0.01f && abs(y - 0.5f) < 0.01f
 
         private fun direction(x: Float, y: Float, current: Int): Int {
             val vertical = abs(y) >= abs(x)
