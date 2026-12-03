@@ -43,6 +43,7 @@ app/src/main/assets/linuxfs/usr/local/lib/droiddeck-epic/
 *.aab
 /.horizon-build/
 /app/src/debug/assets/horizon/sx-builds/*.pkg
+/app/src/debug/assets/font/ui.bin
 /app/src/debug/jniLibs/arm64-v8a/*.so
 /app/src/main/assets/horizon/pc/HorizonWin64Sample.exe
 /app/src/main/assets/switch/counter/

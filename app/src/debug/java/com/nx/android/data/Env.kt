@@ -17,7 +17,7 @@ import org.projecthorizon.sx.SxGuest
 class Env(private val ctx: Context, private val paths: AppPaths) : EnvironmentSetup, GuestProcessLauncher {
     companion object {
         private const val TAG = "Nx2aEnv"
-        const val VERSION = "v0.4.1-alpha04"
+        const val VERSION = "v0.4.1-alpha06"
     }
 
     private fun asset(name: String) = ctx.assets.open("horizon/sx-builds/$name")

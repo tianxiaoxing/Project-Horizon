@@ -8,6 +8,6 @@
     <string name="horizon_switch_passed">Vulkan graphics test passed</string>
     <string name="horizon_switch_failed">Vulkan graphics test failed</string>
     <string name="horizon_switch_test">Run Vulkan test</string>
-    <string name="horizon_switch_platform" translatable="false">Nintendo Switch</string>
+    <string name="horizon_switch_platform" translatable="false">Switch</string>
     <string name="horizon_android_platform" translatable="false">Android</string>
 </resources>

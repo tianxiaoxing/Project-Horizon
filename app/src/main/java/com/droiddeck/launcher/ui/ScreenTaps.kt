@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.ui
 
 import android.content.Context
+import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -48,8 +49,17 @@ internal fun releaseTextField(field: EditText, origin: IntArray, x: Float, y: Fl
     val insideX = x >= origin[0] - margin && x <= origin[0] + field.width + margin
     val insideY = y >= origin[1] - margin && y <= origin[1] + field.height + margin
     if (insideX && insideY) return
+    releaseTextField(field)
+}
+
+private fun releaseTextField(field: EditText) {
     field.clearFocus()
     (field.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(field.windowToken, 0)
+}
+
+internal fun releasePageInput(view: View) {
+    (view.rootView.findFocus() as? EditText)?.let(::releaseTextField)
+    NavigationMenus.dismiss(view)
 }
 
 /** A dialog's touches never reach the activity, so a dialog holding a search field counts its taps and releases the field itself. */

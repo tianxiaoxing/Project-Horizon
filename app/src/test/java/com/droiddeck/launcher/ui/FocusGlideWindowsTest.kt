@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.ui
 
+import android.view.KeyEvent
+import android.view.View
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
@@ -18,6 +20,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalView
 import com.droiddeck.launcher.stores.xbox.XboxMenuEntry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
@@ -32,6 +35,32 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28], qualifiers = "w960dp-h540dp-land")
 class FocusGlideWindowsTest {
     @get:Rule val compose = createRobolectricComposeRule()
+
+    @Test fun shoulderStepDismissesMenusOnlyInTheSteppedWindow() {
+        lateinit var launcherView: View
+        var stepped = false
+        var launcherMenuOpen = true
+        var dialogMenuOpen = true
+        compose.setContent {
+            DroidDeckTheme {
+                launcherView = LocalView.current
+                Column(Modifier.bumpers(onPrevious = {}, onNext = { stepped = true })) {
+                    NavigationMenus.Track(open = true) { launcherMenuOpen = false }
+                    GlideDialog(onDismissRequest = {}) {
+                        NavigationMenus.Track(open = true) { dialogMenuOpen = false }
+                        Text("Dialog")
+                    }
+                }
+            }
+        }
+
+        compose.runOnIdle {
+            assertTrue(PageBumpers.handle(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_R1), launcherView))
+            assertTrue(stepped)
+            assertFalse(launcherMenuOpen)
+            assertTrue(dialogMenuOpen)
+        }
+    }
 
     @Test fun standaloneThemedControlsShareTheGlide() {
         lateinit var glide: FocusGlide

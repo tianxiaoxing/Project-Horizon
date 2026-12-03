@@ -50,6 +50,8 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import android.content.Context
+import android.view.KeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -674,26 +676,82 @@ private fun RemoveRow(armed: Boolean, onClick: () -> Unit) {
 
 @Composable
 internal fun TextEntryDialog(
-    title: String, initial: String, onDismiss: () -> Unit, showKeyboardOnOpen: Boolean = false, onSave: (String) -> Unit,
+    title: String, initial: String, onDismiss: () -> Unit, showKeyboardOnOpen: Boolean = false,
+    controllerKeyboard: Boolean = false, onSave: (String) -> Unit,
 ) {
     val shown = rememberShown(onDismiss)
     val close = { shown.targetState = false }
-    var value by remember { mutableStateOf(initial) }
-    val focus = remember { FocusRequester() }
-    AppDialog(shown, close, "textEntry", wide = false, maxWidth = 460.dp) {
+    var value by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(initial)) }
+    var useController by remember { mutableStateOf(controllerKeyboard) }
+    val editorFocus = remember { FocusRequester() }
+    val keyFocus = remember { FocusRequester() }
+    val editControllerValue: ((String) -> String) -> Unit = { edit ->
+        val draft = edit(value.text)
+        value = androidx.compose.ui.text.input.TextFieldValue(draft, androidx.compose.ui.text.TextRange(draft.length))
+    }
+    val submit: () -> Unit = {
+        if (shown.targetState) {
+            close()
+            onSave(value.text.trim())
+        }
+    }
+    AppDialog(shown, close, "textEntry", wide = false, maxWidth = if (controllerKeyboard) 560.dp else 460.dp) {
         val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-        LaunchedEffect(Unit) {
-            focusSoon { focus }
-            if (showKeyboardOnOpen) keyboard?.show()
+        LaunchedEffect(useController) {
+            if (useController) {
+                keyboard?.hide()
+            } else {
+                focusSoon { editorFocus }
+                if (showKeyboardOnOpen) keyboard?.show()
+            }
         }
         DialogTitleRow(title, onClose = close)
-        androidx.compose.material3.OutlinedTextField(
-            value, { value = it }, singleLine = true, modifier = Modifier.fillMaxWidth().focusRequester(focus).focusGlide(),
-            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onSave(value.trim()); close() }),
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            SecondaryButton(stringResource(R.string.common_ok), compact = true) { onSave(value.trim()); close() }
+        val shortcuts = if (useController) Modifier.onPreviewKeyEvent { event ->
+            val key = event.nativeKeyEvent
+            when (key.keyCode) {
+                KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_START -> {
+                    if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) {
+                        when (key.keyCode) {
+                            KeyEvent.KEYCODE_BUTTON_X -> editControllerValue(::deleteSearchCharacter)
+                            KeyEvent.KEYCODE_BUTTON_Y -> editControllerValue { it + ' ' }
+                            else -> submit()
+                        }
+                    }
+                    true
+                }
+                else -> false
+            }
+        } else Modifier
+        Column(shortcuts, verticalArrangement = Arrangement.spacedBy(if (useController) 6.dp else 14.dp)) {
+            if (useController) {
+                ControllerSearchKeyboard(value.text, editControllerValue, keyFocus)
+            } else {
+                androidx.compose.material3.OutlinedTextField(
+                    value, { value = it }, singleLine = true, modifier = Modifier.fillMaxWidth().focusRequester(editorFocus).focusGlide(),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { submit() }),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (useController) {
+                    Text(
+                        stringResource(R.string.horizon_controller_keyboard_shortcuts),
+                        modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (controllerKeyboard) {
+                    SecondaryButton(
+                        stringResource(if (useController) R.string.pckb_android else R.string.horizon_controller_search_keyboard),
+                        compact = true,
+                    ) { useController = !useController }
+                }
+                SecondaryButton(stringResource(R.string.common_ok), compact = true, onClick = submit)
+            }
         }
     }
 }

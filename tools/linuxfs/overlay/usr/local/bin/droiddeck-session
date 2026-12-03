@@ -400,6 +400,43 @@ nap() {
   [ -n "${dd_nap_fd:-}" ] || exec {dd_nap_fd}<> <(:)
   read -r -t "$1" -u "$dd_nap_fd" _ 2>/dev/null || :
 }
+
+stop_steam_ibus() {
+  if [ -n "${steam_ibus_pid:-}" ]; then
+    kill "$steam_ibus_pid" 2>/dev/null || true
+    wait "$steam_ibus_pid" 2>/dev/null || true
+    steam_ibus_pid=
+  fi
+  if [ -n "${steam_ibus_dir:-}" ]; then
+    rm -f "$steam_ibus_dir/b"
+    rmdir "$steam_ibus_dir"
+    steam_ibus_dir=
+  fi
+}
+
+start_steam_ibus() {
+  [ -z "${DD_DESKTOP:-}" ] && [ "${DD_STEAM_UI:-}" != desktop ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || return 0
+  command -v ibus-daemon >/dev/null 2>&1 || return 0
+  [ "$(dpkg-query -W -f='${db:Status-Status}' ibus-pinyin 2>/dev/null)" = installed ] || return 0
+
+  local address attempt
+  steam_ibus_dir=$(mktemp -d "${XDG_RUNTIME_DIR:-/run/droiddeck}/ib.XXXXXX") || return 0
+  address=unix:path=$steam_ibus_dir/b
+  IBUS_ADDRESS="$address" ibus-daemon --address="$address" --panel=disable --emoji-extension=disable &
+  steam_ibus_pid=$!
+  for ((attempt = 0; attempt < 30; attempt++)); do
+    kill -0 "$steam_ibus_pid" 2>/dev/null || break
+    if [ -S "$steam_ibus_dir/b" ]; then
+      export IBUS_ADDRESS="$address"
+      echo "== steam: IBus ready for the Pinyin keyboard"
+      return 0
+    fi
+    nap 0.05
+  done
+  echo "== steam: IBus did not start; the Steam keyboard remains available without Pinyin" >&2
+  stop_steam_ibus
+}
+
 # Which program a driver error came from: Mesa's lines ("radv/amdgpu: The CS has been rejected",
 # "ZINK: vkQueueWaitIdle failed") carry no process name. For the first three minutes of an open
 # driver pair's session, every process that appears goes into processes.txt with the session log's
@@ -1449,6 +1486,7 @@ case $mode in
       fi
     fi
 
+    start_steam_ibus
     _dd_compat_env=(env -u LD_LIBRARY_PATH -u STEAM_RUNTIME -u STEAM_STEAMRT_RECURSION_GUARD)
     [ "${LD_LIBRARY_PATH+x}" ] && _dd_compat_env+=("LD_LIBRARY_PATH=$LD_LIBRARY_PATH")
     [ "${STEAM_RUNTIME+x}" ] && _dd_compat_env+=("STEAM_RUNTIME=$STEAM_RUNTIME")
@@ -2025,6 +2063,7 @@ case $mode in
       kill "$games_watcher" 2>/dev/null || true
       wait "$games_watcher" 2>/dev/null || true
     fi
+    stop_steam_ibus
     if [ -n "${DD_DESKTOP:-}" ]; then
       if [ -n "${decky_supervisor:-}" ]; then
         kill "$decky_supervisor" 2>/dev/null || true

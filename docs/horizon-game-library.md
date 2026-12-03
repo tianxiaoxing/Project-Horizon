@@ -4,7 +4,7 @@
 
 `Project Horizon.apk` 面向 Android 8.0 及以上的 ARM64 设备。系统应用名称为 **Project Horizon**，包名为 `org.projecthorizon.integrated.p3.integration.frontend`。后续更新沿用此包名和现有签名，并递增版本号，以覆盖安装保留应用数据。
 
-- 在**首页**切换全部游戏、Nintendo Switch、Android、PC，最近游玩、继续游戏和收藏会随所选平台更新。
+- 在**首页**切换全部游戏、Switch、Android、PC，最近游玩、继续游戏和收藏会随所选平台更新。
 - **游戏库**提供全平台搜索和收藏列表。游戏卡片以原名作为主标题，平台副标题显示在全平台游戏库。按平台浏览完整游戏列表时，可以直接打开侧栏对应的平台页。
 - **Android** 默认展示游戏。从侧栏进入后，手柄焦点落在**游戏**标签，左右可切换**游戏**和**应用**。**PC** 下可切换**游戏**、**桌面与运行环境**和**游戏商店**。
 - 打开 **PC → 游戏**，第一项**游玩 Steam**直接调用 Steam 的启动流程。旁边的**Steam 页面**可打开原有设置，返回时回到 PC 游戏页。
@@ -12,15 +12,15 @@
 - 浏览页通过**搜索**按钮打开输入。选择**确定**应用关键词，按手柄返回键取消本次输入。退出输入会回到搜索按钮，继续用方向键浏览。关键词显示在按钮上，可用旁边的**清除搜索**删除。
 - 在**设置**或**更多**中打开**编辑标签页**，可调整主导航、排序和隐藏选项。应用默认横屏，可在设置中调整方向。
 - 在 **Dev Harness** 选择 **DeepSeek**，安装 OpenCode 后填入 DeepSeek API Key。Dev Harness 与 KDE 终端共用 OpenCode 的安装和认证文件。[DeepSeek OpenCode 接入文档](https://api-docs.deepseek.com/quick_start/agent_integrations/opencode/)
-- **Nintendo Switch → 内置 Switch 运行环境 → 打开游戏库 → 环境设置**可检查内置 nx2Arm v0.4.1-alpha04 的工具链，或导入新版官方兼容配置 ZIP。[nx2Arm 兼容配置](https://github.com/zFitness/nx2androidX/releases/download/v0.4.1-alpha04/nx2arm-profiles-r1-bf1e4edd.zip)
-- **启动 nx2Arm 导出 APK**。先在 Android 中安装已导出的游戏，打开 Horizon 的 **Nintendo Switch** 分类，进入游戏详情并选择**开始游戏**。退出游戏后通常会回到 Horizon，也可通过 Android 的最近任务切回。
-- **手动归类**。如果游戏未被识别，选择 **绑定已安装 APK → 归入 Nintendo Switch**，再选对应 APK。可在**编辑信息**中补录 16 位十六进制 Switch Title ID。已有同平台同 Title ID 的游戏时，Horizon 会合并卡片及入口。只有能确认是同一个平台版本时才填写相同 ID。
+- **Switch → 内置 Switch 运行环境 → 打开游戏库 → 环境设置**可检查内置 nx2Arm v0.4.1-alpha06 的工具链。旧版兼容配置仍可使用。需要新版配置时，请下载并导入 alpha06 发布页上的 ZIP。新旧 ZIP 文件名相同，Horizon 会按 SHA-256 识别，更新配置时保留已转换游戏和存档。[nx2Arm 兼容配置](https://github.com/zFitness/nx2androidX/releases/download/v0.4.1-alpha06/nx2arm-profiles-r1-bf1e4edd.zip)
+- **启动 nx2Arm 导出 APK**。先在 Android 中安装已导出的游戏，打开 Horizon 的 **Switch** 分类，进入游戏详情并选择**开始游戏**。退出游戏后通常会回到 Horizon，也可通过 Android 的最近任务切回。
+- **手动归类**。如果游戏未被识别，选择 **绑定已安装 APK → 归入 Switch**，再选对应 APK。可在**编辑信息**中补录 16 位十六进制 Switch Title ID。已有同平台同 Title ID 的游戏时，Horizon 会合并卡片及入口。只有能确认是同一个平台版本时才填写相同 ID。
 - **连接 DroidDeck**。新建游戏时先选择游戏本身的平台。进入详情，选择**绑定 DroidDeck 游戏**并填入游戏启动链接或 Steam App ID。已在 DroidDeck 登记的 ARM64 Linux 游戏可以选 **nx2Arm Linux**。详情中的**打开 DroidDeck**会进入它的主界面，可用于版本较旧或尚未登记游戏的情况。
 - **管理入口**。同一张卡可以保存多个入口。选择**设为默认**后，**开始游戏**使用这个入口，也可对其他可用入口选择**仅本次使用**。若已选入口不可用，可在详情中选择另一个。可分别设置收藏、封面、背景和描述。
 
 ## 数据与运行时
 
-- nx2Arm `v0.4.1-alpha04` 的独立导出声明 `android.app.NativeActivity` 和 `android.app.lib_name=dmhost`，应用名称与图标由 Android 提供。用户可自定义包名，导出 Manifest 不包含 Switch Title ID。Horizon 使用公开 Manifest 判断归类，Title ID 可手填或来自内置移植包。[nx2Arm 发布说明](https://github.com/zFitness/nx2androidX/releases/tag/v0.4.1-alpha04) · [导出打包源码](https://github.com/zFitness/nx2androidX/blob/v0.4.1-alpha04/nxnative/dm/android/apk/mkapk.py)
+- nx2Arm 的独立导出可通过 `android.app.NativeActivity` 和 `android.app.lib_name=dmhost` 识别，应用名称与图标由 Android 提供。用户可自定义包名。Horizon 使用公开 Manifest 判断归类，Switch Title ID 可手填或来自内置移植包。[nx2Arm 发布说明](https://github.com/zFitness/nx2androidX/releases/tag/v0.4.1-alpha06) · [导出打包源码](https://github.com/zFitness/nx2androidX/blob/v0.4.1-alpha06/nxnative/dm/android/apk/mkapk.py)
 - DroidDeck 直启用官方 `droiddeck://game/<id>` 接口。Horizon 能确认外部应用是否接收链接，实际游戏安装、启动和失败反馈由 DroidDeck 管理。[DroidDeck 前端集成接口](https://github.com/Droid-Deck/DroidDeck/blob/main/docs/frontend-integration.md)
 - 统一库沿用现有内置 Switch 移植包及 PC 库、封面和收藏信息。旧自定义条目缺失平台信息时归入**全部游戏**，可手动设定平台。内置 Switch 的导入与存档管理可从 Switch 页进入，内置 PC 运行环境可从 PC 页进入。各运行时自行管理存档与配置。
 - 外部游戏的时长按 Horizon 离开到再次进入前台估算。Android 回收进程时，可能只保留下次可读的最近游玩时间。HNR 与 Project Anywhere 的运行时标识供后续对接使用。
@@ -28,6 +28,8 @@
 ## 构建
 
 使用交接说明中的 JDK 17、SDK API 34、Build Tools 35、NDK r27d、Gradle 8.10.2 和已准备的运行时输入。在现役源码目录运行 `./gradlew -PndkVersion=27.3.13750724 :app:assembleDebug` 构建 Project Horizon。当前 Windows 工作区复用已有的安装签名。其他构建机用 `-PhorizonSigningKeystore` 指向同一把密钥的文件。
+
+使用 `python3 tools/release/stage_nx2arm.py /路径/nx2arm-v0.4.1-alpha06.apk /临时输出/sx` 准备内置 Switch 运行时。脚本校验官方 APK 的 SHA-256。将三个 `.pkg`、`build-id` 和 `profiles.json` 放入 `app/src/debug/assets/horizon/sx-builds/`，将 `libadrenotools.so` 放入 `app/src/debug/jniLibs/arm64-v8a/`，并将 `font/` 放入 `app/src/debug/assets/`。暂停菜单从这个目录读取字体，已转换的游戏也会使用它。[上游源码与下载](https://github.com/zFitness/nx2androidX/releases/tag/v0.4.1-alpha06)
 
 本轮在 Windows 构建 Android 应用和 CMake 原生模块。Rust 商店引擎、MaliBridge 二进制及部分内置运行时资源复用了交接包中签名已核验的 R8 产物。APK 的签名、ARM64 架构、ZIP 对齐及运行时打包校验通过。ELF 检查识别出 7 个沿用 R8 的 4 KiB 对齐库，涉及 PulseAudio 及其依赖和 Proot 加载器。
 

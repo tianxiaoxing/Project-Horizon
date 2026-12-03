@@ -480,11 +480,20 @@ class SxBuildActivity : ComponentActivity() {
                 val installed = profiles
                 Text(when {
                     installed == null -> "正在检查兼容配置…"
-                    installed.count == 0 -> "尚未导入。请选择 ${SxBuildService.PROFILE_FILE}。"
-                    installed.current -> "已导入 ${installed.count} 项新版兼容配置"
-                    else -> "已导入 ${installed.count} 项兼容配置。有新版可导入。"
+                    installed.count == 0 -> "尚未导入兼容配置。请选择 ${Env.VERSION} 发布页上的 ZIP。"
+                    installed.current -> "已导入 ${installed.count} 项兼容配置"
+                    else -> "已导入 ${installed.count} 项兼容配置。新版 ZIP 沿用旧文件名，请从 ${Env.VERSION} 发布页下载。"
                 })
-                PrimaryButton("导入兼容配置 ZIP", enabled = !state.running, onClick = ::pickProfiles)
+                PrimaryButton(
+                    if (installed != null && installed.count > 0 && !installed.current) "更新兼容配置 ZIP" else "导入兼容配置 ZIP",
+                    enabled = !state.running, onClick = ::pickProfiles,
+                )
+                if (installed != null && !installed.current) {
+                    SecondaryButton("打开官方发布页") {
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SxBuildService.PROFILE_RELEASE))) }
+                            .onFailure { selection = "无法打开浏览器，请访问 nx2Arm 官方发布页。" }
+                    }
+                }
             }
             Panel(title = "当前设备") {
                 val gpu = remember { com.droiddeck.launcher.gpu.GpuInfo.detect() }

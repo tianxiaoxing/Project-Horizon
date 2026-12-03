@@ -14,6 +14,14 @@
     <string name="horizon_game_continue">Continue %1$s</string>
     <string name="horizon_game_legacy_pc_library">PC library and stores</string>
     <string name="horizon_game_search">Search by name or platform ID</string>
+    <string name="horizon_controller_search_keyboard">Controller keyboard</string>
+    <string name="horizon_controller_search_keyboard_hint">Use the D-pad and A to type in search dialogs. Switch keyboards to use your Android input method.</string>
+    <string name="horizon_controller_keyboard_delete">Delete character</string>
+    <string name="horizon_controller_keyboard_shift">Toggle uppercase</string>
+    <string name="horizon_controller_keyboard_shortcuts">Repeat a 9-key to cycle · X Delete · Y Space · Start Search</string>
+    <string name="horizon_controller_keyboard_nine">9-key ABC</string>
+    <string name="horizon_controller_keyboard_numbers">Numbers</string>
+    <string name="horizon_controller_keyboard_qwerty">26-key</string>
     <string name="horizon_game_add">Add game</string>
     <string name="horizon_game_scanning">Scanning games…</string>
     <string name="horizon_game_scan_failed">Couldn’t scan installed games. Return to Horizon to try again.</string>

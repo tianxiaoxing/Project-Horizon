@@ -188,4 +188,35 @@ class LinuxNetworkLinkComponentTest {
         ReflectionHelpers.callInstanceMethod<Unit>(component, "replace", from(java.io.File::class.java, file), from(String::class.java, "nameserver 8.8.8.8\n"))
         assertEquals("nameserver 8.8.8.8\n", file.readText())
     }
+
+    private val unityTelemetryLine = "0.0.0.0 " + LinuxNetworkLinkComponent.UNITY_TELEMETRY_HOSTS.joinToString(" ")
+
+    @Test fun freshGuestHostsUsesLocalhostAndRefusesUnityTelemetry() {
+        val hosts = LinuxNetworkLinkComponent.hostsText(null)
+        assertTrue(hosts.startsWith("127.0.0.1 localhost\n::1 localhost\n"))
+        assertTrue(hosts.contains("$unityTelemetryLine\n"))
+    }
+
+    @Test fun hostsRefreshKeepsCustomEntriesAndReplacesTheUnityBlockOnce() {
+        val existing = """
+            127.0.0.1 localhost
+            # DroidDeck: Unity telemetry is refused (start)
+            0.0.0.0 older.example
+            # DroidDeck: Unity telemetry is refused (end)
+            10.0.0.5 nas.lan
+        """.trimIndent()
+        val hosts = LinuxNetworkLinkComponent.hostsText(existing)
+        assertFalse(hosts.contains("older.example"))
+        assertTrue(hosts.contains("10.0.0.5 nas.lan\n"))
+        assertEquals(1, hosts.lines().count { it == unityTelemetryLine })
+        assertEquals(hosts, LinuxNetworkLinkComponent.hostsText(hosts))
+    }
+
+    @Test fun incompleteUnityBlockRetainsCustomEntriesAfterItsMarker() {
+        val existing = "127.0.0.1 localhost\n# DroidDeck: Unity telemetry is refused (start)\n10.0.0.5 nas.lan\n"
+        val hosts = LinuxNetworkLinkComponent.hostsText(existing)
+        assertTrue(hosts.contains("10.0.0.5 nas.lan\n"))
+        assertEquals(1, hosts.lines().count { it == unityTelemetryLine })
+        assertEquals(hosts, LinuxNetworkLinkComponent.hostsText(hosts))
+    }
 }

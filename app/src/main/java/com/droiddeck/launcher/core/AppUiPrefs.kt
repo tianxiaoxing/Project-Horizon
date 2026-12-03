@@ -64,6 +64,14 @@ object AppUiPrefs {
         context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).edit().putBoolean("page-swipe", on).apply()
     }
 
+    fun controllerSearchKeyboard(context: Context): Boolean =
+        context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).getBoolean("controller-search-keyboard", false)
+
+    fun setControllerSearchKeyboard(context: Context, enabled: Boolean) {
+        context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).edit()
+            .putBoolean("controller-search-keyboard", enabled).apply()
+    }
+
     internal fun normalizeScale(percent: Int): Int = percent.takeIf { it in scales } ?: DEFAULT_SCALE
 
     fun scale(context: Context): Int = normalizeScale(

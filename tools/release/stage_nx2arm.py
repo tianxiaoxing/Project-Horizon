@@ -7,7 +7,9 @@ import tarfile
 from zipfile import ZipFile
 
 
-UPSTREAM_SHA256 = 'ff5efe54cc4d3bb45764921e44fae5eb041bff399f82e12904236241e381599c'
+UPSTREAM_VERSION = 'v0.4.1-alpha06'
+UPSTREAM_SHA256 = '182dc6b315e6798e892fc3b0ece6f8789367bf38d07b2bf5cc5b1efa20153602'
+PROFILES_SHA256 = '5e9cf1ba07fa020b0706d6aec1002c8b9fd3be4ae42607e65d7789a79c289480'
 
 
 def safe_name(name):
@@ -41,20 +43,44 @@ def tar_member(member, prefix, archive, output):
     output.addfile(member, archive.extractfile(member) if member.isfile() else None)
 
 
-def stage(apk_path, output):
+def verify_apk(apk_path):
     with apk_path.open('rb') as f:
         apk_sha = hashlib.file_digest(f, 'sha256').hexdigest()
     if apk_sha != UPSTREAM_SHA256:
         raise ValueError('The release APK does not match the published SHA-256')
+
+
+def stage_overlay_font(apk, output):
+    font = apk.read('assets/font/ui.bin')
+    if len(font) < 8 or font[:4] != b'NXPF':
+        raise ValueError('Invalid nx2Arm overlay font')
+    licenses = [info for info in apk.infolist()
+                if info.filename.startswith('assets/font/') and info.filename.endswith('.txt')]
+    if not any(info.filename == 'assets/font/OFL.txt' for info in licenses):
+        raise ValueError('Missing nx2Arm overlay font license')
     output.mkdir(parents=True, exist_ok=False)
+    (output / 'ui.bin').write_bytes(font)
+    for info in licenses:
+        path = output.joinpath(*safe_name(info.filename)[2:])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(apk.read(info))
+
+
+def stage(apk_path, output):
+    verify_apk(apk_path)
     seen = set()
     with ZipFile(apk_path) as apk:
         manifest = json.loads(apk.read('assets/manifest.json'))
         if manifest['schema'] != 'nx2a.phone-assets.v2':
             raise ValueError('Unexpected nx2Arm payload format')
         payload_stamp = apk.read('assets/payload-stamp').decode('ascii').strip()
-        (output / 'profiles.json').write_bytes(apk.read('assets/profiles.json'))
+        profiles_manifest = apk.read('assets/profiles.json')
+        if json.loads(profiles_manifest)['sha256'] != PROFILES_SHA256:
+            raise ValueError('The APK profile metadata does not match the published profile ZIP')
+        output.mkdir(parents=True, exist_ok=False)
+        (output / 'profiles.json').write_bytes(profiles_manifest)
         (output / 'libadrenotools.so').write_bytes(apk.read('lib/arm64-v8a/libadrenotools.so'))
+        stage_overlay_font(apk, output / 'font')
         with apk.open('assets/payload.pkg') as raw, tarfile.open(fileobj=raw, mode='r|gz') as src, \
                 tarfile.open(output / 'rootfs.pkg', 'w:gz', compresslevel=5) as rootfs, \
                 tarfile.open(output / 'dotnet.pkg', 'w:gz', compresslevel=5) as dotnet, \
@@ -74,16 +100,16 @@ def stage(apk_path, output):
                     raise ValueError(f'Unexpected payload tree: {member.name}')
                 seen.add(member.name)
                 tar_member(member, 'tool', src, tools)
-        for name in ('tool/porter/cli.py', 'tool/tools/nx_extract/nx_extract.dll', 'tool/toolchain/clang/bin/clang'):
+        for name in ('tool/porter/phone_cli.py', 'tool/tools/nx_extract/nx_extract.dll', 'tool/toolchain/clang/bin/clang'):
             if name not in seen:
                 raise ValueError(f'Missing required tool: {name}')
     identifier = hashlib.sha256(f'horizon-split-tar-v2:{payload_stamp}'.encode()).hexdigest()
     (output / 'build-id').write_text(identifier + '\n', encoding='ascii')
-    print(f'Staged {len(seen)} tool entries and both environment archives from nx2Arm alpha04')
+    print(f'Staged {len(seen)} tool entries and both environment archives from nx2Arm {UPSTREAM_VERSION}')
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description='Prepare Horizon tools from nx2Arm v0.4.1-alpha04')
+    parser = argparse.ArgumentParser(description=f'Prepare Horizon tools from nx2Arm {UPSTREAM_VERSION}')
     parser.add_argument('apk', type=Path)
     parser.add_argument('output', type=Path, help='New output directory')
     args = parser.parse_args()

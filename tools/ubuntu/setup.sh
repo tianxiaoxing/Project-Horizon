@@ -103,6 +103,26 @@ record_apt_state() {
   done > /usr/share/droiddeck/apt/system-sources.txt
 }
 
+verify_ibus_runtime() {
+  local path
+  for path in /usr/bin/ibus /usr/bin/ibus-daemon /usr/libexec/ibus-dconf /usr/libexec/ibus-engine-pinyin; do
+    [ -x "$path" ] || { printf 'Missing executable required for Steam pinyin: %s\n' "$path" >&2; return 1; }
+  done
+  /usr/bin/ibus-daemon --version
+  /usr/bin/python3 - <<'PY'
+import xml.etree.ElementTree as ET
+
+import gi
+
+gi.require_version("IBus", "1.0")
+from gi.repository import IBus
+
+assert IBus.Bus
+engines = ET.parse("/usr/share/ibus/component/pinyin.xml").findall("./engines/engine/name")
+assert any(engine.text == "pinyin" for engine in engines), "Steam requires the pinyin engine"
+PY
+}
+
 finish() {
   sed -i 's/^Types: deb deb-src$/Types: deb/' /etc/apt/sources.list.d/ubuntu.sources
   record_apt_state
@@ -133,6 +153,7 @@ if [ "$stage" = runtime ]; then
 
   grep -v '^$' "$here/packages-runtime.txt" | xargs apt-get install -y --no-install-recommends
   install_held
+  verify_ibus_runtime
   build_package droiddeck-runtime "$here/overlay-runtime" "$here/protected-runtime.txt" "DroidDeck's Ubuntu runtime"
 
   update-alternatives --install /usr/bin/sudo sudo /usr/local/bin/sudo 1000

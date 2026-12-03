@@ -179,6 +179,10 @@ internal fun StepOut(
     val glide = LocalFocusGlide.current
     val opener = remember { arrayOfNulls<GlideSource>(1) }
     val openNow = androidx.compose.runtime.rememberUpdatedState(open)
+    NavigationMenus.Track(open) {
+        opener[0] = null
+        onDismiss()
+    }
     var moving by remember { mutableStateOf(false) }
     val placed = remember { arrayOfNulls<Any>(3) }
     if (moving) VeilRing()

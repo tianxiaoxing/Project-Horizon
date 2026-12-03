@@ -2279,12 +2279,13 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (event.keyCode == KeyEvent.KEYCODE_BUTTON_A) com.droiddeck.launcher.ui.HeldKeys.confirm = event.action == KeyEvent.ACTION_DOWN
         if (showComponents && (event.keyCode == KeyEvent.KEYCODE_BUTTON_L1 || event.keyCode == KeyEvent.KEYCODE_BUTTON_R1)) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                com.droiddeck.launcher.ui.releasePageInput(window.decorView)
                 components.compComp = com.droiddeck.launcher.ui.layerStep(components.compComp, if (event.keyCode == KeyEvent.KEYCODE_BUTTON_R1) 1 else -1)
             }
             return true
         }
         return try {
-            super.dispatchKeyEvent(event)
+            super.dispatchKeyEvent(event) || com.droiddeck.launcher.ui.PageBumpers.handle(event, window.decorView)
         } catch (e: IllegalStateException) {
             if (e.message?.contains("active focus target") != true) throw e
             android.util.Log.w("MainActivity", "key ${event.keyCode} dropped: ${e.message}")
@@ -2293,6 +2294,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private val triggerKeys = com.droiddeck.launcher.input.TriggerKeys { dispatchKeyEvent(it) }
+
+    internal fun onMenuMotion(event: MotionEvent) = triggerKeys.onMotion(event)
 
     override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
         if (compatLaunch != null && !compatLaunch!!.loading.ended &&

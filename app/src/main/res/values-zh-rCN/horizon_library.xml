@@ -14,6 +14,14 @@
     <string name="horizon_game_continue">继续 %1$s</string>
     <string name="horizon_game_legacy_pc_library">PC 游戏与商店</string>
     <string name="horizon_game_search">搜索名称或平台 ID</string>
+    <string name="horizon_controller_search_keyboard">手柄键盘</string>
+    <string name="horizon_controller_search_keyboard_hint">搜索时用十字键选键，按 A 输入。输入中文时可切换到 Android 键盘。</string>
+    <string name="horizon_controller_keyboard_delete">删除字符</string>
+    <string name="horizon_controller_keyboard_shift">切换大小写</string>
+    <string name="horizon_controller_keyboard_shortcuts">九键连按换字 · X 删除 · Y 空格 · Start 搜索</string>
+    <string name="horizon_controller_keyboard_nine">九键 ABC</string>
+    <string name="horizon_controller_keyboard_numbers">数字</string>
+    <string name="horizon_controller_keyboard_qwerty">26 键</string>
     <string name="settings_search_clear">清除搜索</string>
     <string name="horizon_game_add">添加游戏</string>
     <string name="horizon_game_scanning">正在发现游戏…</string>
@@ -57,7 +65,7 @@
     <string name="horizon_game_entry_unsupported">运行环境不可用</string>
     <string name="horizon_game_bind_apk">绑定已安装 APK</string>
     <string name="horizon_game_apk_search">搜索已安装的应用</string>
-    <string name="horizon_game_classify_switch_apk">归入 Nintendo Switch</string>
+    <string name="horizon_game_classify_switch_apk">归入 Switch</string>
     <string name="horizon_game_move_binding">如果此入口已入库，绑定时会移动到当前游戏。</string>
     <string name="horizon_game_bind_droiddeck">绑定 DroidDeck 游戏</string>
     <string name="horizon_game_deck_id">游戏 ID 或启动链接</string>

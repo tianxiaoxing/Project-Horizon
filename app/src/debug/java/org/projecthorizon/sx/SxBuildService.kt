@@ -39,7 +39,8 @@ class SxBuildService : Service() {
         private const val CHANNEL = "switch-builds"
         private const val NOTIFICATION = 3202
         const val PROFILE_FILE = "nx2arm-profiles-r1-bf1e4edd.zip"
-        internal const val PROFILE_SHA256 = "732894e1db57f17c4e19baff503d6d35c9ec33e654c283f6e6ba8c304dbf5cae"
+        const val PROFILE_RELEASE = "https://github.com/zFitness/nx2androidX/releases/tag/${Env.VERSION}"
+        internal const val PROFILE_SHA256 = "5e9cf1ba07fa020b0706d6aec1002c8b9fd3be4ae42607e65d7789a79c289480"
         private const val MAX_FIRMWARE_BYTES = 2L * 1024 * 1024 * 1024
         private val SYSTEM_CONTENT_NAME = Regex("[0-9a-f]{32}(?:\\.cnmt)?\\.nca", RegexOption.IGNORE_CASE)
         private val PROFILE_VERSIONS = Regex("\\b(v[0-9]+) is not a version game profile [0-9a-fA-F]+ registers \\((v[0-9]+)")
@@ -271,7 +272,7 @@ class SxBuildService : Service() {
                     val digest = MessageDigest.getInstance("SHA-256")
                     copy(profiles, folder, 1024L * 1024 * 1024, digest)
                     val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
-                    check(sha256 == PROFILE_SHA256) { "此 Profile 包与当前上游版本不匹配" }
+                    check(sha256 == PROFILE_SHA256) { "请选择 nx2Arm ${Env.VERSION} 发布页上的 $PROFILE_FILE" }
                     check(!cancel) { "任务已取消" }
                     update("导入上游 Profile")
                     val active = PortRunner(env, env) {}

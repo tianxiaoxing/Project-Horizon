@@ -25,6 +25,8 @@ import java.io.IOException
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -282,7 +284,7 @@ class LinuxNetworkLinkComponent(
                 out.write(text.toByteArray())
                 out.fd.sync()
             }
-            if (!staged.renameTo(file)) throw IOException("Could not replace $file")
+            Files.move(staged.toPath(), file.toPath(), ATOMIC_MOVE)
         }
     }
 
@@ -302,8 +304,8 @@ class LinuxNetworkLinkComponent(
             val etc = File(rootDir, "etc")
             replace(File(etc, "resolv.conf"), text)
             val hosts = File(etc, "hosts")
-            if (!hosts.isFile || !hosts.readText().contains("localhost")) {
-                hosts.writeText("127.0.0.1 localhost\n::1 localhost\n")
+            synchronized(WRITES) {
+                replace(hosts, hostsText(if (hosts.isFile) hosts.readText() else null))
             }
             Log.i(TAG, "resolver: " + servers.joinToString(" "))
         } catch (e: IOException) {
@@ -337,6 +339,39 @@ class LinuxNetworkLinkComponent(
 
     companion object {
         private val WRITES = Any()
+        private const val HOSTS_BLOCK_START = "# DroidDeck: Unity telemetry is refused (start)"
+        private const val HOSTS_BLOCK_END = "# DroidDeck: Unity telemetry is refused (end)"
+
+        // Unity 5's bundled OpenSSL crashes under FEX before its first HTTPS request.
+        internal val UNITY_TELEMETRY_HOSTS = listOf(
+            "config.uca.cloud.unity3d.com", "api.uca.cloud.unity3d.com", "cdp.cloud.unity3d.com",
+            "stats.unity3d.com", "perf-events.cloud.unity3d.com",
+        )
+
+        internal fun hostsText(existing: String?): String {
+            val kept = mutableListOf<String>()
+            var block: MutableList<String>? = null
+            for (line in existing.orEmpty().lines()) {
+                when {
+                    line == HOSTS_BLOCK_START -> {
+                        block?.let(kept::addAll)
+                        block = mutableListOf()
+                    }
+                    line == HOSTS_BLOCK_END -> block = null
+                    block != null -> block.add(line)
+                    else -> kept.add(line)
+                }
+            }
+            block?.let(kept::addAll)
+            kept.removeAll { it.isBlank() }
+            return buildString {
+                if (kept.none { it.substringBefore('#').contains("localhost") }) append("127.0.0.1 localhost\n::1 localhost\n")
+                kept.forEach { append(it).append('\n') }
+                append(HOSTS_BLOCK_START).append('\n')
+                append("0.0.0.0 ").append(UNITY_TELEMETRY_HOSTS.joinToString(" ")).append('\n')
+                append(HOSTS_BLOCK_END).append('\n')
+            }
+        }
 
         internal fun gateways(properties: LinkProperties?, capabilities: NetworkCapabilities?): List<InetAddress> =
             listOf(Inet4Address::class.java, Inet6Address::class.java).mapNotNull { family ->

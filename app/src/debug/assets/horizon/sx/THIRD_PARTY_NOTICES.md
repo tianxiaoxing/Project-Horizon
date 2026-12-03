@@ -38,6 +38,7 @@ describes what every one of them is, which version it is and where it is used.
 | OpenSans-Regular | Apache-2.0 | `nxnative/dm/tools/OpenSans-Regular.ttf` | `nxnative/dm/tools/OpenSans-Regular.NOTICE` |
 | The shared font the app ships (`shared_cjk.ttf`, built from the two above by `dm/tools/cjk_font.py`) | Apache-2.0 | `nxnative/dm/tools/shared_cjk.ttf` | the two NOTICE files above |
 | The SGSR upscaler (the host's super resolution pass, from Qualcomm) | BSD-3-Clause | `nxnative/dm/android/shaders/` | `nxnative/dm/android/shaders/sgsr1.LICENSE` |
+| The Lossless Scaling frame-generation pass graph, adapted from lsfg-vk v1.0.0 | MIT | `nxnative/dm/android/gfx_vk_lsfg.c` | [gfx_vk_lsfg-LICENSE.txt](https://github.com/zFitness/nx2androidX/blob/v0.4.1-alpha06/nxnative/dm/android/gfx_vk_lsfg-LICENSE.txt) |
 
 The frame generation is not in this build: the port of the Eden emulator's
 frame generation is gone, and with it the copyleft component the phone APK used

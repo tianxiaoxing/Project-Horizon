@@ -4,6 +4,7 @@ import androidx.compose.ui.platform.testTag
 import com.droiddeck.launcher.R
 import androidx.compose.ui.res.stringResource
 import android.view.KeyEvent
+import android.view.View
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -68,6 +69,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +77,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -87,6 +90,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.KeyInputModifierNode
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -94,6 +98,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.setProgress
@@ -106,6 +113,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -118,6 +126,7 @@ import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.ui.GlidePopup as Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import androidx.core.view.ViewCompat
 
 
 private val RowShape = RoundedCornerShape(12.dp)
@@ -152,14 +161,67 @@ internal fun Modifier.blockTouches(): Modifier = pointerInput(Unit) { detectTapG
 internal fun Modifier.tapOutside(onTap: () -> Unit): Modifier =
     pointerInput(onTap) { detectTapGestures(onTap = { onTap() }) }
 
-internal fun Modifier.bumpers(onPrevious: () -> Unit, onNext: () -> Unit): Modifier = onPreviewKeyEvent { event ->
-    val keyEvent = event.nativeKeyEvent
-    val previous = keyEvent.keyCode == KeyEvent.KEYCODE_BUTTON_L1
-    if (!previous && keyEvent.keyCode != KeyEvent.KEYCODE_BUTTON_R1) {
-        false
-    } else {
-        if (keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) { if (previous) onPrevious() else onNext() }
-        true
+internal fun Modifier.bumpers(onPrevious: () -> Unit, onNext: () -> Unit): Modifier =
+    this then BumpersElement(onPrevious, onNext)
+
+private data class BumpersElement(val onPrevious: () -> Unit, val onNext: () -> Unit) : ModifierNodeElement<BumpersNode>() {
+    override fun create() = BumpersNode(onPrevious, onNext)
+    override fun update(node: BumpersNode) {
+        node.onPrevious = onPrevious
+        node.onNext = onNext
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+internal class BumpersNode(var onPrevious: () -> Unit, var onNext: () -> Unit) :
+    Modifier.Node(), KeyInputModifierNode, CompositionLocalConsumerModifierNode {
+    override fun onAttach() { PageBumpers.attached += this }
+    override fun onDetach() { PageBumpers.attached -= this }
+    override fun onPreKeyEvent(event: androidx.compose.ui.input.key.KeyEvent) = handle(event.nativeKeyEvent)
+    override fun onKeyEvent(event: androidx.compose.ui.input.key.KeyEvent) = false
+
+    fun belongsTo(root: View): Boolean = currentValueOf(LocalView).rootView === root
+
+    fun handle(event: KeyEvent): Boolean {
+        val previous = event.keyCode == KeyEvent.KEYCODE_BUTTON_L1
+        if (!previous && event.keyCode != KeyEvent.KEYCODE_BUTTON_R1) return false
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            releasePageInput(currentValueOf(LocalView))
+            val input = currentValueOf(LocalInputModeManager)
+            if (input.inputMode != InputMode.Keyboard) input.requestInputMode(InputMode.Keyboard)
+            if (previous) onPrevious() else onNext()
+        }
+        return true
+    }
+}
+
+internal object PageBumpers {
+    val attached = ArrayList<BumpersNode>()
+
+    fun handle(event: KeyEvent, window: View): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_BUTTON_L1 && event.keyCode != KeyEvent.KEYCODE_BUTTON_R1) return false
+        return attached.lastOrNull { it.belongsTo(window.rootView) }?.handle(event) == true
+    }
+}
+
+internal object NavigationMenus {
+    private class Menu(val host: View, val dismiss: () -> Unit)
+    private val menus = ArrayList<Menu>()
+
+    @Composable
+    fun Track(open: Boolean, onDismiss: () -> Unit) {
+        val view = LocalView.current
+        val dismiss = rememberUpdatedState(onDismiss)
+        if (open) DisposableEffect(view) {
+            val menu = Menu(view, { dismiss.value() })
+            menus += menu
+            onDispose { menus -= menu }
+        }
+    }
+
+    fun dismiss(view: View) {
+        val root = view.rootView
+        menus.filter { it.host.rootView === root }.asReversed().forEach { it.dismiss() }
     }
 }
 
@@ -276,6 +338,15 @@ fun AnchoredMenu(
     val state = remember { MutableTransitionState(false) }
     state.targetState = open
     if (!state.currentState && !state.targetState && state.isIdle) return
+    NavigationMenus.Track(open, onDismiss)
+    val hostView = LocalView.current
+    val launcher = hostView.context.findActivity() as? com.droiddeck.launcher.FrontEndActivity
+    val launcherWindow = launcher?.takeIf { it.window.decorView === hostView.rootView }
+    val forwardShoulder: (KeyEvent) -> Boolean = { event ->
+        val step = event.keyCode == KeyEvent.KEYCODE_BUTTON_L1 || event.keyCode == KeyEvent.KEYCODE_BUTTON_R1 ||
+            dualPageStep(event) != null
+        step && launcherWindow != null && hostView.rootView.dispatchKeyEvent(event)
+    }
     val firstItemFocus = remember { FocusRequester() }
     val inputMode = LocalInputModeManager.current.inputMode
     LaunchedEffect(open, inputMode) {
@@ -293,6 +364,23 @@ fun AnchoredMenu(
     val pal = LocalPalette.current
     Popup(popupPositionProvider = provider, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
       TrackKeyWindow()
+      val popupView = LocalView.current
+      DisposableEffect(popupView, launcherWindow, hostView) {
+          if (launcherWindow != null) {
+              val root = popupView.rootView
+              // Shoulder keys do not leave Android touch mode, so an open popup may have no focused Compose item.
+              val unhandled = ViewCompat.OnUnhandledKeyEventListenerCompat { _, event -> forwardShoulder(event) }
+              ViewCompat.addOnUnhandledKeyEventListener(root, unhandled)
+              popupView.setOnGenericMotionListener { _, event ->
+                  launcherWindow.onMenuMotion(event)
+                  false
+              }
+              onDispose {
+                  ViewCompat.removeOnUnhandledKeyEventListener(root, unhandled)
+                  popupView.setOnGenericMotionListener(null)
+              }
+          } else onDispose {}
+      }
       val popupInput = LocalInputModeManager.current
       LaunchedEffect(open, inputMode) {
           if (!open || inputMode != InputMode.Keyboard) return@LaunchedEffect
@@ -322,6 +410,7 @@ fun AnchoredMenu(
                     .clip(RowShape)
                     .background(pal.surfaceVariant.copy(alpha = 0.95f))
                     .border(1.dp, pal.signal.copy(alpha = 0.22f), RowShape)
+                    .onPreviewKeyEvent { forwardShoulder(it.nativeKeyEvent) }
                     .controllerBack(onDismiss)
                     .padding(6.dp),
             ) {

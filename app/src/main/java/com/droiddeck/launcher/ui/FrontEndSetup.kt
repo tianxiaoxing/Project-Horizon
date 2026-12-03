@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import com.droiddeck.launcher.core.AppUiPrefs
 import com.droiddeck.launcher.core.AppLanguage
 import com.droiddeck.launcher.core.DeviceSupport
 import com.droiddeck.launcher.core.DownloadSource
@@ -153,6 +154,7 @@ internal fun SetupPanel(
     val host = rememberMenuHost()
     val ctx = LocalContext.current
     var hideHomeFromRecents by remember { mutableStateOf(com.droiddeck.launcher.core.AppUiPrefs.hideHomeFromRecents(ctx)) }
+    var controllerSearchKeyboard by remember(ctx) { mutableStateOf(AppUiPrefs.controllerSearchKeyboard(ctx)) }
     var processLimitBusy by remember { mutableStateOf(false) }
     var processLimitMessage by remember { mutableStateOf<String?>(null) }
     val setProcessLimit: (Boolean) -> Unit = { enabled ->
@@ -530,6 +532,13 @@ internal fun SetupPanel(
                                     stringResource(R.string.setup_controller_haptics_hint),
                                     s.controllerHaptics,
                                 ) { a.onControllerHaptics(it) }
+                                ToggleRow(
+                                    host, "controller-search-keyboard", stringResource(R.string.horizon_controller_search_keyboard),
+                                    stringResource(R.string.horizon_controller_search_keyboard_hint), controllerSearchKeyboard,
+                                ) { enabled ->
+                                    controllerSearchKeyboard = enabled
+                                    AppUiPrefs.setControllerSearchKeyboard(ctx, enabled)
+                                }
                                 if (s.dualScreenDevice) {
                                     val dualModes = listOf(
                                         com.droiddeck.launcher.input.DualScreen.MODE_AUTO to stringResource(R.string.setup_dual_screen_auto),
