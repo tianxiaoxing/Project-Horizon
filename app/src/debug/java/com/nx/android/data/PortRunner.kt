@@ -103,9 +103,9 @@ class PortRunner(
      * picked on the SD card is copied into the app's folder before it is handed over. The exit code says whether the
      * import worked; the porter's own lines say why it did not.
      */
-    fun importProfiles(packageFile: String, onEnd: (Int) -> Unit): Thread {
+    fun importProfiles(packageFile: String, stagingHome: File, onEnd: (Int) -> Unit): Thread {
         val args = mutableListOf("-m", MODULE, "profiles", "import", packageFile)
-        return start(args, {}, onExit = onEnd)
+        return start(args, {}, extra = mapOf("NX2A_HOME" to stagingHome.absolutePath), onExit = onEnd)
     }
 
     private fun start(args: List<String>, onEnd: () -> Unit, extra: Map<String, String> = emptyMap(),

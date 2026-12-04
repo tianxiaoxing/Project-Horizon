@@ -1,26 +1,19 @@
 package com.droiddeck.launcher.update
 
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
-import android.util.Log
 import com.droiddeck.launcher.BuildConfig
 import com.droiddeck.launcher.R
-import com.droiddeck.launcher.core.DownloadSource
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
-import java.security.MessageDigest
 
 object AppUpdates {
-    private const val TAG = "AppUpdates"
     private const val REPO = "Droid-Deck/DroidDeck"
     private const val CI_REPO = "Droid-Deck/DroidDeck-CI"
-    private val CATALOG_URL = "https://raw.githubusercontent.com/$CI_REPO/${BuildConfig.UPDATE_CATALOG_BRANCH}/catalog.json"
-    private const val PREFS = "app_updates"
-    private const val KEY_CATALOG = "catalog"
+    private const val PREFS = "horizon_app_updates"
+    private const val KEY_CATALOG = "horizon_release_catalog"
     private const val KEY_CHANNEL = "channel"
     private const val CATALOG_SCHEMA = 1
 
@@ -79,6 +72,7 @@ object AppUpdates {
         val checkedAt: Long,
         val recentPreviews: List<PreviewChange> = emptyList(),
         val previews: List<Release> = emptyList(),
+        val recovery: Release? = null,
     ) {
         /** Every published Preview build, newest commit first; older catalogs only name the newest. */
         val previewBuilds: List<Release> get() = previews.ifEmpty { listOfNotNull(preview) }
@@ -118,31 +112,18 @@ object AppUpdates {
         GONE,
     }
 
-    @Volatile private var releaseSigned = BuildConfig.CI_BUILD
+    @Volatile private var releaseSigned = false
 
     fun init(context: Context) {
         releaseSigned = runCatching {
-            signers(context).any { it.equals(BuildConfig.RELEASE_SIGNER, ignoreCase = true) }
-        }.getOrDefault(BuildConfig.CI_BUILD)
+            installedSigner(context) != null
+        }.getOrDefault(false)
     }
 
-    private fun signers(context: Context): List<String> {
-        val pm = context.packageManager
-        @Suppress("DEPRECATION")
-        val certs = if (Build.VERSION.SDK_INT >= 28) {
-            val info = pm.getPackageInfo(
-                context.packageName,
-                PackageManager.GET_SIGNING_CERTIFICATES,
-            ).signingInfo ?: return emptyList()
-            if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
-        } else {
-            pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures
-        } ?: return emptyList()
-        return certs.map { cert ->
-            MessageDigest.getInstance("SHA-256").digest(cert.toByteArray())
-                .joinToString("") { "%02x".format(it) }
-        }
-    }
+    @Suppress("DEPRECATION")
+    internal fun installedSigner(context: Context): String? = SelfInstaller.archiveSignerDigests(
+        context.packageManager.getPackageInfo(context.packageName, SelfInstaller.signingFlags),
+    ).singleOrNull()
 
     fun installed(): Installed = Installed(
         BuildConfig.SOURCE_COMMIT,
@@ -162,6 +143,11 @@ object AppUpdates {
 
     fun offer(catalog: Catalog, follow: Follow, me: Installed = installed()): Offer {
         val r = release(catalog, follow) ?: return Offer.GONE
+        if (r.url.startsWith("${HorizonReleases.PAGE}/tag/")) return when {
+            r.versionCode > me.versionCode -> Offer.UPDATE
+            r.versionCode == me.versionCode -> Offer.CURRENT
+            else -> Offer.AHEAD
+        }
         if (isRunning(r, me)) return Offer.CURRENT
         return when (follow.channel) {
             Channel.STABLE -> when {
@@ -188,6 +174,7 @@ object AppUpdates {
     }
 
     fun isRunning(r: Release, me: Installed = installed()): Boolean {
+        if (r.url.startsWith("${HorizonReleases.PAGE}/tag/")) return r.versionCode == me.versionCode
         if (me.commit.length < 7 || r.commit.length < 7 || r.pr != me.pr || r.versionCode > me.versionCode) return false
         return me.commit.startsWith(r.commit, ignoreCase = true) ||
             r.commit.startsWith(me.commit, ignoreCase = true)
@@ -208,7 +195,7 @@ object AppUpdates {
         }
 
     fun installable(r: Release, me: Installed = installed()): Boolean =
-        false // Horizon has no audited update channel yet.
+        me.updatable && !isRunning(r, me) && installBlock(r, me) == null
 
     fun previewHistory(catalog: Catalog, me: Installed = installed()): PreviewHistory? {
         if (catalog.previews.isNotEmpty()) {
@@ -261,7 +248,11 @@ object AppUpdates {
         fun message(context: Context): String = context.getString(text, *args)
     }
 
-    fun follow(context: Context, catalog: Catalog?): Follow = follow(context, catalog, installed())
+    fun follow(context: Context, catalog: Catalog?): Follow {
+        val chosen = stored(context)
+        if (catalog?.tests.isNullOrEmpty()) return chosen?.takeUnless { it.channel == Channel.TEST } ?: Follow(Channel.STABLE)
+        return follow(context, catalog, installed())
+    }
 
     internal fun follow(context: Context, catalog: Catalog?, me: Installed): Follow {
         stored(context)?.let { return it }
@@ -309,17 +300,9 @@ object AppUpdates {
     }
 
     fun refresh(context: Context): Catalog {
-        throw IOException("Horizon upstream APK updates are disabled")
-    }
-
-    private fun upstreamRefreshDisabled(context: Context): Catalog {
         val checkedAt = System.currentTimeMillis()
-        val published = JSONObject(get(context, "$CATALOG_URL?checked=$checkedAt"))
-        val catalog = try {
-            readPublishedCatalog(published, context.packageName, checkedAt)
-        } catch (e: IOException) {
-            throw IOException(context.getString(R.string.appupd_catalog_rejected, e.message), e)
-        }
+        val published = JSONArray(get(context, HorizonReleases.API))
+        val catalog = HorizonReleases.parse(published, context.packageName, installedSigner(context).orEmpty(), checkedAt)
         prefs(context).edit().putString(KEY_CATALOG, writeCatalog(catalog).toString()).apply()
         return catalog
     }
@@ -441,28 +424,12 @@ object AppUpdates {
     }
 
     private fun get(context: Context, url: String): String {
-        val sources = DownloadSource.candidates(url)
-        var last: IOException? = null
-        for ((index, source) in sources.withIndex()) {
-            try {
-                val body = get(context, source, url)
-                DownloadSource.succeeded(source)
-                return body
-            } catch (e: IOException) {
-                last = e
-                if (index < sources.lastIndex) Log.i(TAG, "retrying $url via $source")
-            }
-        }
-        DownloadSource.failed()
-        throw last ?: IOException(context.getString(R.string.appupd_http, 0))
-    }
-
-    private fun get(context: Context, source: String, url: String): String {
-        val c = URL(source).openConnection() as HttpURLConnection
+        val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 15_000
         c.readTimeout = 20_000
-        c.setRequestProperty("Accept", "application/json")
-        c.setRequestProperty("User-Agent", "DroidDeck-app")
+        c.instanceFollowRedirects = false
+        c.setRequestProperty("Accept", "application/vnd.github+json")
+        c.setRequestProperty("User-Agent", "Project-Horizon")
         c.setRequestProperty("Cache-Control", "no-cache")
         try {
             val code = c.responseCode
@@ -533,6 +500,7 @@ object AppUpdates {
         .put("tests", JSONArray().apply { c.tests.forEach { put(writeRelease(it)) } })
         .put("recentPreviews", JSONArray().apply { c.recentPreviews.forEach { put(writePreviewChange(it)) } })
         .put("previews", JSONArray().apply { c.previews.forEach { put(writeRelease(it)) } })
+        .put("recovery", c.recovery?.let(::writeRelease))
         .put("checkedAt", c.checkedAt)
 
     private fun writePreviewChange(c: PreviewChange): JSONObject = JSONObject()
@@ -557,6 +525,7 @@ object AppUpdates {
                 .distinctBy { it.commit.lowercase() }
                 .take(10),
             (0 until previews.length()).map { readCachedRelease(previews.getJSONObject(it)) },
+            o.optJSONObject("recovery")?.let(::readCachedRelease),
         )
     }
 

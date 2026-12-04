@@ -35,6 +35,7 @@ Links of the form `horizon-p3-integration://settings/<section>` open a Settings 
 | Controller | Settings › Controller (`horizon-p3-integration://settings/controller`) | gamepad, buttons, mapping, profile, remap |
 | Smart glasses | Settings › Smart glasses (`horizon-p3-integration://settings/glasses`) | xreal, viture, vr, ar |
 | Theme | Settings › Launcher (`horizon-p3-integration://settings/launcher`) | color, dark |
+| Launcher wallpaper | Settings › Launcher (`horizon-p3-integration://settings/launcher`) | background, video, 动态壁纸, 视频壁纸 |
 | App scale | Settings › Launcher (`horizon-p3-integration://settings/launcher`) | size, zoom |
 | App icon | Settings › Launcher (`horizon-p3-integration://settings/launcher`) |  |
 | Animations | Settings › Launcher (`horizon-p3-integration://settings/launcher`) |  |
@@ -44,6 +45,9 @@ Links of the form `horizon-p3-integration://settings/<section>` open a Settings 
 | Launcher orientation | Settings › Launcher (`horizon-p3-integration://settings/launcher`) | rotate, portrait |
 | Session orientation | Settings › Launcher (`horizon-p3-integration://settings/launcher`) | rotate, portrait |
 | Fullscreen | Settings › Launcher (`horizon-p3-integration://settings/launcher`) |  |
+| Swipe between pages | Settings › Launcher (`horizon-p3-integration://settings/launcher`) | gesture |
+| Controller haptics | Settings › Launcher (`horizon-p3-integration://settings/launcher`) | vibration, rumble |
+| Controller keyboard | Settings › Launcher (`horizon-p3-integration://settings/launcher`) | gamepad, controller, input, search, ime, 输入法 |
 | Dual screen launcher | Settings › Launcher (`horizon-p3-integration://settings/launcher`) | thor, second screen, bottom screen |
 | Warn when storage is low | Settings › Launcher (`horizon-p3-integration://settings/launcher`) |  |
 | SteamGridDB API key | Settings › Launcher (`horizon-p3-integration://settings/launcher`) | artwork, steamgriddb |

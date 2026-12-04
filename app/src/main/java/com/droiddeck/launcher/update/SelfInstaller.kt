@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.update
 
 import android.app.PendingIntent
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
@@ -19,6 +20,10 @@ import java.security.MessageDigest
 
 object SelfInstaller {
     const val ACTION_STATUS = "com.droiddeck.launcher.update.INSTALL_STATUS"
+    internal val signingFlags: Int
+        @Suppress("DEPRECATION") get() = if (Build.VERSION.SDK_INT >= 28) {
+            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+        } else PackageManager.GET_SIGNATURES
 
     fun canInstall(context: Context): Boolean =
         Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls()
@@ -28,7 +33,7 @@ object SelfInstaller {
 
     fun download(context: Context, apk: AppUpdates.Apk, progress: (Int) -> Unit): File {
         val dir = File(context.cacheDir, "updates")
-        dir.listFiles()?.forEach { if (it.name != apk.name) FileUtils.delete(it) }
+        dir.listFiles()?.forEach { if (it.name != apk.name && it.name != "${apk.name}.resume.properties") FileUtils.delete(it) }
         dir.mkdirs()
         val target = File(dir, apk.name)
         val ok = Downloader.downloadFile(apk.url, target, true, apk.sha256) { f -> progress(if (f < 0) -1 else (f * 100).toInt()) }
@@ -40,7 +45,10 @@ object SelfInstaller {
             if (!apk.sha256.equals(Hashes.sha256(target), ignoreCase = true)) {
                 throw IOException(context.getString(R.string.selfinst_checksum_mismatch))
             }
-            validateDownloaded(context, target, apk)
+            if (apk.packageName != context.packageName || AppUpdates.installedSigner(context) != apk.signerSha256) {
+                throw IOException(context.getString(R.string.horizon_update_wrong_signature))
+            }
+            validate(context, target, apk.versionCode)
         } catch (e: Exception) {
             FileUtils.delete(target)
             throw e
@@ -48,28 +56,44 @@ object SelfInstaller {
         return target
     }
 
-    private fun validateDownloaded(context: Context, file: File, apk: AppUpdates.Apk) {
-        if (apk.packageName != context.packageName) {
-            throw IOException(context.getString(R.string.selfinst_wrong_package, apk.packageName, context.packageName))
+    internal fun importRecovery(context: Context, uri: Uri): File {
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) throw IOException(context.getString(R.string.selfinst_unreadable))
+        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val target = File(dir, "recovery.apk")
+        try {
+            val input = context.contentResolver.openInputStream(uri)
+                ?: throw IOException(context.getString(R.string.selfinst_unreadable))
+            input.use { stream ->
+                target.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var size = 0L
+                    while (true) {
+                        val read = stream.read(buffer)
+                        if (read < 0) break
+                        size += read
+                        if (size > Int.MAX_VALUE) throw IOException(context.getString(R.string.horizon_update_apk_too_large))
+                        output.write(buffer, 0, read)
+                    }
+                }
+            }
+            validate(context, target)
+        } catch (e: Exception) {
+            FileUtils.delete(target)
+            throw e
         }
-        if (!apk.signerSha256.equals(BuildConfig.RELEASE_SIGNER, ignoreCase = true)) {
-            throw IOException(context.getString(R.string.selfinst_metadata_signer))
-        }
-        @Suppress("DEPRECATION")
-        val flags = if (Build.VERSION.SDK_INT >= 28) {
-            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
-        } else {
-            PackageManager.GET_SIGNATURES
-        }
-        val info = context.packageManager.getPackageArchiveInfo(file.absolutePath, flags)
+        return target
+    }
+
+    private fun validate(context: Context, file: File, expectedCode: Int? = null) {
+        val info = context.packageManager.getPackageArchiveInfo(file.absolutePath, signingFlags)
             ?: throw IOException(context.getString(R.string.selfinst_unreadable))
         if (info.packageName != context.packageName) {
             throw IOException(context.getString(R.string.selfinst_apk_wrong_package, info.packageName, context.packageName))
         }
         @Suppress("DEPRECATION")
         val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
-        if (code != apk.versionCode.toLong()) {
-            throw IOException(context.getString(R.string.selfinst_version_mismatch, code, apk.versionCode))
+        if (expectedCode != null && code != expectedCode.toLong()) {
+            throw IOException(context.getString(R.string.selfinst_version_mismatch, code, expectedCode))
         }
         if (code < BuildConfig.VERSION_CODE.toLong()) {
             throw IOException(context.getString(R.string.selfinst_downgrade, code, BuildConfig.VERSION_CODE))
@@ -77,8 +101,9 @@ object SelfInstaller {
 
         val digests = archiveSignerDigests(info)
         if (digests.isEmpty()) throw IOException(context.getString(R.string.selfinst_no_signing))
-        if (digests.none { it.equals(BuildConfig.RELEASE_SIGNER, ignoreCase = true) }) {
-            throw IOException(context.getString(R.string.selfinst_wrong_signer))
+        val signer = AppUpdates.installedSigner(context)
+        if (signer == null || digests.singleOrNull() != signer) {
+            throw IOException(context.getString(R.string.horizon_update_wrong_signature))
         }
     }
 
@@ -96,20 +121,32 @@ object SelfInstaller {
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(packageName)
             setSize(apk.length())
-            if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(
+                if (packageName == context.packageName) PackageInstaller.SessionParams.USER_ACTION_REQUIRED
+                else PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED,
+            )
         }
         val id = installer.createSession(params)
-        installer.openSession(id).use { session ->
-            apk.inputStream().use { input ->
-                session.openWrite("base.apk", 0, apk.length()).use { out ->
-                    input.copyTo(out, 1 shl 16)
-                    session.fsync(out)
+        try {
+            installer.openSession(id).use { session ->
+                apk.inputStream().use { input ->
+                    session.openWrite("base.apk", 0, apk.length()).use { out ->
+                        input.copyTo(out, 1 shl 16)
+                        session.fsync(out)
+                    }
                 }
+                val status = Intent(action).setPackage(context.packageName)
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                onSession(id)
+                session.commit(PendingIntent.getBroadcast(context, id, status, flags).intentSender)
             }
-            val status = Intent(action).setPackage(context.packageName)
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-            onSession(id)
-            session.commit(PendingIntent.getBroadcast(context, id, status, flags).intentSender)
+        } catch (failure: Exception) {
+            try {
+                installer.abandonSession(id)
+            } catch (cleanup: Exception) {
+                failure.addSuppressed(cleanup)
+            }
+            throw failure
         }
     }
 

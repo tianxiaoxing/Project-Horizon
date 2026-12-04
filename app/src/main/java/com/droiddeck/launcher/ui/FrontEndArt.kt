@@ -92,9 +92,8 @@ internal fun Poster(art: File?, name: String, modifier: Modifier) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun ArtGrid(tiles: List<Tile>, wide: Boolean = false) {
-    val square = tiles.isNotEmpty() && tiles.all { it.art == null && (it.iconRes != null || it.iconBitmap != null) }
-    val minSize = if (square) 76.dp else if (wide) 120.dp else 96.dp
+internal fun ArtGrid(tiles: List<Tile>) {
+    val minSize = 120.dp
     val gap = 12.dp
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val avail = maxWidth - 8.dp
@@ -108,7 +107,7 @@ internal fun ArtGrid(tiles: List<Tile>, wide: Boolean = false) {
                         val hot = rememberHot(src)
                         val track = Modifier.paneItem("tile:" + t.key).then(if (t === tiles.first()) Modifier.firstTile() else Modifier)
                             .onGloballyPositioned { TileBounds.at[t.key] = it.boundsInRoot() }
-                        Box(modifier = Modifier.width(tileWidth).zIndex(if (hot) 1f else 0f)) { GameTile(t, wide, square, src, hot, track) }
+                        Box(modifier = Modifier.width(tileWidth).zIndex(if (hot) 1f else 0f)) { GameTile(t, src, hot, track) }
                     }
                 }
             }
@@ -117,7 +116,7 @@ internal fun ArtGrid(tiles: List<Tile>, wide: Boolean = false) {
 }
 
 @Composable
-private fun GameTile(t: Tile, wide: Boolean, square: Boolean, src: MutableInteractionSource, hot: Boolean, track: Modifier) {
+private fun GameTile(t: Tile, src: MutableInteractionSource, hot: Boolean, track: Modifier) {
     val colors = MaterialTheme.colorScheme
     val pressed by src.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.97f else if (hot) 1.04f else 1f, Motion.sp(0.55f, Spring.StiffnessMedium), label = "tileScale")
@@ -134,7 +133,7 @@ private fun GameTile(t: Tile, wide: Boolean, square: Boolean, src: MutableIntera
             .hoverable(src).clickable(role = androidx.compose.ui.semantics.Role.Button, interactionSource = src, indication = LocalIndication.current, onClick = t.onClick),
     ) {
         Box(modifier = Modifier.fillMaxWidth().shine(hot)) {
-            Art(t.art, t.iconRes, t.title, Modifier.fillMaxWidth(), wide, t.iconBitmap)
+            GameArtwork(t.art, t.iconRes, t.title, Modifier.fillMaxWidth(), t.iconBitmap)
         }
         if (t.showFooter) {
             Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
@@ -147,9 +146,9 @@ private fun GameTile(t: Tile, wide: Boolean, square: Boolean, src: MutableIntera
 
 @Composable
 internal fun CoverImage(art: File, modifier: Modifier) {
-    var wideArt by remember(art) { mutableStateOf(false) }
+    var fitArt by remember(art) { mutableStateOf(false) }
     Box(modifier) {
-        if (wideArt) {
+        if (fitArt) {
             AsyncImage(
                 model = art, contentDescription = null, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.2f; scaleY = 1.2f }.blur(14.dp),
@@ -158,10 +157,10 @@ internal fun CoverImage(art: File, modifier: Modifier) {
         }
         AsyncImage(
             model = art, contentDescription = null,
-            contentScale = if (wideArt) ContentScale.Fit else ContentScale.Crop,
+            contentScale = if (fitArt) ContentScale.Fit else ContentScale.Crop,
             onSuccess = { state ->
                 val size = state.painter.intrinsicSize
-                if (size.width > size.height * 1.1f) wideArt = true
+                if (size.width > size.height * 1.1f) fitArt = true
             },
             modifier = Modifier.fillMaxSize(),
         )
@@ -169,15 +168,14 @@ internal fun CoverImage(art: File, modifier: Modifier) {
 }
 
 @Composable
-internal fun Art(art: File?, iconRes: Int?, label: String, modifier: Modifier, wide: Boolean = false, iconBitmap: Bitmap? = null) {
+internal fun GameArtwork(art: File?, iconRes: Int?, label: String, modifier: Modifier, iconBitmap: Bitmap? = null) {
     val colors = MaterialTheme.colorScheme
-    val ratio = if (art == null && (iconRes != null || iconBitmap != null)) 1f else if (wide) 16f / 9f else 2f / 3f
-    Box(modifier = modifier.aspectRatio(ratio).background(if (art == null && iconRes == null && iconBitmap == null) artBrush(hueOf(label)) else Brush.linearGradient(listOf(colors.surfaceVariant, colors.surface)))) {
+    val imageFrame = Modifier.fillMaxSize().padding(8.dp).clip(Shape12)
+    Box(modifier = modifier.aspectRatio(1f).background(if (art == null && iconRes == null && iconBitmap == null) artBrush(hueOf(label)) else Brush.linearGradient(listOf(colors.surfaceVariant, colors.surface)))) {
         when {
-            art != null -> if (wide) AsyncImage(model = art, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                            else CoverImage(art, Modifier.fillMaxSize())
-            iconRes != null -> Image(painterResource(iconRes), null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(if (wide) 10.dp else 8.dp))
-            iconBitmap != null -> Image(bitmap = iconBitmap.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(8.dp))
+            art != null -> AsyncImage(model = art, contentDescription = null, contentScale = ContentScale.Crop, modifier = imageFrame)
+            iconRes != null -> Image(painterResource(iconRes), null, contentScale = ContentScale.Fit, modifier = imageFrame)
+            iconBitmap != null -> Image(bitmap = iconBitmap.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = imageFrame)
             else -> {
                 Spacer(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.55f))))
                 Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.92f), modifier = Modifier.align(Alignment.BottomStart).padding(6.dp), maxLines = 3, overflow = TextOverflow.Ellipsis)

@@ -18,11 +18,17 @@ import com.nx.android.data.PortRunner
 import com.nx.android.domain.PortEvents
 import java.io.File
 import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.file.Files
 import java.util.UUID
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.deleteRecursively
 
 class SxBuildService : Service() {
     data class State(
@@ -40,6 +46,8 @@ class SxBuildService : Service() {
         private const val NOTIFICATION = 3202
         const val PROFILE_FILE = "nx2arm-profiles-r1-bf1e4edd.zip"
         const val PROFILE_RELEASE = "https://github.com/zFitness/nx2androidX/releases/tag/${Env.VERSION}"
+        const val RESTORE_PROFILES = "restore-profiles"
+        private val PROFILE_ASSET = Regex("nx2arm-profiles-r[0-9]+-[0-9a-f]{8,40}\\.zip")
         internal const val PROFILE_SHA256 = "5e9cf1ba07fa020b0706d6aec1002c8b9fd3be4ae42607e65d7789a79c289480"
         private const val MAX_FIRMWARE_BYTES = 2L * 1024 * 1024 * 1024
         private val SYSTEM_CONTENT_NAME = Regex("[0-9a-f]{32}(?:\\.cnmt)?\\.nca", RegexOption.IGNORE_CASE)
@@ -73,11 +81,12 @@ class SxBuildService : Service() {
         val ext = intent?.getStringExtra("extension")
         val prepare = intent?.action == "prepare"
         val operation = when {
+            intent?.action == RESTORE_PROFILES -> RESTORE_PROFILES
             profiles != null -> "profiles"
             prepare -> "prepare"
             else -> "build"
         }
-        if (!prepare && profiles == null && (game == null || keys == null || ext !in extensions)) {
+        if (!prepare && operation != RESTORE_PROFILES && profiles == null && (game == null || keys == null || ext !in extensions)) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -244,6 +253,32 @@ class SxBuildService : Service() {
         check(missing.isEmpty()) { "转换前检查失败 · ${missing.joinToString("、")}" }
     }
 
+    private fun verifiedProfile(bytes: Long, sha256: String): Boolean {
+        if (sha256 == PROFILE_SHA256) return true
+        val url = URL("https://api.github.com/repos/zFitness/nx2androidX/releases/tags/${Env.VERSION}")
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 12_000
+            readTimeout = 12_000
+            instanceFollowRedirects = false
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "Project-Horizon")
+        }
+        try {
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) throw IOException("无法验证 nx2Arm 官方兼容配置，请使用本版内置校验的官方 ZIP")
+            val release = connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+            if (release.optString("tag_name") != Env.VERSION) return false
+            val assets = release.getJSONArray("assets")
+            return (0 until assets.length()).any { index ->
+                val asset = assets.getJSONObject(index)
+                PROFILE_ASSET.matches(asset.optString("name")) && asset.optString("state") == "uploaded" &&
+                    asset.optLong("size") == bytes && asset.optString("digest") == "sha256:$sha256"
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    @OptIn(ExperimentalPathApi::class)
     private fun build(
         game: Uri?, keys: Uri?, ext: String?, profiles: Uri?, firmware: Uri?, experimental: Boolean, operation: String,
     ) {
@@ -252,6 +287,15 @@ class SxBuildService : Service() {
         var succeeded = false
         try {
             val scope = SxGuest.scope(this)
+            val paths = AppPaths(this)
+            val profileSlots = SxProfileSlots(paths.nxHome)
+            if (operation == RESTORE_PROFILES) {
+                profileSlots.restore()
+                summary = "已切回上一份兼容配置"
+                succeeded = true
+                return
+            }
+            profileSlots.recover()
             val jobs = File(scope, "jobs").apply { mkdirs() }
             check(jobs.canonicalFile == jobs) { "任务目录校验失败" }
             jobs.listFiles().orEmpty().filter { it.canonicalFile.parentFile == jobs }.forEach { old ->
@@ -259,31 +303,41 @@ class SxBuildService : Service() {
                 if (stale.canonicalFile == stale) stale.deleteRecursively()
             }
             check(AddonPack.PROOT.await(this, { !cancel })) { "无法准备移植进程所需的 PRoot" }
-            val env = Env(this, AppPaths(this))
+            val env = Env(this, paths)
             env.unpack {
                 check(!cancel) { "任务已取消" }
                 update("准备环境 · $it")
             }
             check(!cancel) { "任务已取消" }
             if (profiles != null) {
-                val folder = File.createTempFile("profile-", ".zip", scope)
+                scope.listFiles().orEmpty().filter {
+                    it.name.startsWith("profile-import-") && it.canonicalFile == it
+                }.forEach { it.toPath().deleteRecursively() }
+                val staging = Files.createTempDirectory(scope.toPath(), "profile-import-").toFile()
+                val zip = File(staging, PROFILE_FILE)
                 try {
-                    update("校验固定上游 Profile 包")
+                    update("校验 nx2Arm 官方兼容配置包")
                     val digest = MessageDigest.getInstance("SHA-256")
-                    copy(profiles, folder, 1024L * 1024 * 1024, digest)
+                    copy(profiles, zip, 1024L * 1024 * 1024, digest)
                     val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
-                    check(sha256 == PROFILE_SHA256) { "请选择 nx2Arm ${Env.VERSION} 发布页上的 $PROFILE_FILE" }
+                    check(verifiedProfile(zip.length(), sha256)) { "请选择 nx2Arm ${Env.VERSION} 发布页上的官方兼容配置 ZIP" }
                     check(!cancel) { "任务已取消" }
+                    if (profileSlots.usesDigest(sha256)) {
+                        summary = "这份兼容配置已启用"
+                        succeeded = true
+                        return
+                    }
                     update("导入上游 Profile")
                     val active = PortRunner(env, env) {}
                     runner = active
                     var code = -1
-                    active.importProfiles(folder.path) { code = it }.join()
+                    active.importProfiles(zip.path, staging) { code = it }.join()
                     check(!cancel && code == 0) { "上游 Profile 未能导入（退出码 $code）" }
-                    summary = "上游 Profile 已导入 · ${Env.VERSION}"
+                    profileSlots.install(File(staging, "profiles"))
+                    summary = "兼容配置已启用 · 可切回上一份"
                     succeeded = true
                 } finally {
-                    folder.delete()
+                    staging.toPath().deleteRecursively()
                 }
                 return
             }

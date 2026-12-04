@@ -109,8 +109,12 @@ internal fun Pane(
     onSelect: (String) -> Unit, onAndroidAppClick: (HomeApp.LaunchableApp) -> Unit,
     onOpenDeveloperOptions: () -> Unit, onRequestWirelessAdb: (Boolean) -> Unit, onPairWirelessDebugging: () -> Unit,
 ) {
+    val wallpaper = rememberLauncherWallpaper()
     BoxWithConstraints(modifier = modifier) {
-      CompositionLocalProvider(LocalNarrowPane provides (maxWidth < NarrowPaneWidth)) {
+      CompositionLocalProvider(
+          LocalNarrowPane provides (maxWidth < NarrowPaneWidth),
+          LocalLauncherWallpaper provides wallpaper,
+      ) {
         val backdropArt: File? = when {
             s.pageKey != null && page != null -> null
             selected.startsWith("app:") -> s.steamGames.firstOrNull { "app:${it.appId}" == selected }?.art
@@ -120,6 +124,7 @@ internal fun Pane(
             else -> null
         }
         Backdrop(backdropArt)
+        LauncherWallpaperLayer(wallpaper, s.sessionRunning || s.sessionStarting || s.preparingGames.isNotEmpty() || s.shortcutPicker)
         val pal = LocalPalette.current
         val pages = remember { HashMap<String, @Composable () -> Unit>() }
         val origins = remember { HashMap<String, Origin>() }
@@ -399,7 +404,7 @@ private fun Content(
                                         TileBounds.mark(key, g.art ?: e.iconRes, 12f * density)
                                         onSelect(key)
                                     }
-                                }, wide = e.games.none { it.art != null })
+                                })
                             }
                         }
                     } else {
@@ -468,7 +473,7 @@ private fun Content(
                                     TileBounds.mark("rom:${e.id}:$index", x.art ?: e.iconRes, 12f * density)
                                     onSelect("rom:${e.id}:$index")
                                 }
-                            }, wide = others.none { it.art != null })
+                            })
                         }
                     }
                 }

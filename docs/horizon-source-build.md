@@ -1,4 +1,4 @@
-# Project Horizon 3.2.0.23 源码构建
+# Project Horizon 3.2.0.24 源码构建
 
 ## 工具链
 
@@ -37,4 +37,4 @@ DROIDDECK_NDK_VERSION=27.3.13750724 \
 | Watt Toolkit | `tools/watt/prepare_payload.py` 使用固定哈希的 Watt Toolkit 3.3.0 Linux ARM64 归档、兼容库及相应 ARM64 Ubuntu Xvfb／NSS `certutil` 预备资产。兼容库的源码和 PowerShell 构建命令在 `tools/linuxfs/watt/`。准备归档到 `app/build/prepared-assets/watt/watt-toolkit-3.3.0-aarch64.tar.zst` 后，可用 `-PrequireWattPayload=true` 在构建时明确检查瓦特文件。 |
 | Win64 测试示例 | 可选。MIT 源码和构建脚本位于 `tools/horizon-win64-sample/`。 |
 
-这个源码快照尚未在空白构建主机上重建完整的 3.2.0.23 真机 APK。测试版使用了预备组件和本地生成的输入。APK、运行时大包、游戏文件、授权文件、私有缓存和设备数据均独立于这个源码快照。上游 CI 发布工作流也没有在此仓库启用。
+这个源码快照尚未在空白构建主机上重建完整的 3.2.0.24 真机 APK。测试版使用了预备组件和本地生成的输入。APK、运行时大包、游戏文件、授权文件、私有缓存和设备数据均独立于这个源码快照。上游 CI 发布工作流也没有在此仓库启用。

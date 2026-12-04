@@ -237,6 +237,8 @@ internal object AppsView {
     }
 }
 
+private val AppTileSidePadding = 6.dp
+
 internal object AppsGrid {
     const val SMALL = 44
     const val MEDIUM = 52
@@ -435,8 +437,10 @@ internal fun AndroidAppsPage(s: FrontEndState, a: FrontEndActions, modifier: Mod
                 true
             }) {
                 val scroller = q.isEmpty() && byName && entries.size > 16
+                val cellWidth = ((if (narrow) 84 else 96).dp + AppsGrid.spacing.dp)
+                    .coerceAtLeast(AppsGrid.iconDp.dp + AppTileSidePadding * 2)
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive((if (narrow) 84 else 96).dp + AppsGrid.spacing.dp),
+                    columns = GridCells.Adaptive(cellWidth),
                     state = grid,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -697,7 +701,7 @@ private fun TileFrame(
             .combinedClickable(interactionSource = src, indication = LocalIndication.current, role = Role.Button, onLongClick = onMenu, onClick = onClick)
             .controllerConfirm(onClick = onClick)
             .menuKey(onMenu)
-            .padding(horizontal = 6.dp, vertical = 10.dp),
+            .padding(horizontal = AppTileSidePadding, vertical = 10.dp),
     ) { content(hot) }
 }
 
@@ -709,7 +713,7 @@ private fun TileLabel(text: String) = Text(
 )
 
 @Composable
-private fun AppIcon(app: HomeApp.LaunchableApp, size: androidx.compose.ui.unit.Dp) {
+internal fun AppIcon(app: HomeApp.LaunchableApp, size: androidx.compose.ui.unit.Dp) {
     val icon = app.icon
     if (icon != null) Image(icon.asImageBitmap(), null, contentScale = ContentScale.Fit, modifier = Modifier.size(size))
     else Box(Modifier.size(size).clip(CircleShape).background(artBrush(hueOf(app.label))))

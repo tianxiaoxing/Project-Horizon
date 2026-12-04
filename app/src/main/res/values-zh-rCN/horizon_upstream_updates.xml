@@ -1,0 +1,8 @@
+<resources>
+    <string name="horizon_upstream_updates_title">可选上游组件</string>
+    <string name="horizon_upstream_components_hint">DroidDeck 兼容组件可单独导入，按游戏选择是否启用。nx2Arm 兼容配置可在当前与上一份之间切换。游戏和存档独立保存。</string>
+    <string name="horizon_upstream_components">导入 DroidDeck 组件</string>
+    <string name="horizon_upstream_profiles">nx2Arm 兼容配置</string>
+    <string name="horizon_upstream_profiles_unavailable">此版本无法打开 nx2Arm 兼容配置。</string>
+    <string name="horizon_upstream_source_hint">上游代码功能可选择需要的提交，合入匹配版本的 Horizon 源码，再用 Dev Harness 构建。可在更新页停用 Lab 构建。</string>
+</resources>

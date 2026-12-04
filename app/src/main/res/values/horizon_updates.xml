@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="horizon_update_channel">Project Horizon · GitHub Releases</string>
+    <string name="horizon_update_installed">Project Horizon %1$s installed</string>
+    <string name="horizon_update_no_release">No release has been published for this channel.</string>
+    <string name="horizon_update_preview_only">There is no Stable release yet. Releases are available in Preview.</string>
+    <string name="horizon_update_installed_newer">The installed build is newer than this channel.</string>
+    <string name="horizon_update_up_to_date">This channel is up to date.</string>
+    <string name="horizon_update_missing_asset">This release has no verified Horizon APK available for installation.</string>
+    <string name="horizon_update_install">Download and install update</string>
+    <string name="horizon_update_release_page">View GitHub release</string>
+    <string name="horizon_update_recovery">Rollback and repair</string>
+    <string name="horizon_update_recovery_hint">A Horizon recovery APK reinstalls earlier app code over the current app and keeps your data. It must use the same signing key and an Android version code at least as high as the installed one.</string>
+    <string name="horizon_update_install_recovery">Download and install recovery APK</string>
+    <string name="horizon_update_import_recovery">Choose local recovery APK</string>
+    <string name="horizon_update_permission">Allow Project Horizon to install updates</string>
+    <string name="horizon_update_validating">Verifying the recovery APK</string>
+    <string name="horizon_update_wrong_signature">This APK uses a different signing key from your installed Project Horizon.</string>
+    <string name="horizon_update_apk_too_large">The APK exceeds the supported file size.</string>
+    <string name="horizon_update_not_newer">This build cannot replace the installed version.</string>
+</resources>

@@ -1,0 +1,8 @@
+<resources>
+    <string name="horizon_upstream_updates_title">Optional upstream components</string>
+    <string name="horizon_upstream_components_hint">Import compatible DroidDeck components and choose which games use them. nx2Arm compatibility profiles can switch between the current and previous import. Games and saves are stored separately.</string>
+    <string name="horizon_upstream_components">DroidDeck component import</string>
+    <string name="horizon_upstream_profiles">nx2Arm compatibility profiles</string>
+    <string name="horizon_upstream_profiles_unavailable">This build could not open the nx2Arm profile settings.</string>
+    <string name="horizon_upstream_source_hint">For upstream changes that require code, apply the selected commits to a matching Horizon checkout and build in Dev Harness. Lab builds can be disabled from Updates.</string>
+</resources>

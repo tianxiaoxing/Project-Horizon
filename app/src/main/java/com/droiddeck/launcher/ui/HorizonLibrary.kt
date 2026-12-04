@@ -9,7 +9,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.annotation.StringRes
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -51,7 +50,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
@@ -279,7 +277,7 @@ private fun HomeGames(
         else ArtGrid(games.map { game ->
             val key = "$row:${game.id}"
             Tile(game.title, stringResource(game.platform.label()), game.cover, key, iconBitmap = game.icon(library)) { open(game, "tile:$key") }
-        }, wide = true)
+        })
     }
 }
 
@@ -291,8 +289,8 @@ private fun GameCard(game: Game, library: GameLibrary, showPlatform: Boolean, op
     Column(Modifier.fillMaxWidth().paneItem("horizon:grid:${game.id}").glideBorder(hot, Shape12, pal.signal)
         .background(pal.surface, Shape12).clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, onClick = open)
         .controllerConfirm(onClick = open).padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Art(game.cover, null, game.title, Modifier.fillMaxWidth(), true, game.icon(library))
-        Text(game.title, style = MaterialTheme.typography.titleSmall, color = pal.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        GameArtwork(game.cover, null, game.title, Modifier.fillMaxWidth(), game.icon(library))
+        Text(game.title, style = MaterialTheme.typography.titleSmall, color = pal.onBackground, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (showPlatform) Text(stringResource(game.platform.label()), style = MaterialTheme.typography.labelMedium, color = pal.onSurfaceVariant)
     }
 }
@@ -300,6 +298,7 @@ private fun GameCard(game: Game, library: GameLibrary, showPlatform: Boolean, op
 @Composable
 private fun HorizonGameDetail(game: Game, library: GameLibrary, a: FrontEndActions, modifier: Modifier, back: () -> Unit, open: (GameDialog) -> Unit) {
     val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val latestGame by rememberUpdatedState(game)
     var background by rememberSaveable { mutableStateOf(false) }
@@ -340,20 +339,22 @@ private fun HorizonGameDetail(game: Game, library: GameLibrary, a: FrontEndActio
         game.background?.let { CoverImage(it, Modifier.fillMaxSize().alpha(0.16f)) }
         HorizonWorkspace(game.title, Modifier.fillMaxSize(), stringResource(game.platform.label())) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (game.cover != null || game.icon(library) != null) Art(game.cover, null, game.title, Modifier.size(96.dp), true, game.icon(library))
+                GameArtwork(game.cover, null, game.title, Modifier.size(96.dp), game.icon(library))
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    game.platformId?.let { Text(stringResource(R.string.horizon_game_original_id, it)) }
+                    game.platformId?.let { Text(stringResource(R.string.horizon_game_original_id, it), color = colors.onSurfaceVariant) }
                     Text(stringResource(when (library.installation(game)) {
                         InstallStatus.INSTALLED -> R.string.horizon_game_installed
                         InstallStatus.UNKNOWN -> R.string.horizon_game_installation_external
                         InstallStatus.MISSING -> R.string.horizon_game_not_installed
-                    }))
+                    }), color = colors.onBackground)
                     val recent = game.lastPlayed.takeIf { it > 0 }?.let { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)) }
-                    Text(recent?.let { stringResource(R.string.horizon_game_last_played, it) } ?: stringResource(R.string.horizon_game_never_played))
-                    Text(stringResource(R.string.horizon_game_playtime, game.playedMillis / 3_600_000, game.playedMillis / 60_000 % 60))
+                    Text(recent?.let { stringResource(R.string.horizon_game_last_played, it) } ?: stringResource(R.string.horizon_game_never_played),
+                        color = colors.onSurfaceVariant)
+                    Text(stringResource(R.string.horizon_game_playtime, game.playedMillis / 3_600_000, game.playedMillis / 60_000 % 60),
+                        color = colors.onSurfaceVariant)
                 }
             }
-            if (game.description.isNotBlank()) Text(game.description)
+            if (game.description.isNotBlank()) Text(game.description, color = colors.onBackground)
             LibraryMessage(library)
             Actions {
                 PrimaryButton(stringResource(R.string.horizon_game_play), enabled = playable, main = true,
@@ -473,7 +474,7 @@ private fun ApkBindingDialog(game: Game?, switch: Boolean, library: GameLibrary,
                         val useNx = nx || item.isNxExport
                         done(library.bind(game, LaunchEntry(if (useNx) GameRuntime.NX2ARM_ANDROID else GameRuntime.ANDROID_NATIVE, item.target), game == null && useNx))
                     }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        item.app.icon?.let { Image(it.asImageBitmap(), null, Modifier.size(32.dp)) }
+                        AppIcon(item.app, 32.dp)
                         Column {
                             Text(item.app.label, style = MaterialTheme.typography.titleSmall)
                             Text(item.app.packageName, style = MaterialTheme.typography.bodySmall)

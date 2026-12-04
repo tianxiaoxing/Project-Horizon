@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="horizon_update_channel">Project Horizon · GitHub 发布渠道</string>
+    <string name="horizon_update_installed">已安装 Project Horizon %1$s</string>
+    <string name="horizon_update_no_release">此渠道暂未发布版本。</string>
+    <string name="horizon_update_preview_only">稳定版尚未发布，可切到预览版查看已发布版本。</string>
+    <string name="horizon_update_installed_newer">已安装版本高于此渠道的最新版本。</string>
+    <string name="horizon_update_up_to_date">已是此渠道的最新版本。</string>
+    <string name="horizon_update_missing_asset">此版本没有可供校验安装的 Horizon APK。</string>
+    <string name="horizon_update_install">下载并安装更新</string>
+    <string name="horizon_update_release_page">查看 GitHub 发布页</string>
+    <string name="horizon_update_recovery">回退与修复</string>
+    <string name="horizon_update_recovery_hint">恢复包会覆盖安装旧版功能并保留游戏、运行环境和资料。Android 要求恢复包使用同一签名，且内部版本号不低于当前版本。</string>
+    <string name="horizon_update_install_recovery">下载并安装恢复包</string>
+    <string name="horizon_update_import_recovery">选择本地恢复 APK</string>
+    <string name="horizon_update_permission">允许 Project Horizon 安装更新</string>
+    <string name="horizon_update_validating">正在校验恢复 APK</string>
+    <string name="horizon_update_wrong_signature">这个 APK 的签名与已安装的 Project Horizon 不一致。</string>
+    <string name="horizon_update_apk_too_large">APK 超过支持的文件大小。</string>
+    <string name="horizon_update_not_newer">此安装包的版本无法覆盖当前版本。</string>
+</resources>

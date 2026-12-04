@@ -98,6 +98,7 @@ internal object SettingsIndex {
         s(SettingsSection.GLASSES, R.string.setup_tab_glasses, "xreal", "viture", "vr", "ar"),
 
         s(SettingsSection.LAUNCHER, R.string.setup_theme, "color", "dark"),
+        s(SettingsSection.LAUNCHER, R.string.horizon_wallpaper, "background", "video", "动态壁纸", "视频壁纸"),
         s(SettingsSection.LAUNCHER, R.string.setup_app_scale, "size", "zoom"),
         s(SettingsSection.LAUNCHER, R.string.setup_launcher_icon),
         s(SettingsSection.LAUNCHER, R.string.setup_animations),
@@ -112,6 +113,7 @@ internal object SettingsIndex {
         s(SettingsSection.LAUNCHER, R.string.setup_fullscreen),
         s(SettingsSection.LAUNCHER, R.string.setup_page_swipe, "gesture"),
         s(SettingsSection.LAUNCHER, R.string.setup_controller_haptics, "vibration", "rumble"),
+        s(SettingsSection.LAUNCHER, R.string.horizon_controller_search_keyboard, "gamepad", "controller", "input", "search", "ime", "输入法"),
         s(SettingsSection.LAUNCHER, R.string.setup_dual_screen_launcher, "thor", "second screen", "bottom screen"),
         s(SettingsSection.LAUNCHER, R.string.setup_low_storage_warning),
         s(SettingsSection.LAUNCHER, R.string.mode_sgdb_key, "artwork", "steamgriddb"),
