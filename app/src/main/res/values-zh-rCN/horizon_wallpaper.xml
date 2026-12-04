@@ -4,6 +4,13 @@
     <string name="horizon_wallpaper_image_active">已启用图片壁纸。</string>
     <string name="horizon_wallpaper_video_active">视频会循环播放。启动游戏、进入 Linux 桌面或离开启动器时，视频会停止。</string>
     <string name="horizon_wallpaper_play_sound">播放壁纸声音</string>
+    <string name="horizon_wallpaper_loop">视频循环</string>
+    <string name="horizon_wallpaper_trim_loop">跳过首尾黑场</string>
+    <string name="horizon_wallpaper_analyzing_loop">正在检测视频首尾…</string>
+    <string name="horizon_wallpaper_full_loop">恢复完整播放</string>
+    <string name="horizon_wallpaper_loop_trimmed">播放时已跳过首尾黑场。</string>
+    <string name="horizon_wallpaper_no_black_edges">首尾没有检测到较长的黑场。</string>
+    <string name="horizon_wallpaper_loop_error">无法检测视频首尾，可以继续完整播放。</string>
     <string name="horizon_wallpaper_pick_image">选择图片</string>
     <string name="horizon_wallpaper_pick_video">选择视频</string>
     <string name="horizon_wallpaper_default">恢复默认</string>

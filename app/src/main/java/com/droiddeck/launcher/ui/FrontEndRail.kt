@@ -115,7 +115,7 @@ internal fun BottomBar(
     val barContext = LocalContext.current
     remember { RailLabels.load(barContext) }
     val iconOnly = !RailLabels.shown
-    Row(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().background(navigationSurface()), verticalAlignment = Alignment.CenterVertically) {
         BoxWithConstraints(Modifier.weight(1f)) {
             val itemWidth = (maxWidth / keys.size).coerceIn(56.dp, 88.dp)
             Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).onPlaced { content[0] = it }) {
@@ -132,6 +132,12 @@ internal fun BottomBar(
 }
 
 internal fun navigationKeys(s: FrontEndState) = NavTabs.bar(s)
+
+@Composable
+private fun navigationSurface(): Color {
+    val surface = MaterialTheme.colorScheme.surface
+    return if (LocalLauncherWallpaperVisible.current) surface.copy(alpha = 0.40f) else surface
+}
 
 internal object RailLabels {
     var shown by mutableStateOf(true)
@@ -152,14 +158,13 @@ internal fun SideRail(
     s: FrontEndState, selected: String,
     onSelect: (String) -> Unit, onFocusSelect: (String) -> Unit, a: FrontEndActions, modifier: Modifier,
 ) {
-    val colors = MaterialTheme.colorScheme
     val compact = LocalConfiguration.current.screenHeightDp < 420
     val railContext = LocalContext.current
     remember { RailLabels.load(railContext) }
     val iconOnly = isNarrowScreen() || !RailLabels.shown
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier.width(if (iconOnly) 64.dp else 92.dp).background(colors.surface).padding(vertical = if (compact) 8.dp else 12.dp),
+        modifier = modifier.width(if (iconOnly) 64.dp else 92.dp).background(navigationSurface()).padding(vertical = if (compact) 8.dp else 12.dp),
     ) {
         val count = navigationKeys(s).size
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -268,6 +273,7 @@ private fun RailItem(
     onFocus: () -> Unit = {}, onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val wallpaperVisible = LocalLauncherWallpaperVisible.current
     val pal = LocalPalette.current
     val frontFocus = LocalFrontFocus.current
     val src = remember { MutableInteractionSource() }
@@ -282,7 +288,7 @@ private fun RailItem(
         else if (frontFocus.focusedRail == key) frontFocus.focusedRail = null
     }
     val fg by animateColorAsState(
-        if (current) pal.signal else if (focused || hovered) colors.onBackground else colors.onSurfaceVariant,
+        if (current) pal.signal else if (focused || hovered || wallpaperVisible) colors.onBackground else colors.onSurfaceVariant,
         Motion.tw(220), label = "railFg",
     )
     val fill by animateColorAsState(

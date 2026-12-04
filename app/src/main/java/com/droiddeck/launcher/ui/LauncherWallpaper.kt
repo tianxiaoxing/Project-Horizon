@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -22,7 +23,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -37,14 +37,25 @@ import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
 import com.droiddeck.launcher.R
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal val LocalLauncherWallpaper = staticCompositionLocalOf<LauncherWallpaperState?> { null }
+internal val LocalLauncherWallpaperVisible = staticCompositionLocalOf { false }
+
+private const val WALLPAPER_OPACITY = 0.52f
 
 internal enum class LauncherWallpaperKind { IMAGE, VIDEO }
 
-internal data class LauncherWallpaper(val uri: Uri, val kind: LauncherWallpaperKind, val ownsGrant: Boolean)
+internal data class LauncherWallpaper(
+    val uri: Uri, val kind: LauncherWallpaperKind, val ownsGrant: Boolean,
+    val loopTrim: WallpaperLoopTrim? = null,
+)
 
 internal class LauncherWallpaperState(context: Context) {
+    private val context = context.applicationContext
     private val resolver = context.contentResolver
     private val prefs = context.getSharedPreferences("horizon-wallpaper", Context.MODE_PRIVATE)
     private val readPermission = Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -56,11 +67,20 @@ internal class LauncherWallpaperState(context: Context) {
         private set
     var playbackFailed by mutableStateOf(false)
         private set
+    var analyzingLoop by mutableStateOf(false)
+        private set
+    var loopNotice by mutableStateOf<Int?>(null)
+        private set
 
     private fun readSelection(): LauncherWallpaper? {
         val uri = prefs.getString("uri", null)?.let(Uri::parse) ?: return null
         val kind = LauncherWallpaperKind.entries.firstOrNull { it.name == prefs.getString("kind", null) } ?: return null
-        return LauncherWallpaper(uri, kind, prefs.getBoolean("owns-grant", false))
+        val start = prefs.getLong("loop-start-ms", 0L)
+        val end = prefs.getLong("loop-end-ms", 0L)
+        val loopTrim = if (kind == LauncherWallpaperKind.VIDEO && start >= 0 && end > start) {
+            WallpaperLoopTrim(start, end)
+        } else null
+        return LauncherWallpaper(uri, kind, prefs.getBoolean("owns-grant", false), loopTrim)
     }
 
     fun select(uri: Uri, kind: LauncherWallpaperKind) {
@@ -79,7 +99,7 @@ internal class LauncherWallpaperState(context: Context) {
         }
         val ownsGrant = !granted || (previous?.uri == uri && previous.ownsGrant)
         val saved = prefs.edit().putString("uri", uri.toString()).putString("kind", kind.name)
-            .putBoolean("owns-grant", ownsGrant).commit()
+            .putBoolean("owns-grant", ownsGrant).remove("loop-start-ms").remove("loop-end-ms").commit()
         if (!saved) {
             if (!granted) release(LauncherWallpaper(uri, kind, true))
             problem = R.string.horizon_wallpaper_save_error
@@ -87,6 +107,7 @@ internal class LauncherWallpaperState(context: Context) {
         }
         selected = LauncherWallpaper(uri, kind, ownsGrant)
         problem = null
+        loopNotice = null
         playbackFailed = false
         if (previous != null && previous.uri != uri) release(previous)
     }
@@ -100,6 +121,48 @@ internal class LauncherWallpaperState(context: Context) {
         if (!playbackFailed) problem = null
     }
 
+    suspend fun detectLoopTrim() {
+        val video = selected?.takeIf { it.kind == LauncherWallpaperKind.VIDEO } ?: return
+        if (analyzingLoop) return
+        analyzingLoop = true
+        loopNotice = null
+        try {
+            val trim = withContext(Dispatchers.IO) { findWallpaperLoopTrim(context, video.uri) }
+            if (selected != video) return
+            if (trim == null) {
+                loopNotice = R.string.horizon_wallpaper_no_black_edges
+            } else {
+                saveLoopTrim(video, trim)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("HorizonWallpaper", "Could not analyze wallpaper loop", error)
+            if (selected == video) loopNotice = R.string.horizon_wallpaper_loop_error
+        } finally {
+            analyzingLoop = false
+        }
+    }
+
+    fun restoreFullLoop() {
+        val video = selected ?: return
+        saveLoopTrim(video, null)
+    }
+
+    private fun saveLoopTrim(video: LauncherWallpaper, trim: WallpaperLoopTrim?) {
+        val edit = prefs.edit()
+        if (trim != null) edit.putLong("loop-start-ms", trim.startMs).putLong("loop-end-ms", trim.endMs)
+        else edit.remove("loop-start-ms").remove("loop-end-ms")
+        if (!edit.commit()) {
+            loopNotice = R.string.horizon_wallpaper_save_error
+            return
+        }
+        selected = video.copy(loopTrim = trim)
+        loopNotice = null
+        playbackFailed = false
+        problem = null
+    }
+
     fun reset() {
         if (!prefs.edit().clear().commit()) {
             problem = R.string.horizon_wallpaper_save_error
@@ -110,6 +173,7 @@ internal class LauncherWallpaperState(context: Context) {
         playSound = false
         playbackFailed = false
         problem = null
+        loopNotice = null
         if (previous != null) release(previous)
     }
 
@@ -138,6 +202,7 @@ internal fun rememberLauncherWallpaper(): LauncherWallpaperState {
 @Composable
 internal fun LauncherWallpaperRow() {
     val wallpaper = LocalLauncherWallpaper.current ?: return
+    val scope = rememberCoroutineScope()
     val image = rememberLauncherForActivityResult(OpenDocument()) {
         if (it != null) wallpaper.select(it, LauncherWallpaperKind.IMAGE)
     }
@@ -166,25 +231,41 @@ internal fun LauncherWallpaperRow() {
         SettingsRow(soundLabel, null) {
             ToggleSwitch(wallpaper.playSound, label = soundLabel, onChange = wallpaper::setAudioEnabled)
         }
+        val loopTrimmed = wallpaper.selected?.loopTrim != null
+        val loopHint = wallpaper.loopNotice ?: if (loopTrimmed) R.string.horizon_wallpaper_loop_trimmed else null
+        SettingsRow(
+            stringResource(R.string.horizon_wallpaper_loop),
+            loopHint?.let { stringResource(it) },
+            stacked = true,
+        ) {
+            SecondaryButton(
+                stringResource(when {
+                    wallpaper.analyzingLoop -> R.string.horizon_wallpaper_analyzing_loop
+                    loopTrimmed -> R.string.horizon_wallpaper_full_loop
+                    else -> R.string.horizon_wallpaper_trim_loop
+                }),
+                enabled = !wallpaper.analyzingLoop, compact = true,
+            ) {
+                if (loopTrimmed) wallpaper.restoreFullLoop() else scope.launch { wallpaper.detectLoopTrim() }
+            }
+        }
     }
 }
 
 @Composable
-internal fun LauncherWallpaperLayer(wallpaper: LauncherWallpaperState, hidden: Boolean) {
+internal fun LauncherWallpaperLayer(wallpaper: LauncherWallpaperState) {
     val selected = wallpaper.selected ?: return
-    if (hidden || wallpaper.playbackFailed) return
     when (selected.kind) {
         LauncherWallpaperKind.IMAGE -> AsyncImage(
             model = selected.uri, contentDescription = null, contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().alpha(0.42f), onError = { wallpaper.failed(selected) },
+            modifier = Modifier.fillMaxSize().alpha(WALLPAPER_OPACITY), onError = { wallpaper.failed(selected) },
         )
         LauncherWallpaperKind.VIDEO -> {
-            if (!LocalWindowInfo.current.isWindowFocused) return
             val owner = LocalLifecycleOwner.current
             key(selected, owner) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
-                    factory = { VideoWallpaperView(it, owner, selected.uri, wallpaper.playSound) { wallpaper.failed(selected) } },
+                    factory = { VideoWallpaperView(it, owner, selected, wallpaper.playSound) { wallpaper.failed(selected) } },
                     update = { it.setAudioEnabled(wallpaper.playSound) },
                 )
             }
@@ -193,7 +274,7 @@ internal fun LauncherWallpaperLayer(wallpaper: LauncherWallpaperState, hidden: B
 }
 
 private class VideoWallpaperView(
-    context: Context, private val owner: LifecycleOwner, private val uri: Uri,
+    context: Context, private val owner: LifecycleOwner, private val wallpaper: LauncherWallpaper,
     private var audioEnabled: Boolean, private val failed: () -> Unit,
 ) : TextureView(context), DefaultLifecycleObserver {
     private var player: ExoPlayer? = null
@@ -201,7 +282,7 @@ private class VideoWallpaperView(
 
     init {
         isOpaque = false
-        alpha = 0.42f
+        alpha = WALLPAPER_OPACITY
         isFocusable = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
@@ -238,8 +319,19 @@ private class VideoWallpaperView(
             }
         })
         playback.setVideoTextureView(this)
-        playback.setMediaItem(MediaItem.fromUri(uri))
-        playback.repeatMode = Player.REPEAT_MODE_ONE
+        val item = MediaItem.Builder().setUri(wallpaper.uri).apply {
+            wallpaper.loopTrim?.let { trim ->
+                setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(trim.startMs)
+                        .setEndPositionMs(trim.endMs)
+                        .build(),
+                )
+            }
+        }.build()
+        // Queue the next copy so a loop can buffer its opening while this one is playing.
+        playback.setMediaItems(listOf(item, item))
+        playback.repeatMode = Player.REPEAT_MODE_ALL
         playback.prepare()
         playback.play()
     }

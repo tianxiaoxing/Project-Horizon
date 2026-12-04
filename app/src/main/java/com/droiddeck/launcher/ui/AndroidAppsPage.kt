@@ -695,7 +695,7 @@ private fun TileFrame(
             .paneItem("tile:$id").then(if (first) Modifier.firstTile() else Modifier)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(Shape12)
-            .background(if (hot) colors.surface else colors.surface.copy(alpha = 0.55f))
+            .background((if (hot) colors.surface else colors.surface.copy(alpha = 0.55f)).wallpaperPanelTint())
             .glideBorder(hot, Shape12, pal.signal, hotWidth = 2.5.dp)
             .hoverable(src)
             .combinedClickable(interactionSource = src, indication = LocalIndication.current, role = Role.Button, onLongClick = onMenu, onClick = onClick)

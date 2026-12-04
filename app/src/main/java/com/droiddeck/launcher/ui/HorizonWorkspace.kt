@@ -17,7 +17,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+
+@Composable
+internal fun Color.wallpaperPanelTint(): Color =
+    if (LocalLauncherWallpaperVisible.current) copy(alpha = alpha * 0.40f) else this
 
 @Composable
 internal fun HorizonWorkspace(
@@ -52,7 +57,7 @@ internal fun HorizonWorkspaceSection(title: String, content: @Composable ColumnS
     val palette = LocalPalette.current
     Surface(
         Modifier.fillMaxWidth().border(1.dp, palette.line, Shape16),
-        shape = Shape16, color = palette.surface, contentColor = palette.onBackground,
+        shape = Shape16, color = palette.surface.wallpaperPanelTint(), contentColor = palette.onBackground,
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)

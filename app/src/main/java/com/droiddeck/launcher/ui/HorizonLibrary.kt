@@ -287,7 +287,8 @@ private fun GameCard(game: Game, library: GameLibrary, showPlatform: Boolean, op
     val hot = rememberHot(src)
     val pal = LocalPalette.current
     Column(Modifier.fillMaxWidth().paneItem("horizon:grid:${game.id}").glideBorder(hot, Shape12, pal.signal)
-        .background(pal.surface, Shape12).clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, onClick = open)
+        .background(pal.surface.wallpaperPanelTint(), Shape12)
+        .clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, onClick = open)
         .controllerConfirm(onClick = open).padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         GameArtwork(game.cover, null, game.title, Modifier.fillMaxWidth(), game.icon(library))
         Text(game.title, style = MaterialTheme.typography.titleSmall, color = pal.onBackground, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)

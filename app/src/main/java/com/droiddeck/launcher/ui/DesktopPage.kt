@@ -255,11 +255,13 @@ private fun DesktopCard(
     var artAt by remember { mutableStateOf<Rect?>(null) }
     val width = if (LocalNarrowPane.current) 116.dp else 132.dp
     val artH = width * 0.62f
+    val iconSize = artH * 0.6f
     val ground = tint?.copy(alpha = 0.25f) ?: if (accent) pal.signal.copy(alpha = 0.12f) else colors.surfaceVariant
     Column(
         Modifier.width(width).paneItem("tile:desktop:$key").then(if (first) Modifier.firstTile() else Modifier)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(shape).background(colors.surface).then(if (hot) Modifier.background(pal.signal.copy(alpha = 0.10f)) else Modifier)
+            .clip(shape).background(colors.surface.wallpaperPanelTint())
+            .then(if (hot) Modifier.background(pal.signal.copy(alpha = 0.10f)) else Modifier)
             .glideBorder(hot, shape, pal.signal, pal.line)
             .hoverable(src).clickable(interactionSource = src, indication = LocalIndication.current, role = Role.Button) { onClick(artAt) }
             .controllerConfirm { onClick(artAt) }
@@ -278,9 +280,9 @@ private fun DesktopCard(
                             .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(18.dp) else Modifier),
                     )
                     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
-                    Image(painterResource(art), null, modifier = Modifier.size(artH * 0.6f))
+                    Image(painterResource(art), null, modifier = Modifier.size(iconSize))
                 }
-                null -> Icon(fallback, null, tint = tint ?: if (accent) pal.signal else colors.onSurfaceVariant, modifier = Modifier.size(artH * 0.42f))
+                null -> Icon(fallback, null, tint = tint ?: if (accent) pal.signal else colors.onSurfaceVariant, modifier = Modifier.size(iconSize))
                 else -> {
                     AsyncImage(
                         model = art, contentDescription = null, contentScale = ContentScale.Crop,
@@ -288,7 +290,7 @@ private fun DesktopCard(
                             .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(18.dp) else Modifier),
                     )
                     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
-                    AsyncImage(model = art, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(artH * 0.6f))
+                    AsyncImage(model = art, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(iconSize))
                 }
             }
             Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
@@ -303,7 +305,7 @@ private fun DesktopCard(
             }
         }
         Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 10.dp)) {
-            Text(name, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 17.sp, color = colors.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(name, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 17.sp, color = colors.onBackground, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(detail, fontSize = 12.sp, lineHeight = 15.sp, color = colors.onSurfaceVariant, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
         }
     }

@@ -4,6 +4,13 @@
     <string name="horizon_wallpaper_image_active">Picture wallpaper is active.</string>
     <string name="horizon_wallpaper_video_active">Video wallpaper loops and stops when you start a game, open the Linux desktop, or leave the launcher.</string>
     <string name="horizon_wallpaper_play_sound">Play wallpaper sound</string>
+    <string name="horizon_wallpaper_loop">Video loop</string>
+    <string name="horizon_wallpaper_trim_loop">Skip black frames at the ends</string>
+    <string name="horizon_wallpaper_analyzing_loop">Checking the video ends…</string>
+    <string name="horizon_wallpaper_full_loop">Play full video</string>
+    <string name="horizon_wallpaper_loop_trimmed">Black frames at the ends are skipped during playback.</string>
+    <string name="horizon_wallpaper_no_black_edges">No long black section found at the start or end.</string>
+    <string name="horizon_wallpaper_loop_error">Couldn’t check the video ends. You can still play the full video.</string>
     <string name="horizon_wallpaper_pick_image">Choose picture</string>
     <string name="horizon_wallpaper_pick_video">Choose video</string>
     <string name="horizon_wallpaper_default">Restore default</string>
