@@ -139,8 +139,8 @@ android {
         buildConfigField 'String', 'HORIZON_LINK_SCHEME', '"' + horizonLinkScheme + '"'
         minSdkVersion 26
         targetSdkVersion 34
-        versionCode 25
-        versionName "3.2.0.25"
+        versionCode 26
+        versionName "3.2.0.26"
         buildConfigField "String", "BUILD_LABEL", "\"${escapedBuildLabel}\""
         buildConfigField "String", "SOURCE_COMMIT", "\"${sourceCommit}\""
         buildConfigField "String", "ANDROID_GRADLE_PLUGIN_VERSION", "\"${com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION}\""

@@ -1,5 +1,13 @@
 # Project Horizon 游戏库
 
+## Switch 双运行环境
+
+打开 **Switch → 运行环境**。现有安装默认继续启用内置 nx2Arm，停用时保留已转换游戏、配置与存档。Peanuts Native 使用独立 APK，从同页检查官方版本并交给 Android 安装器确认。两个环境可分别启用或停用。
+
+- 在 Peanuts Native 中选 **设置 → 游戏库 → 添加目录 → Frontend**，再用 Horizon 的目录按钮授权同一文件夹。Peanuts Native 会为已构建的游戏写出小型 `.nutshell` 标记。Horizon 也可扫描选中目录直接包含的 `.nup`。文件名含 **[16 位 Title ID]** 的 NUP 可按同一 Title ID 与内置游戏归并。
+- 单个可用入口直接启动。多个入口依次采用游戏详情设定的默认入口、全局偏好；若选择**每次询问**，启动时选一次。可在游戏详情清除单独的默认值。
+- `.nutshell` 按 Title ID 交给 Peanuts Native，`.nup` 通过系统授权 URI 交给它。Peanuts Native 判断是否需要编译或补充配置，并管理自己的游戏与存档。Horizon 只扫描用户选中的共享目录。
+
 ## 安装与使用
 
 `Project Horizon.apk` 面向 Android 8.0 及以上的 ARM64 设备。系统应用名称为 **Project Horizon**，包名为 `org.projecthorizon.integrated.p3.integration.frontend`。后续更新沿用此包名和现有签名，并递增版本号，以覆盖安装保留应用数据。
@@ -12,7 +20,7 @@
 - 浏览页通过**搜索**按钮打开输入。选择**确定**应用关键词，按手柄返回键取消本次输入。退出输入会回到搜索按钮，继续用方向键浏览。关键词显示在按钮上，可用旁边的**清除搜索**删除。
 - 在**设置**或**更多**中打开**编辑标签页**，可调整主导航、排序和隐藏选项。应用默认横屏，可在设置中调整方向。
 - 在 **Dev Harness** 选择 **DeepSeek**，安装 OpenCode 后填入 DeepSeek API Key。Dev Harness 与 KDE 终端共用 OpenCode 的安装和认证文件。[DeepSeek OpenCode 接入文档](https://api-docs.deepseek.com/quick_start/agent_integrations/opencode/)
-- **Switch → 内置 Switch 运行环境 → 打开游戏库 → 环境设置**可检查内置 nx2Arm v0.4.1-alpha06 的工具链。旧版兼容配置仍可使用。需要新版配置时，请下载并导入 alpha06 发布页上的 ZIP。新旧 ZIP 文件名相同，Horizon 会按 SHA-256 识别，更新配置时保留已转换游戏和存档。[nx2Arm 兼容配置](https://github.com/zFitness/nx2androidX/releases/download/v0.4.1-alpha06/nx2arm-profiles-r1-bf1e4edd.zip)
+- **Switch → 运行环境 → 打开游戏库 → 环境设置**可检查内置 nx2Arm v0.4.1-alpha06 的工具链。旧版兼容配置仍可使用。需要新版配置时，请下载并导入 alpha06 发布页上的 ZIP。新旧 ZIP 文件名相同，Horizon 会按 SHA-256 识别，更新配置时保留已转换游戏和存档。[nx2Arm 兼容配置](https://github.com/zFitness/nx2androidX/releases/download/v0.4.1-alpha06/nx2arm-profiles-r1-bf1e4edd.zip)
 - **启动 nx2Arm 导出 APK**。先在 Android 中安装已导出的游戏，打开 Horizon 的 **Switch** 分类，进入游戏详情并选择**开始游戏**。退出游戏后通常会回到 Horizon，也可通过 Android 的最近任务切回。
 - **手动归类**。如果游戏未被识别，选择 **绑定已安装 APK → 归入 Switch**，再选对应 APK。可在**编辑信息**中补录 16 位十六进制 Switch Title ID。已有同平台同 Title ID 的游戏时，Horizon 会合并卡片及入口。只有能确认是同一个平台版本时才填写相同 ID。
 - **连接 DroidDeck**。新建游戏时先选择游戏本身的平台。进入详情，选择**绑定 DroidDeck 游戏**并填入游戏启动链接或 Steam App ID。已在 DroidDeck 登记的 ARM64 Linux 游戏可以选 **nx2Arm Linux**。详情中的**打开 DroidDeck**会进入它的主界面，可用于版本较旧或尚未登记游戏的情况。

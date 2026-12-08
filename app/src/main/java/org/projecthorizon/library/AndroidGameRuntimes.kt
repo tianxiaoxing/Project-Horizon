@@ -36,6 +36,9 @@ internal data class GameDiscovery(
     val apps: List<InstalledGameApp>,
     val ports: List<EmbeddedPort>,
     val droidDeck: DroidDeckHost?,
+    val peanuts: PeanutsRuntime.Scan,
+    val peanutsInstalled: Boolean,
+    val peanutsLaunchable: Boolean,
 ) {
     companion object {
         fun scan(context: Context, apps: List<HomeApp.LaunchableApp>): GameDiscovery {
@@ -46,7 +49,7 @@ internal data class GameDiscovery(
             }
             val installed = apps.filter {
                 (it.work || it.component in realLaunchers) && !it.packageName.startsWith("org.projecthorizon.integrated.") &&
-                    !DroidDeckHost.isLauncher(it) && it.packageName != deck?.packageName
+                    !DroidDeckHost.isLauncher(it) && it.packageName != deck?.packageName && it.packageName != PeanutsRuntime.PACKAGE
             }.groupBy { it.packageName to it.userSerial }.values.map { activities ->
                 val exported = activities.firstOrNull { NativePortAdapter.recognizes(context, it) }
                 val main = if (exported == null && !activities.first().work && activities.size > 1) {
@@ -55,7 +58,8 @@ internal data class GameDiscovery(
                 } else null
                 InstalledGameApp(exported ?: main ?: activities.first(), exported != null)
             }
-            return GameDiscovery(installed, EmbeddedSwitchPorts.scan(context), deck)
+            return GameDiscovery(installed, EmbeddedSwitchPorts.scan(context), deck, PeanutsRuntime.scan(context),
+                PeanutsRuntime.isInstalled(context), PeanutsRuntime.canLaunch(context))
         }
     }
 }

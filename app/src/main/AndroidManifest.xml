@@ -3,6 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <queries>
+        <package android:name="dev.nxnative.android.peanuts" />
         <package android:name="com.xiaoji.egggame" />
         <package android:name="cn.nubia.gamelauncher" />
         <intent>
@@ -97,7 +98,7 @@
             android:exported="true" />
         <service android:name=".input.ShortcutsRelay" android:exported="true">
             <intent-filter>
-                <action android:name="${applicationId}.shortcuts.RELAY" />
+                <action android:name="org.projecthorizon.integrated.p3.integration.shortcuts.RELAY" />
             </intent-filter>
         </service>
         <meta-data android:name="com.oculus.supportedDevices" android:value="quest2|quest3|quest3s" />

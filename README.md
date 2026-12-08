@@ -1,6 +1,6 @@
 # Project Horizon
 
-Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidDeck 的基础上整理了游戏与应用入口，并集成了 nx2Arm 的 Nintendo Switch 游戏转译工具。
+Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidDeck 的基础上整理了游戏与应用入口，并提供内置 nx2Arm 和可选装的 Peanuts Native 两套 Switch 运行环境。
 
 - 首页按平台查看最近游玩和收藏，侧栏顺序可调整。可以将 Horizon 设为 Android 默认主屏幕应用。
 - 在 PC 页游玩 Steam、进入 KDE 桌面或打开游戏商店。「Steam 网页加速」可调用瓦特工具箱处理商店和社区网页。游戏文件使用 Steam 原有的下载线路。
@@ -12,16 +12,22 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 
 ## 当前版本与下载
 
-当前源码版本为 **3.2.0.25**（Android `versionCode 25`）。2026 年 12 月 4 日已发布以下两个渠道：
+当前源码版本为 **3.2.0.26**（Android `versionCode 26`）。日常版和预览版可按需选择。
 
 | 渠道 | 发布版本 | 说明 |
 | --- | --- | --- |
 | 稳定版 | [v3.2.0.25](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.25) | 推荐日常使用，GitHub 普通发布。 |
-| 预览版 | [v3.2.0.25-preview](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.25-preview) | 用于跟随预览渠道，GitHub 预发布。 |
+| 预览版 | [v3.2.0.26-preview](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.26-preview) | 新增 Switch 双环境与上游组件中心，修复 Steam 系统按键。 |
 
-本次两个渠道提供同名安装包 `Project-Horizon-3.2.0.25-arm64.apk`，发布说明列出的 APK SHA-256 相同。源码提交标题中的 preview 不代表稳定版尚未发布。已安装同签名的 3.2.0.24 用户，可在「更多 → 更新」选择对应渠道，或从发布页下载 APK 覆盖安装。
+已安装同签名版本可在「更多 → 更新」里选择渠道，也可从发布页下载 APK 覆盖安装。 3.2.0.26 预览包为 `Project-Horizon-3.2.0.26-arm64.apk`。
 
 安装目标为 Android 8.0（API 26）及以上的 ARM64 设备。ARM64 骁龙设备是目前的测试重点，已在 OPPO Pad 3 Pro 上使用。其他设备、游戏和驱动的兼容性仍在验证。
+
+## 3.2.0.26 预览更新
+
+- Switch 游戏库新增花生（Peanuts Native）入口。内置 nx2Arm 与花生可以分别启用或停用，同一 Title ID 的入口可以合并。
+- 「更多 → 更新」集中查看运行组件、上游版本和 Lab 构建入口。内置 nx2Arm 保留 alpha06，独立 APK 已验证从 alpha06 更新到 alpha07。
+- 修复 Steam 系统按键组件的安装和中继连接。主页键在将 Horizon 设为默认桌面时可打开 Steam 菜单。
 
 ## 3.2.0.25 更新内容
 

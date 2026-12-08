@@ -813,6 +813,31 @@ object AgentHost {
         }, "agent-lab-build").start()
     }
 
+    internal fun selectFirmwareReport(context: Context): Boolean {
+        val app = context.applicationContext
+        if (!AgentSetup.hasCheckout(app) || labFromTurn || labProcess?.isAlive == true || lab?.running == true) return false
+        val request = File(app.filesDir, LAB_REQUEST)
+        if (request.exists()) return false
+        val args = org.json.JSONArray(listOf("--no-restart", "--firmware-report"))
+        val data = org.json.JSONObject().put("cwd", WORKSPACE).put("args", args)
+        return try {
+            val target = android.util.AtomicFile(request)
+            val stream = target.startWrite()
+            try {
+                stream.write(data.toString().toByteArray(Charsets.UTF_8))
+                target.finishWrite(stream)
+            } catch (e: java.io.IOException) {
+                target.failWrite(stream)
+                throw e
+            }
+            claimLabRequest(app)
+            true
+        } catch (e: java.io.IOException) {
+            Log.w(TAG, "Could not queue the firmware-report Lab build", e)
+            false
+        }
+    }
+
     fun cancelLabBuild(context: Context) {
         val progress = lab ?: return
         LabProgress.cancel(LinuxRuntime.rootDir(context.applicationContext), progress)

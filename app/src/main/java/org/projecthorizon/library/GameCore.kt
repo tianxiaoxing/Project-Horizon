@@ -6,7 +6,9 @@ import java.util.Locale
 internal enum class GamePlatform { SWITCH, ANDROID, PC, UNSPECIFIED }
 
 internal enum class GameRuntime {
-    ANDROID_NATIVE, NX2ARM_ANDROID, NX2ARM_LINUX, DROIDDECK, EMBEDDED_SWITCH, EMBEDDED_PC, HNR, PROJECT_ANYWHERE;
+    ANDROID_NATIVE, NX2ARM_ANDROID, NX2ARM_LINUX, DROIDDECK, EMBEDDED_SWITCH, EMBEDDED_PC, HNR, PROJECT_ANYWHERE, PEANUTS_NATIVE;
+
+    val usesNx2Arm get() = this == EMBEDDED_SWITCH || this == NX2ARM_ANDROID || this == NX2ARM_LINUX
 
     val isApk get() = this == ANDROID_NATIVE || this == NX2ARM_ANDROID
     val usesDroidDeck get() = this == DROIDDECK || this == NX2ARM_LINUX

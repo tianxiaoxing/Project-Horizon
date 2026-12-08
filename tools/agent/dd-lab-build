@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds this checkout as a Lab build of the installed DroidDeck and restarts the app on it.
-# Usage: dd-lab-build [--no-restart | --prepare] [--explain]
+# Usage: dd-lab-build [--no-restart | --prepare] [--explain] [--firmware-report]
 #   --prepare  compiles the installed commit without making a Lab build, so later builds only
 #              compile what changed. Setup runs it once; it takes the longest.
 #   --explain  logs why each task ran and Kotlin's build report, to find out what makes a build slow.
@@ -13,11 +13,13 @@ pkg=${pkg:-com.droiddeck.launcher}
 serial=${ADB_SERIAL:-127.0.0.1:5555}
 mode=build
 explain=()
+firmware_report=false
 for arg in "$@"; do
   case $arg in
     --package=*) pkg=${arg#--package=} ;;
     --no-restart) mode=no-restart ;;
     --prepare) mode=prepare ;;
+    --firmware-report) firmware_report=true ;;
     --explain) explain=(--info -Pkotlin.build.report.output=file) ;;
     # Anything else used to start a full build and restart the app, --help included.
     -h|--help) sed -n '2,6s/^# \{0,1\}//p' "$0"; exit 0 ;;
@@ -101,11 +103,28 @@ if [ $mode = prepare ]; then
 else
   git diff --quiet && git diff --cached --quiet || fail "commit your changes first"
   git merge-base --is-ancestor "$base" HEAD || fail "HEAD does not build on the installed commit ${base:0:9}; branch from it"
+  if $firmware_report; then
+    patch=tools/agent/horizon-upstream-firmware.patch
+    path=app/src/main/java/com/droiddeck/launcher/core/DeviceReport.kt
+    if ! git apply --reverse --check --ignore-space-change "$patch" 2>/dev/null; then
+      git var GIT_AUTHOR_IDENT >/dev/null && git var GIT_COMMITTER_IDENT >/dev/null ||
+        fail "configure your Git author identity before selecting this feature"
+      git apply --check --ignore-space-change "$patch" ||
+        fail "DroidDeck PR #3484 needs adaptation for this checkout"
+      git apply --ignore-space-change "$patch"
+      git commit --only -m "Include firmware build date in session reports (DroidDeck #3484)" -- "$path"
+    fi
+  fi
   blocked=$(git diff --name-only "$base" HEAD | grep -E 'AndroidManifest\.xml$|/cpp/|/jniLibs/|\.rs$|(^|/)build\.gradle$|/App\.kt$|/AppLanguage\.kt$|/lab/LabOverlay\.kt$' || true)
   [ -z "$blocked" ] || fail "these need a new APK, not a Lab build: $(echo $blocked)"
 fi
 apk=$(device pm path $pkg | sed -n 's/^package://p' | grep 'base\.apk$' | head -1)
 [ -n "$apk" ] || fail "DroidDeck is not installed"
+variant=release
+if device run-as "$pkg" id >/dev/null 2>&1; then variant=debug; fi
+variant_task=${variant^}
+dex_task=mergeDexRelease
+[ "$variant" = debug ] && dex_task=mergeProjectDexDebug
 
 export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-arm64 ANDROID_HOME=$HOME/android-sdk
 # BuildConfig describes the installed base, not each Lab commit; its commit changing would make the
@@ -129,12 +148,12 @@ kotlin_heap=$(( heap * 2 / 3 )); gradle_heap=$(( heap - kotlin_heap ))
 # Only the Kotlin daemon compiles incrementally; in-process compiles always redo the whole app, and the
 # caches they leave behind make the daemon's first incremental compile fail.
 if [ "$(cat "$cache/dd-lab-build-strategy" 2>/dev/null)" != daemon ]; then
-  rm -rf app/build/kotlin/compileReleaseKotlin
+  rm -rf "app/build/kotlin/compile${variant_task}Kotlin"
   echo daemon > "$cache/dd-lab-build-strategy"
 fi
 
 # Google publishes aapt2 for x86-64 Linux only; setup wraps it in qemu-user at ~/aapt2/aapt2.
-gradle=(./gradlew :app:processReleaseResources :app:mergeDexRelease --max-workers=2 -PskipRust=true -x buildVkBridgeServer
+gradle=(./gradlew ":app:process${variant_task}Resources" ":app:$dex_task" --max-workers=2 -PskipRust=true -x buildVkBridgeServer
   -Pandroid.aapt2FromMavenOverride=$HOME/aapt2/aapt2 -Pkotlin.compiler.execution.strategy=daemon
   -Pkotlin.daemon.jvmargs=-Xmx${kotlin_heap}m -Dorg.gradle.jvmargs=-Xmx${gradle_heap}m --console=plain)
 progress planning
@@ -156,7 +175,7 @@ total=${#plan[@]}
 # Each task's estimate is how long it took last time; a full compile of the app takes about 15 minutes.
 declare -A estimate
 [ -f "$times_file" ] && while read -r t s; do estimate[$t]=$s; done < "$times_file"
-estimate_of() { local e=${estimate[$1]:-}; [ -n "$e" ] && echo "$e" || { [[ $1 == *compileReleaseKotlin ]] && echo 900 || echo 2; }; }
+estimate_of() { local e=${estimate[$1]:-}; [ -n "$e" ] && echo "$e" || { [[ $1 == *compile${variant_task}Kotlin ]] && echo 900 || echo 2; }; }
 planned=0
 for t in "${plan[@]}"; do planned=$(( planned + $(estimate_of "$t") )); done
 [ $planned -gt 0 ] || planned=1
@@ -224,10 +243,24 @@ if [ $mode = prepare ]; then
 fi
 
 progress packaging 995
-linked=$(ls app/build/intermediates/linked_resources_binary_format/release/processReleaseResources/*.ap_ | head -1)
+linked=$(ls "app/build/intermediates/linked_resources_binary_format/$variant/process${variant_task}Resources/"*.ap_ | head -1)
 work=$(mktemp -d)
 cp "$linked" "$work/overlay.apk"
-(cd app/build/intermediates/dex/release/mergeDexRelease && zip -q "$work/overlay.apk" classes*.dex)
+dex_dir=app/build/intermediates/dex/$variant/$dex_task
+if [ "$variant" = debug ]; then
+  mapfile -t dexes < <(find "$dex_dir" -type f -name '*.dex' | sort -V)
+  [ "${#dexes[@]}" -gt 0 ] || fail "The Debug project dex output is empty"
+  n=1
+  for dex in "${dexes[@]}"; do
+    name=classes$n
+    [ "$n" -eq 1 ] && name=classes
+    cp "$dex" "$work/$name.dex"
+    n=$((n + 1))
+  done
+  (cd "$work" && zip -qm overlay.apk classes*.dex)
+else
+  (cd "$dex_dir" && zip -q "$work/overlay.apk" classes*.dex)
+fi
 name="$(git branch --show-current) @ $(git rev-parse --short HEAD)"
 python3 -c 'import json,sys,time; print(json.dumps({"label": sys.argv[1], "baseCommit": sys.argv[2], "baseApk": sys.argv[3], "built": int(time.time())}))' \
   "$name" "$label" "$apk" > "$work/overlay.json"

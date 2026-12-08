@@ -75,9 +75,9 @@
     <string name="horizon_game_droiddeck_missing">请安装外部 DroidDeck 后使用此入口。</string>
     <string name="horizon_game_droiddeck_old">当前版本未开放游戏链接。请打开 DroidDeck 后选择游戏。</string>
     <string name="horizon_game_open_droiddeck">打开 DroidDeck</string>
-    <string name="horizon_game_embedded_switch">内置 Switch 运行环境</string>
+    <string name="horizon_game_embedded_switch">nx2Arm（内置）</string>
     <string name="horizon_game_embedded_pc">内置 PC 运行环境</string>
-    <string name="horizon_game_preparing_switch">正在准备内置 Switch 运行环境…</string>
+    <string name="horizon_game_preparing_switch">正在准备 nx2Arm…</string>
     <string name="horizon_game_launch_failed">无法打开此入口，请检查应用或运行环境后重试。</string>
     <string name="horizon_game_store_error">无法读取 Horizon 游戏库的已保存数据。</string>
     <string name="horizon_runtime_android">Android 原生</string>

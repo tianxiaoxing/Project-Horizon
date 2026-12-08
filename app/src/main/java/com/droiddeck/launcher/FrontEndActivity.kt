@@ -422,7 +422,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         ui.post { integrationSettings(com.droiddeck.launcher.update.SelfInstaller.permissionIntent(this)) }
                     }
                     else -> com.droiddeck.launcher.update.SelfInstaller.install(this, apk, com.droiddeck.shortcuts.Relay.PACKAGE,
-                        SteamIntegration.SHORTCUTS_STATUS) { id -> ShortcutsInstall.session = id }
+                        SteamIntegration.SHORTCUTS_STATUS, requireUserAction = true) { id -> ShortcutsInstall.session = id }
                 }
             }
             result.onFailure { e ->
@@ -792,7 +792,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var defaultHomeLabel by mutableStateOf<String?>(null)
     private var androidApps by mutableStateOf<List<HomeApp.LaunchableApp>>(emptyList())
     private var androidAppsRefresh: Job? = null
-    private val gameLibrary by lazy { GameLibrary(this, { steamGames }, { ready }) }
+    private val gameLibrary by lazy { GameLibrary(this, { steamGames }, { ready }, ::refreshAndroidApps) }
     private val packageCallback = object : android.content.pm.LauncherApps.Callback() {
         private fun changed() {
             refreshAndroidApps()
@@ -2341,7 +2341,21 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         refreshPhantomStatus()
         syncLossless()
+        val upstream = com.droiddeck.launcher.update.HorizonComponents
+        upstream.loadPolicy(this)
         updates.onResume()
+        lifecycleScope.launch {
+            upstream.check(this@FrontEndActivity, userInitiated = false)
+            val availableApk = upstream.results[upstream.PEANUTS]?.release?.apk
+            val installedPeanuts = com.droiddeck.launcher.update.PeanutsInstaller.installedVersion(this@FrontEndActivity)
+            if (availableApk != null && installedPeanuts in 1L until availableApk.versionCode.toLong()) {
+                val prefs = getSharedPreferences("horizon-components", MODE_PRIVATE)
+                if (upstream.policy != com.droiddeck.launcher.update.HorizonComponents.Policy.MANUAL && prefs.getInt("peanuts-notified", 0) != availableApk.versionCode) {
+                    prefs.edit().putInt("peanuts-notified", availableApk.versionCode).apply()
+                    android.widget.Toast.makeText(this@FrontEndActivity, R.string.horizon_peanuts_update_found, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         drivers.checkOnOpen()
         resumeInterruptedPackages()
         protons.checkUpdates()
@@ -3680,6 +3694,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
     }
 
+    internal fun upstreamInstallIdle(): Boolean = !runtimeChangesBlocked() && !isFinishing && !isDestroyed
+
     private fun runtimeChangesBlocked(): Boolean =
         org.projecthorizon.runtime.PcRuntimeCheck.running() || busy || LinuxRuntimeInstaller.isBusy() || SessionState.running ||
             SessionState.phase !in setOf(SessionPhase.IDLE, SessionPhase.FAILED) ||
@@ -3760,6 +3776,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) || runtimeChangesBlocked() || removalPending) return
         if (installed != null) com.droiddeck.launcher.runtime.RuntimeAutoUpdate.seed(this)
         if (release.version == installed) return
+        if (installed != null && com.droiddeck.launcher.update.HorizonComponents.policy !=
+            com.droiddeck.launcher.update.HorizonComponents.Policy.AUTO) return
         if (installed == null && (OfflineMode.enabled(this) || !com.droiddeck.launcher.core.DeviceSupport.canDraw(this) ||
                 !com.droiddeck.launcher.frontend.AutoComponents.online(this) || com.droiddeck.launcher.frontend.AutoComponents.firstRunHeldBack(this))) return
         if (com.droiddeck.launcher.runtime.RuntimeAutoUpdate.claim(this, installed, release.version)) {
@@ -3776,6 +3794,15 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             if (release == null) return@post
             available = release
             catalogFresh = true
+            val upstream = com.droiddeck.launcher.update.HorizonComponents
+            if (upstream.policy == com.droiddeck.launcher.update.HorizonComponents.Policy.NOTIFY &&
+                installed != null && release.version != installed) {
+                val prefs = getSharedPreferences("horizon-components", MODE_PRIVATE)
+                if (prefs.getString("pc-notified", null) != release.version) {
+                    prefs.edit().putString("pc-notified", release.version).apply()
+                    android.widget.Toast.makeText(this@FrontEndActivity, R.string.horizon_pc_update_found, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
             autoUpdateRuntime()
         }
     }

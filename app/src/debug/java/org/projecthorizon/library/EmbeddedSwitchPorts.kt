@@ -7,7 +7,9 @@ import org.projecthorizon.sx.SxLibrary
 
 internal object EmbeddedSwitchPorts {
     fun scan(context: Context): List<EmbeddedPort> = SxLibrary.packs(context).map { pack ->
-        EmbeddedPort(pack.pack, pack.titleId, pack.name.ifBlank { pack.titleId }, pack.icon, SxLibrary.host(context, pack) != null)
+        val builtAt = pack.pack.parentFile?.parentFile?.resolve("completed")?.lastModified() ?: 0L
+        EmbeddedPort(pack.pack, pack.titleId, pack.name.ifBlank { pack.titleId }, pack.icon,
+            SxLibrary.host(context, pack) != null, builtAt)
     }
 
     fun play(context: Context, port: EmbeddedPort): Intent = Intent(context, SxBuildActivity::class.java)

@@ -74,7 +74,7 @@
     <string name="horizon_game_droiddeck_missing">Install external DroidDeck to use this entry.</string>
     <string name="horizon_game_droiddeck_old">Open DroidDeck and select the game there. This version does not accept game links.</string>
     <string name="horizon_game_open_droiddeck">Open DroidDeck</string>
-    <string name="horizon_game_embedded_switch">Built-in Switch runtime</string>
+    <string name="horizon_game_embedded_switch">nx2Arm (built-in)</string>
     <string name="horizon_game_embedded_pc">Built-in PC runtime</string>
     <string name="horizon_game_preparing_switch">Preparing the built-in Switch runtime…</string>
     <string name="horizon_game_launch_failed">Couldn’t open this entry. Check the app or runtime and try again.</string>

@@ -34,6 +34,16 @@ For a manual build of another package, set `DROIDDECK_PACKAGE`, for example
 `DROIDDECK_PACKAGE=com.tencent.ig dd-lab-build`. This also selects the control provider,
 Lab storage, and package to restart.
 
+## Select a DroidDeck feature
+
+In Horizon Updates, check official releases and browse DroidDeck source changes. The supported
+firmware build date feature comes from [DroidDeck PR #3484](https://github.com/Droid-Deck/DroidDeck/pull/3484).
+When the setup and matching source checkout are ready, select **Build as Lab overlay** or run
+`dd-lab-build --no-restart --firmware-report` from the checkout. The build tool applies the reviewed
+patch to the matching source, commits only the report change, and stages the overlay. Enable it
+from Updates after saving work. The session's device report then has a UTC build-date field.
+Other source changes can be sent to Dev Harness for adaptation.
+
 ## What a Lab build cannot change
 
 The manifest, native code (`cpp`, `jniLibs`, Rust), Gradle files, `App`, `AppLanguage`, and `LabOverlay` itself:

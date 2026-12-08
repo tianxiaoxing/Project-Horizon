@@ -19,9 +19,16 @@ import com.droiddeck.launcher.ui.LibraryFavorites
 import java.io.File
 import java.util.UUID
 
-internal enum class EntryStatus { READY, MISSING, NEEDS_SETUP, UNSUPPORTED }
+internal enum class EntryStatus { READY, MISSING, NEEDS_SETUP, UNSUPPORTED, DISABLED, RUNTIME_MISSING }
 internal enum class InstallStatus { INSTALLED, UNKNOWN, MISSING }
-internal data class EmbeddedPort(val pack: File, val titleId: String, val title: String, val cover: File?, val ready: Boolean) {
+internal data class EmbeddedPort(
+    val pack: File,
+    val titleId: String,
+    val title: String,
+    val cover: File?,
+    val ready: Boolean,
+    val builtAt: Long = 0L,
+) {
     val entry = LaunchEntry(GameRuntime.EMBEDDED_SWITCH, pack.absolutePath)
 }
 
@@ -29,6 +36,7 @@ internal class GameLibrary(
     private val activity: ComponentActivity,
     private val localPc: () -> List<Library.SteamGame>,
     private val localPcReady: () -> Boolean,
+    val refreshSources: () -> Unit,
 ) {
     var discovery by mutableStateOf<GameDiscovery?>(null)
         private set
@@ -36,6 +44,31 @@ internal class GameLibrary(
         private set
     var message by mutableStateOf<Int?>(null)
         private set
+    private val switchPrefs = PeanutsRuntime.preferences(activity)
+    var nxEnabled by mutableStateOf(switchPrefs.getBoolean("nx-enabled", true))
+        private set
+    var peanutsEnabled by mutableStateOf(switchPrefs.getBoolean("peanuts-enabled", true))
+        private set
+    var switchPreference by mutableStateOf(SwitchPreference.entries.firstOrNull {
+        it.name == switchPrefs.getString("preferred", null)
+    } ?: SwitchPreference.ASK)
+        private set
+
+    fun enableNx(enabled: Boolean) {
+        nxEnabled = enabled
+        switchPrefs.edit().putBoolean("nx-enabled", enabled).apply()
+    }
+
+    fun enablePeanuts(enabled: Boolean) {
+        peanutsEnabled = enabled
+        switchPrefs.edit().putBoolean("peanuts-enabled", enabled).apply()
+    }
+
+    fun preferSwitch(value: SwitchPreference) {
+        switchPreference = value
+        switchPrefs.edit().putString("preferred", value.name).apply()
+    }
+
     private var handoff: Handoff? = null
     private var embeddedGameId: String? = null
 
@@ -60,7 +93,10 @@ internal class GameLibrary(
                 game.art, game.hero, game.lastPlayed * 1000L,
             )
         }
-        GameCore.reconcile(GameStore.records, installed + ports + pc).sortedBy { it.title.lowercase() }
+        val peanuts = scan?.peanuts?.games.orEmpty().map { game ->
+            GameCore.discovered(GamePlatform.SWITCH, game.titleId, game.title, game.entry)
+        }
+        GameCore.reconcile(GameStore.records, installed + ports + peanuts + pc).sortedBy { it.title.lowercase() }
     }
 
     private val embeddedPlayer = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -93,6 +129,11 @@ internal class GameLibrary(
 
     fun app(entry: LaunchEntry): InstalledGameApp? = discovery?.apps?.firstOrNull { it.target == entry.target }
 
+    fun entrySource(entry: LaunchEntry): String = app(entry)?.app?.packageName ?: entry.target.substringBefore('#')
+
+    fun portBuildTime(entry: LaunchEntry): Long? =
+        discovery?.ports?.firstOrNull { it.entry.id == entry.id }?.builtAt?.takeIf { it > 0L }
+
     fun favorite(game: Game): Boolean = game.favorite ?: game.entries.any { entry ->
         val pc = entry.takeIf { it.runtime == GameRuntime.EMBEDDED_PC }?.let { pcGames[it.target] }
         pc != null && (pc.storeId?.let { "${pc.source}:$it" } ?: GameRef.key(pc)) in LibraryFavorites.keys
@@ -100,8 +141,17 @@ internal class GameLibrary(
 
     fun toggleFavorite(game: Game) = save(game.copy(favorite = !favorite(game)))
 
-    fun status(entry: LaunchEntry): EntryStatus = when (entry.runtime) {
-        GameRuntime.ANDROID_NATIVE, GameRuntime.NX2ARM_ANDROID -> if (app(entry) != null) EntryStatus.READY else EntryStatus.MISSING
+    fun status(entry: LaunchEntry): EntryStatus {
+        if (entry.runtime.usesNx2Arm && !nxEnabled) return EntryStatus.DISABLED
+        return when (entry.runtime) {
+            GameRuntime.PEANUTS_NATIVE -> when {
+                !peanutsEnabled -> EntryStatus.DISABLED
+                discovery?.peanutsInstalled != true -> EntryStatus.RUNTIME_MISSING
+                discovery?.peanutsLaunchable != true -> EntryStatus.UNSUPPORTED
+                peanuts(entry) == null -> EntryStatus.MISSING
+                else -> EntryStatus.READY
+            }
+            GameRuntime.ANDROID_NATIVE, GameRuntime.NX2ARM_ANDROID -> if (app(entry) != null) EntryStatus.READY else EntryStatus.MISSING
         GameRuntime.EMBEDDED_SWITCH -> when (discovery?.ports?.firstOrNull { it.entry.id == entry.id }?.ready) {
             true -> EntryStatus.READY
             false -> EntryStatus.NEEDS_SETUP
@@ -118,7 +168,10 @@ internal class GameLibrary(
             null -> EntryStatus.MISSING
         }
         GameRuntime.HNR, GameRuntime.PROJECT_ANYWHERE -> EntryStatus.UNSUPPORTED
+        }
     }
+
+    fun peanuts(entry: LaunchEntry): PeanutsGame? = discovery?.peanuts?.games?.firstOrNull { it.entry.id == entry.id }
 
     fun installation(game: Game): InstallStatus = when {
         game.entries.any { !it.runtime.usesDroidDeck && status(it) in setOf(EntryStatus.READY, EntryStatus.NEEDS_SETUP) } -> InstallStatus.INSTALLED
@@ -126,7 +179,14 @@ internal class GameLibrary(
         else -> InstallStatus.MISSING
     }
 
-    fun default(game: Game): LaunchEntry? = game.defaultEntry { status(it) == EntryStatus.READY }
+    fun playable(game: Game) = game.entries.filter { status(it) == EntryStatus.READY }
+
+    fun default(game: Game): LaunchEntry? {
+        if (game.platform != GamePlatform.SWITCH) return game.defaultEntry { status(it) == EntryStatus.READY }
+        return switchEntry(playable(game), game.defaultEntryId, switchPreference)
+    }
+
+    fun clearDefault(game: Game) = save(game.copy(defaultEntryId = null))
 
     fun chooseDefault(game: Game, entry: LaunchEntry) = save(game.copy(defaultEntryId = entry.id))
 
@@ -169,6 +229,13 @@ internal class GameLibrary(
         }
         try {
             when (entry.runtime) {
+                GameRuntime.PEANUTS_NATIVE -> {
+                    val target = peanuts(entry) ?: throw ActivityNotFoundException()
+                    activity.contentResolver.openFileDescriptor(target.uri, "r")?.close()
+                        ?: throw java.io.FileNotFoundException(target.uri.toString())
+                    activity.startActivity(target.intent())
+                    if (target.frontend) handoff = Handoff(game.id)
+                }
                 GameRuntime.ANDROID_NATIVE, GameRuntime.NX2ARM_ANDROID -> {
                     HomeApp.launch(activity, requireNotNull(app(entry)).app)
                     handoff = Handoff(game.id)
@@ -188,10 +255,15 @@ internal class GameLibrary(
                 GameRuntime.EMBEDDED_PC -> pcGames[entry.target]?.let(launchPc)
                 GameRuntime.HNR, GameRuntime.PROJECT_ANYWHERE -> error("Unavailable runtime dispatched")
             }
+        } catch (e: java.io.IOException) {
+            message = R.string.horizon_peanuts_file_missing
+            refreshSources()
         } catch (e: ActivityNotFoundException) {
             launchFailed(e)
+            refreshSources()
         } catch (e: SecurityException) {
             launchFailed(e)
+            refreshSources()
         } catch (e: IllegalStateException) {
             launchFailed(e)
         } catch (e: IllegalArgumentException) {

@@ -61,7 +61,8 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
             pending = null
             if (SelfInstaller.canInstall(activity)) install()
         }
-        if (!sessionBusy()) check(force = false)
+        if (!sessionBusy() && com.droiddeck.launcher.update.HorizonComponents.policy !=
+            com.droiddeck.launcher.update.HorizonComponents.Policy.MANUAL) check(force = false)
     }
 
     fun check(force: Boolean) {

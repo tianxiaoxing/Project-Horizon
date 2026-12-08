@@ -287,7 +287,7 @@ private fun Content(
     if (selected == "switch-tools") {
         SwitchShelf(
             modifier.padding(horizontal = padH, vertical = padV),
-            canTest = !s.busy && !s.sessionRunning,
+            canTest = !s.busy && !s.sessionRunning && !s.sessionStarting,
         )
         return
     }

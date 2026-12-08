@@ -32,7 +32,21 @@ object SelfInstaller {
         Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
 
     fun download(context: Context, apk: AppUpdates.Apk, progress: (Int) -> Unit): File {
-        val dir = File(context.cacheDir, "updates")
+        val target = downloadVerified(context, apk, "updates", progress)
+        try {
+            if (apk.packageName != context.packageName || AppUpdates.installedSigner(context) != apk.signerSha256) {
+                throw IOException(context.getString(R.string.horizon_update_wrong_signature))
+            }
+            validate(context, target, apk.versionCode)
+        } catch (e: Exception) {
+            FileUtils.delete(target)
+            throw e
+        }
+        return target
+    }
+
+    internal fun downloadVerified(context: Context, apk: AppUpdates.Apk, directory: String, progress: (Int) -> Unit): File {
+        val dir = File(context.cacheDir, directory)
         dir.listFiles()?.forEach { if (it.name != apk.name && it.name != "${apk.name}.resume.properties") FileUtils.delete(it) }
         dir.mkdirs()
         val target = File(dir, apk.name)
@@ -45,10 +59,6 @@ object SelfInstaller {
             if (!apk.sha256.equals(Hashes.sha256(target), ignoreCase = true)) {
                 throw IOException(context.getString(R.string.selfinst_checksum_mismatch))
             }
-            if (apk.packageName != context.packageName || AppUpdates.installedSigner(context) != apk.signerSha256) {
-                throw IOException(context.getString(R.string.horizon_update_wrong_signature))
-            }
-            validate(context, target, apk.versionCode)
         } catch (e: Exception) {
             FileUtils.delete(target)
             throw e
@@ -116,13 +126,14 @@ object SelfInstaller {
     }
 
     fun install(context: Context, apk: File, packageName: String = context.packageName, action: String = ACTION_STATUS,
+                requireUserAction: Boolean = packageName == context.packageName,
                 onSession: (Int) -> Unit = {}) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(packageName)
             setSize(apk.length())
             if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(
-                if (packageName == context.packageName) PackageInstaller.SessionParams.USER_ACTION_REQUIRED
+                if (requireUserAction) PackageInstaller.SessionParams.USER_ACTION_REQUIRED
                 else PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED,
             )
         }

@@ -9,11 +9,11 @@ import java.util.List;
 import java.util.Map;
 
 public final class Relay {
-    public static final String PACKAGE = "com.droiddeck.shortcuts";
-    public static final String SERVICE = PACKAGE + ".ShortcutsService";
-    public static final String ACTION = "org.projecthorizon.integrated.p3.integration.shortcuts.RELAY";
+    public static final String PACKAGE = "org.projecthorizon.integrated.p3.integration.shortcuts";
+    public static final String SERVICE = "com.droiddeck.shortcuts.ShortcutsService";
+    public static final String ACTION = PACKAGE + ".RELAY";
     public static final String DESCRIPTOR = "com.droiddeck.shortcuts.Relay";
-    public static final int VERSION = 3;
+    public static final int VERSION = 4;
 
     public static final int CONFIG = 1;
     public static final int KEY = 2;

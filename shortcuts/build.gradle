@@ -10,8 +10,8 @@ android {
         applicationId 'org.projecthorizon.integrated.p3.integration.shortcuts'
         minSdkVersion 26
         targetSdkVersion 34
-        versionCode 3
-        versionName '3'
+        versionCode 4
+        versionName '4'
     }
 
     sourceSets.main.java.srcDir('src/protocol/java')

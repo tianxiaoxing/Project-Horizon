@@ -423,7 +423,7 @@ object AppUpdates {
         return 0
     }
 
-    private fun get(context: Context, url: String): String {
+    internal fun get(context: Context, url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 15_000
         c.readTimeout = 20_000

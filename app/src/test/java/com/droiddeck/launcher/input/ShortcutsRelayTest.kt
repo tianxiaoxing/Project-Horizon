@@ -68,10 +68,10 @@ class ShortcutsRelayTest {
 
     @Test fun shortcutsAreOnOnlyWhileTheCompanionServiceIsEnabled() {
         assertFalse(SteamIntegration.shortcutsEnabled(context))
-        choose("other.app/.Reader:${Relay.PACKAGE}/${Relay.SERVICE}")
+        choose("other.app/.Reader:org.projecthorizon.integrated.p3.integration.shortcuts/com.droiddeck.shortcuts.ShortcutsService")
         assertTrue(SteamIntegration.shortcutsEnabled(context))
-        choose("${Relay.PACKAGE}/.ShortcutsService")
-        assertTrue(SteamIntegration.shortcutsEnabled(context))
+        choose("com.droiddeck.shortcuts/.ShortcutsService")
+        assertFalse(SteamIntegration.shortcutsEnabled(context))
         choose("other.app/.Reader")
         assertFalse(SteamIntegration.shortcutsEnabled(context))
     }

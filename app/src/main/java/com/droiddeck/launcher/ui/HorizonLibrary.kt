@@ -104,7 +104,7 @@ internal fun HorizonPlatformHeader(route: String, modifier: Modifier, onSelect: 
         )
         "switch" -> R.string.horizon_switch_platform to buildList {
             add("switch" to R.string.horizon_tab_games)
-            if (BuildConfig.DEBUG) add("switch-tools" to R.string.horizon_game_embedded_switch)
+            add("switch-tools" to R.string.horizon_switch_runtimes)
         }
         else -> R.string.horizon_android_platform to listOf(
             HORIZON_ANDROID_GAMES to R.string.horizon_tab_games,
@@ -330,7 +330,28 @@ private fun HorizonGameDetail(game: Game, library: GameLibrary, a: FrontEndActio
         }
     }
     val chosen = library.default(game)
-    val playable = chosen != null && library.status(chosen) == EntryStatus.READY
+    val available = library.playable(game)
+    val askRuntime = game.platform == GamePlatform.SWITCH && chosen == null && available.size > 1
+    var pickRuntime by rememberSaveable(game.id) { mutableStateOf(false) }
+    val playable = askRuntime || chosen != null && library.status(chosen) == EntryStatus.READY
+    if (pickRuntime && askRuntime) AlertDialog(
+        onDismissRequest = { pickRuntime = false },
+        title = { Text(stringResource(R.string.horizon_switch_pick)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                available.forEach { entry ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        SecondaryButton(launchEntryLabel(game, entry)) {
+                            pickRuntime = false
+                            library.launch(game, entry, a.onSteamGame)
+                        }
+                        LaunchEntryBuildTime(game, entry, library)
+                    }
+                }
+            }
+        },
+        confirmButton = { SecondaryButton(stringResource(R.string.horizon_game_back)) { pickRuntime = false } },
+    )
     val playFocus = remember(game.id, playable) { FocusRequester() }
     var focused by remember(game.id, playable) { mutableStateOf(false) }
     val requestPlayFocus = Modifier.focusRequester(playFocus).onFocusChanged { focused = it.isFocused }
@@ -360,7 +381,7 @@ private fun HorizonGameDetail(game: Game, library: GameLibrary, a: FrontEndActio
             Actions {
                 PrimaryButton(stringResource(R.string.horizon_game_play), enabled = playable, main = true,
                     modifier = Modifier.testTag("horizon-play").then(if (playable) requestPlayFocus else Modifier)) {
-                    chosen?.let { library.launch(game, it, a.onSteamGame) }
+                    if (askRuntime) pickRuntime = true else chosen?.let { library.launch(game, it, a.onSteamGame) }
                 }
                 SecondaryButton(stringResource(R.string.horizon_game_back), modifier = if (!playable) requestPlayFocus else Modifier, onClick = back)
                 SecondaryButton(stringResource(if (library.favorite(game)) R.string.horizon_game_unfavorite else R.string.horizon_game_favorite)) { library.toggleFavorite(game) }
@@ -370,18 +391,29 @@ private fun HorizonGameDetail(game: Game, library: GameLibrary, a: FrontEndActio
                 if (game.entries.isEmpty()) Text(stringResource(R.string.horizon_game_no_entries))
                 for (entry in game.entries) {
                     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        val runtime = stringResource(entry.runtime.label())
-                        Text(if (entry.id == chosen?.id) stringResource(R.string.horizon_game_default, runtime) else runtime,
+                        val runtime = launchEntryLabel(game, entry)
+                        Text(if (entry.id == game.defaultEntryId) stringResource(R.string.horizon_game_default, runtime) else runtime,
                             style = MaterialTheme.typography.titleSmall)
-                        if (entry.runtime.isApk || entry.runtime.usesDroidDeck) {
-                            Text(library.app(entry)?.app?.packageName ?: entry.target.substringBefore('#'), style = MaterialTheme.typography.bodySmall)
+                        LaunchEntryBuildTime(game, entry, library)
+                        if (game.platform != GamePlatform.SWITCH && (entry.runtime.isApk || entry.runtime.usesDroidDeck)) {
+                            Text(library.entrySource(entry), style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                                overflow = TextOverflow.Ellipsis)
                         }
-                        Text(stringResource(library.status(entry).label(entry.runtime)), style = MaterialTheme.typography.bodyMedium)
+                        val status = library.status(entry)
+                        Text(stringResource(status.label(entry.runtime)), style = MaterialTheme.typography.bodyMedium)
+                        if (entry.runtime == GameRuntime.PEANUTS_NATIVE && status == EntryStatus.READY) {
+                            val marker = library.peanuts(entry)?.frontend == true
+                            Text(stringResource(if (marker) R.string.horizon_peanuts_marker else R.string.horizon_peanuts_nup),
+                                style = MaterialTheme.typography.bodySmall)
+                        }
                         Actions {
                             if (game.entries.size > 1 && entry.id != game.defaultEntryId) {
                                 SecondaryButton(stringResource(R.string.horizon_game_set_default)) { library.chooseDefault(game, entry) }
                             }
-                            if (entry.id != chosen?.id && library.status(entry) == EntryStatus.READY) {
+                            if (game.platform == GamePlatform.SWITCH && game.defaultEntryId == entry.id) {
+                                SecondaryButton(stringResource(R.string.horizon_switch_clear_default)) { library.clearDefault(game) }
+                            }
+                            if (entry.id != chosen?.id && status == EntryStatus.READY) {
                                 SecondaryButton(stringResource(R.string.horizon_game_play_once)) { library.launch(game, entry, a.onSteamGame) }
                             }
                             if (entry.runtime.usesDroidDeck) SecondaryButton(stringResource(R.string.horizon_game_unbind)) { library.unbind(game, entry) }
@@ -528,6 +560,23 @@ private fun GamePlatform.label(): Int = when (this) {
     GamePlatform.UNSPECIFIED -> R.string.horizon_game_unspecified_platform
 }
 
+@Composable
+private fun launchEntryLabel(game: Game, entry: LaunchEntry): String {
+    val name = stringResource(entry.runtime.label())
+    if (game.platform != GamePlatform.SWITCH) return name
+    val sameRuntime = game.entries.filter { it.runtime == entry.runtime }
+    if (sameRuntime.size <= 1) return name
+    return stringResource(R.string.horizon_switch_numbered_entry, name, sameRuntime.indexOf(entry) + 1)
+}
+
+@Composable
+private fun LaunchEntryBuildTime(game: Game, entry: LaunchEntry, library: GameLibrary) {
+    if (entry.runtime != GameRuntime.EMBEDDED_SWITCH || game.entries.count { it.runtime == entry.runtime } <= 1) return
+    val timestamp = library.portBuildTime(entry) ?: return
+    val date = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(timestamp))
+    Text(stringResource(R.string.horizon_switch_built_at, date), style = MaterialTheme.typography.bodySmall)
+}
+
 @StringRes
 private fun GameRuntime.label(): Int = when (this) {
     GameRuntime.ANDROID_NATIVE -> R.string.horizon_runtime_android
@@ -538,12 +587,19 @@ private fun GameRuntime.label(): Int = when (this) {
     GameRuntime.EMBEDDED_PC -> R.string.horizon_game_embedded_pc
     GameRuntime.HNR -> R.string.horizon_runtime_hnr
     GameRuntime.PROJECT_ANYWHERE -> R.string.horizon_runtime_anywhere
+    GameRuntime.PEANUTS_NATIVE -> R.string.horizon_peanuts_name
 }
 
 @StringRes
 private fun EntryStatus.label(runtime: GameRuntime): Int = when (this) {
+    EntryStatus.DISABLED -> R.string.horizon_switch_disabled
+    EntryStatus.RUNTIME_MISSING -> R.string.horizon_peanuts_absent
     EntryStatus.READY -> if (runtime.usesDroidDeck) R.string.horizon_game_droiddeck_ready else R.string.horizon_game_entry_ready
-    EntryStatus.MISSING -> if (runtime.usesDroidDeck) R.string.horizon_game_droiddeck_missing else R.string.horizon_game_not_installed
+    EntryStatus.MISSING -> when {
+        runtime == GameRuntime.PEANUTS_NATIVE -> R.string.horizon_peanuts_file_missing
+        runtime.usesDroidDeck -> R.string.horizon_game_droiddeck_missing
+        else -> R.string.horizon_game_not_installed
+    }
     EntryStatus.NEEDS_SETUP -> R.string.horizon_game_entry_setup
     EntryStatus.UNSUPPORTED -> if (runtime.usesDroidDeck) R.string.horizon_game_droiddeck_old else R.string.horizon_game_entry_unsupported
 }
