@@ -24,6 +24,7 @@ class IpcSession {
 public:
     explicit IpcSession(bool trace = false) : trace_(trace) {}
     const std::string& last_request() const { return last_request_; }
+    bool connected_vi_producer() const { return connected_vi_producer_; }
     static constexpr unsigned page_size = 0x1000;
     uint32_t connect(std::string_view port, uint64_t& out_handle);
     uint32_t close(uint64_t handle);
@@ -33,7 +34,7 @@ public:
 
 private:
     enum class Endpoint { closed, sm, set, audio_manager, audio_out, audio_event, fs,
-                          time, system_clock, steady_clock, timezone };
+                          time, system_clock, steady_clock, timezone, vi_root, vi_app, vi_relay };
     struct AudioBuffer { uint64_t tag = 0; uint64_t end_frame = 0; };
     struct AudioStream {
         bool started = false;
@@ -50,6 +51,7 @@ private:
         FsKind kind;
         Volume::Node* node;
         uint32_t mode;
+        Volume* volume = nullptr;
         std::vector<Volume::DirectoryEntry> children;
         size_t cursor = 0;
 
@@ -57,9 +59,15 @@ private:
             : kind(type), node(target), mode(access) {}
     };
     struct FsDomain {
-        std::array<FsObject, 32> objects{};
-        size_t allocated = 1;
+        std::map<uint32_t, FsObject> objects;
+        uint32_t next_object = 2;
         bool initialized = false;
+    };
+    struct Display {
+        uint64_t id = 0;
+        uint32_t producer = 0;
+        uint32_t references[2]{};
+        bool connected = false;
     };
     struct Entry {
         Endpoint endpoint = Endpoint::closed;
@@ -67,12 +75,17 @@ private:
         bool disconnected = false;
         std::shared_ptr<AudioStream> audio;
         std::shared_ptr<FsDomain> fs;
+        std::shared_ptr<Display> display;
     };
-    std::array<Entry, 32> handles_{};
+    std::map<uint32_t, Entry> handles_;
+    uint32_t next_handle_ = 0x100;
+    uint32_t next_display_id_ = 1;
     Volume volume_;
+    std::map<uint64_t, Volume> system_saves_;
     bool trace_;
+    bool connected_vi_producer_ = false;
     std::string last_request_;
-    unsigned allocated_ = 0;
+    uint32_t send_vi(Entry& entry, uint8_t* page, size_t size, IpcPort& port);
 
     bool fs_node_open(const Volume::Node* node) const;
     uint32_t send_fs(Entry& entry, uint8_t* page, size_t size, IpcPort& port);

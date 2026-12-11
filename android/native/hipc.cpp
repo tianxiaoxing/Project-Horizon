@@ -8,7 +8,7 @@
 
 namespace hnr {
 namespace {
-constexpr uint32_t kFirstHandle = 0x100;
+constexpr size_t kSessionCapacity = 32;
 constexpr uint32_t kClose = 2;
 constexpr uint32_t kRequest = 4;
 constexpr uint32_t kControl = 5;
@@ -276,16 +276,16 @@ void IpcSession::AudioStream::detach() {
 }
 
 IpcSession::Entry* IpcSession::lookup(uint64_t handle) {
-    if (handle < kFirstHandle || handle - kFirstHandle >= allocated_) return nullptr;
-    auto& entry = handles_[static_cast<size_t>(handle - kFirstHandle)];
-    return entry.endpoint == Endpoint::closed ? nullptr : &entry;
+    if (handle > UINT32_MAX) return nullptr;
+    auto item = handles_.find(static_cast<uint32_t>(handle));
+    return item == handles_.end() ? nullptr : &item->second;
 }
 
 uint32_t IpcSession::open(Endpoint endpoint, uint64_t& out_handle) {
     out_handle = 0;
-    if (allocated_ == handles_.size()) return kernel_result(105);
-    handles_[allocated_].endpoint = endpoint;
-    out_handle = kFirstHandle + allocated_++;
+    if (handles_.size() == kSessionCapacity || next_handle_ == 0xffff0000) return kernel_result(105);
+    handles_[next_handle_].endpoint = endpoint;
+    out_handle = next_handle_++;
     return 0;
 }
 
@@ -299,7 +299,7 @@ uint32_t IpcSession::close(uint64_t handle) {
     auto* entry = lookup(handle);
     if (!entry) return kInvalidHandle;
     if (entry->endpoint == Endpoint::audio_out) entry->audio->detach();
-    *entry = {};
+    handles_.erase(static_cast<uint32_t>(handle));
     return 0;
 }
 
@@ -331,10 +331,10 @@ uint32_t IpcSession::poll_events(const uint64_t* handles, size_t count, IpcPort&
 }
 
 bool IpcSession::fs_node_open(const Volume::Node* node) const {
-    for (const auto& entry : handles_) {
+    for (const auto& [id, entry] : handles_) {
         if (!entry.fs) continue;
         if (std::any_of(entry.fs->objects.begin(), entry.fs->objects.end(),
-                        [node](const auto& item) { return item.node == node; })) return true;
+                        [node](const auto& item) { return item.second.node == node; })) return true;
     }
     return false;
 }
@@ -353,7 +353,7 @@ uint32_t IpcSession::send_fs(Entry& entry, uint8_t* page, size_t size, IpcPort& 
     if (request.type == kControl) {
         if (request.command == 0 && !entry.fs) {
             entry.fs = std::make_shared<FsDomain>();
-            entry.fs->objects[0].kind = FsKind::proxy;
+            entry.fs->objects[1].kind = FsKind::proxy;
             reply(page, size, 0, 0, 1, 4);
         } else if (request.command == 3) {
             reply(page, size, 0, 0, kFsPathBuffer, 2);
@@ -367,17 +367,18 @@ uint32_t IpcSession::send_fs(Entry& entry, uint8_t* page, size_t size, IpcPort& 
         }
         return 0;
     }
-    if (!entry.fs || request.object == 0 || request.object > entry.fs->allocated ||
+    if (!entry.fs || request.object == 0 ||
         request.copy_process || request.auto_input || request.auto_output) return kInvalidUserBuffer;
     auto& domain = *entry.fs;
-    auto& object = domain.objects[request.object - 1];
-    if (object.kind == FsKind::closed) return kInvalidHandle;
+    const auto found = domain.objects.find(request.object);
+    if (found == domain.objects.end()) return kInvalidHandle;
+    auto& object = found->second;
     if (request.domain_close) {
         if (object.kind == FsKind::proxy) {
-            domain.objects.fill({});
+            domain.objects.clear();
             domain.initialized = false;
         } else {
-            object = {};
+            domain.objects.erase(found);
         }
         domain_reply(page, size, 0);
         return 0;
@@ -388,9 +389,11 @@ uint32_t IpcSession::send_fs(Entry& entry, uint8_t* page, size_t size, IpcPort& 
         return 0u;
     };
     const auto add_object = [&](FsObject child) {
-        if (domain.allocated == domain.objects.size()) return send(kernel_result(105));
-        domain.objects[domain.allocated++] = std::move(child);
-        return send(0, 0, 0, static_cast<uint32_t>(domain.allocated));
+        if (domain.objects.size() == kSessionCapacity || !domain.next_object) return send(kernel_result(105));
+        if (!child.volume) child.volume = object.volume;
+        const auto id = domain.next_object++;
+        domain.objects.emplace(id, std::move(child));
+        return send(0, 0, 0, id);
     };
     const auto* arguments = page + request.payload;
     if (object.kind == FsKind::proxy) {
@@ -401,17 +404,43 @@ uint32_t IpcSession::send_fs(Entry& entry, uint8_t* page, size_t size, IpcPort& 
         }
         if (request.command == 18 && domain.initialized && !request.send_pid && request.payload_size == 0) {
             const auto result = volume_.mount(port);
-            return result ? send(result) : add_object({FsKind::filesystem});
+            FsObject mount(FsKind::filesystem);
+            mount.volume = &volume_;
+            return result ? send(result) : add_object(std::move(mount));
+        }
+        if ((request.command == 23 || request.command == 52) && domain.initialized && !request.send_pid) {
+            const bool create = request.command == 23;
+            if (request.payload_size != (create ? 128u : 72u)) return kInvalidUserBuffer;
+            const auto* attr = arguments + (create ? 0 : 8);
+            const auto id = read64(attr, 24);
+            // Only the common system namespace of this NRO; account IDs, ranks and foreign owners are unsupported.
+            if (!id || !std::all_of(attr, attr + 24, [](uint8_t b) { return b == 0; }) ||
+                !std::all_of(attr + 32, attr + 64, [](uint8_t b) { return b == 0; })) return send(kNotImplemented);
+            if (create) {
+                const auto* info = arguments + 64;
+                if (info[36] != 0 || read64(info, 24) || read32(info, 32) || read64(info, 16) != 0x4000)
+                    return send(kNotImplemented);
+                if (read64(info, 8) > kFsDataLimit) return send(fs_result(39));
+            } else if (arguments[0] != 0) return send(kNotImplemented);
+            auto [it, inserted] = system_saves_.try_emplace(id, id);
+            auto& volume = it->second;
+            const auto result = create ? volume.create_system(port, read64(arguments, 64)) : volume.mount(port);
+            if (result && inserted) system_saves_.erase(it);
+            if (result || create) return send(result);
+            FsObject mount(FsKind::filesystem);
+            mount.volume = &volume;
+            return add_object(std::move(mount));
         }
         return send(kNotImplemented);
     }
     if (request.send_pid) return kInvalidUserBuffer;
+    auto& volume = *object.volume;
     if (object.kind == FsKind::filesystem) {
         if (request.input.size || request.output.size ||
             (request.second_path.size && request.command != 5)) return kInvalidUserBuffer;
         if (request.command == 10) {
             if (request.path.size || request.payload_size) return kInvalidUserBuffer;
-            return send(volume_.commit(port));
+            return send(volume.commit(port));
         }
         if (request.command > 14 || request.command == 4 || request.command == 6 || request.command == 13) {
             return send(kNotImplemented);
@@ -419,26 +448,26 @@ uint32_t IpcSession::send_fs(Entry& entry, uint8_t* page, size_t size, IpcPort& 
         std::string_view path;
         const auto path_result = read_fs_path(port, request.path, path);
         if (path_result) return path_result == kInvalidUserBuffer ? path_result : send(path_result);
-        auto* node = volume_.find(path);
+        auto* node = volume.find(path);
         switch (request.command) {
             case 0:
                 if (request.payload_size != 16 || read32(arguments, 0) != 0) return send(fs_result(6001));
-                return send(volume_.create(path, false, read64(arguments, 8)));
+                return send(volume.create(path, false, read64(arguments, 8)));
             case 1:
             case 3:
                 if (request.payload_size) return kInvalidUserBuffer;
                 if (node && fs_node_open(node)) return send(fs_result(7));
-                return send(volume_.remove(path, request.command == 3));
+                return send(volume.remove(path, request.command == 3));
             case 2:
                 if (request.payload_size) return kInvalidUserBuffer;
-                return send(volume_.create(path, true, 0));
+                return send(volume.create(path, true, 0));
             case 5: {
                 if (request.payload_size) return kInvalidUserBuffer;
                 std::string_view dest;
                 const auto dest_result = read_fs_path(port, request.second_path, dest);
                 if (dest_result) return dest_result == kInvalidUserBuffer ? dest_result : send(dest_result);
                 if (node && fs_node_open(node)) return send(fs_result(7));
-                return send(volume_.rename_file(path, dest));
+                return send(volume.rename_file(path, dest));
             }
             case 7:
                 if (request.payload_size) return kInvalidUserBuffer;
@@ -452,7 +481,7 @@ uint32_t IpcSession::send_fs(Entry& entry, uint8_t* page, size_t size, IpcPort& 
                 if (directory) {
                     if ((mode & ~0x80000003u) || (mode & 3u) == 0) return send(fs_result(6072));
                     FsObject child(FsKind::directory, node, mode);
-                    child.children = volume_.list(path, mode);
+                    child.children = volume.list(path, mode);
                     return add_object(std::move(child));
                 }
                 if ((mode & ~7u) || (mode & 3u) == 0 || ((mode & 4u) && !(mode & 2u))) {
@@ -463,7 +492,7 @@ uint32_t IpcSession::send_fs(Entry& entry, uint8_t* page, size_t size, IpcPort& 
             case 11:
             case 12:
                 if (request.payload_size) return kInvalidUserBuffer;
-                return node ? send(0, request.command == 11 ? volume_.free_space() : kFsDataLimit, 8) :
+                return node ? send(0, request.command == 11 ? volume.free_space() : volume.capacity(), 8) :
                               send(fs_result(1));
             case 14:
                 if (request.payload_size || size < 88) return kInvalidUserBuffer;
@@ -528,30 +557,30 @@ uint32_t IpcSession::send_fs(Entry& entry, uint8_t* page, size_t size, IpcPort& 
                 const auto bytes = std::min(static_cast<size_t>(length), node.data.size() - start);
                 if (bytes) {
                     std::copy_n(node.data.begin() + start, bytes, output);
-                    volume_.accessed(node);
+                    volume.accessed(node);
                 }
                 return send(0, bytes, 8);
             }
             if ((object.mode & 2u) == 0) return send(fs_result(6203));
             if (request.output.size || request.input.size != length) return kInvalidUserBuffer;
-            if (length == 0) return send(option ? volume_.commit(port) : 0);
+            if (length == 0) return send(option ? volume.commit(port) : 0);
             const auto* input = port.read(request.input.address, static_cast<size_t>(length));
             if (!input) return kInvalidUserBuffer;
             if (offset + length > node.data.size()) {
                 if ((object.mode & 4u) == 0) return send(fs_result(6201));
-                const auto result = volume_.resize(node, offset + length);
+                const auto result = volume.resize(node, offset + length);
                 if (result) return send(result);
             }
             std::copy_n(input, static_cast<size_t>(length), node.data.begin() + static_cast<size_t>(offset));
-            volume_.modified(node);
-            return send(option ? volume_.commit(port) : 0);
+            volume.modified(node);
+            return send(option ? volume.commit(port) : 0);
         }
         case 2:
             if (request.input.size || request.output.size || request.payload_size != 0) return kInvalidUserBuffer;
-            return send(volume_.commit(port));
+            return send(volume.commit(port));
         case 3:
             if (request.input.size || request.output.size || request.payload_size != 8) return kInvalidUserBuffer;
-            return send((object.mode & 2u) ? volume_.resize(node, read64(arguments, 0)) : fs_result(6203));
+            return send((object.mode & 2u) ? volume.resize(node, read64(arguments, 0)) : fs_result(6203));
         case 4:
             if (request.input.size || request.output.size || request.payload_size != 0) return kInvalidUserBuffer;
             return send(0, node.data.size(), 8);
@@ -560,11 +589,174 @@ uint32_t IpcSession::send_fs(Entry& entry, uint8_t* page, size_t size, IpcPort& 
     }
 }
 
+// Read the libnx CPU producer's Parcel. No guest Binder request reaches Android Binder.
+static const uint8_t* producer_arguments(const uint8_t* parcel, size_t length, size_t argument_size) {
+    constexpr char name[] = "android.gui.IGraphicBufferProducer";
+    constexpr size_t prefix = (8 + sizeof(name) * 2 + 3) & ~size_t(3);
+    if (!parcel || length < 16) return nullptr;
+    const size_t offset = read32(parcel, 4), bytes = read32(parcel, 0);
+    if (offset < 16 || offset > length || bytes > length - offset || bytes != prefix + argument_size ||
+        read32(parcel, 8) != 0 || read32(parcel, 12) != offset + bytes) return nullptr;
+    const auto* data = parcel + offset;
+    if (read32(data, 0) != 0x100 || read32(data, 4) != sizeof(name) - 1) return nullptr;
+    for (size_t i = 0; i < sizeof(name); ++i) {
+        if (data[8 + i * 2] != name[i] || data[9 + i * 2] != 0) return nullptr;
+    }
+    return data + prefix;
+}
+
+uint32_t IpcSession::send_vi(Entry& entry, uint8_t* page, size_t size, IpcPort& port) {
+    Request r;
+    if (!parse(page, size, r)) return kInvalidUserBuffer;
+    if (r.type == kClose) {
+        entry.display.reset();
+        entry.disconnected = true;
+        std::fill_n(page, size, uint8_t{0});
+        return 0;
+    }
+    if (r.type == kControl) {
+        reply(page, size, r.command == 3 ? 0 : kNotImplemented, 0, 0, 2);
+        return 0;
+    }
+    const auto endpoint = entry.endpoint;
+    const char* name = endpoint == Endpoint::vi_root ? "vi:u" :
+                       endpoint == Endpoint::vi_app ? "IApplicationDisplayService" : "IHOSBinderDriver";
+    if (trace_) last_request_ = std::string(name) + " command " + std::to_string(r.command);
+    const auto send = [&](uint32_t result, uint64_t value = 0, unsigned bytes = 0, uint64_t extra = 0) {
+        reply(page, size, result, 0, value, bytes, extra);
+        return 0u;
+    };
+    // Non-domain CMIF reserves 16 bytes for alignment in its raw data words.
+    const size_t padding = r.data_offset + 32 - r.payload;
+    if (r.payload_size < padding) return kInvalidUserBuffer;
+    const size_t arguments = r.payload_size - padding;
+    const auto* arg = page + r.payload;
+    if (r.send_pid || r.copy_process) return kInvalidUserBuffer;
+    const bool transaction = endpoint == Endpoint::vi_relay && (r.command == 0 || r.command == 3);
+    const bool create_layer = endpoint == Endpoint::vi_app && r.command == 2030;
+    if ((!transaction && (r.input.size || r.auto_input || r.auto_output)) ||
+        (!transaction && !create_layer && r.output.size)) return kInvalidUserBuffer;
+
+    if (endpoint == Endpoint::vi_root || (endpoint == Endpoint::vi_app && r.command == 100)) {
+        const bool root = endpoint == Endpoint::vi_root;
+        if (root && r.command != 0) return send(kNotImplemented);
+        if (arguments != (root ? 4u : 0u)) return kInvalidUserBuffer;
+        if (root && read32(arg, 0) != 0) return send(0xa72);
+        uint64_t child = 0;
+        const auto result = open(root ? Endpoint::vi_app : Endpoint::vi_relay, child);
+        if (!result) lookup(child)->display = root ? std::make_shared<Display>() : entry.display;
+        reply(page, size, result, child);
+        return 0;
+    }
+    auto& display = *entry.display;
+    constexpr uint32_t invalid_object = 0x272;
+    if (endpoint == Endpoint::vi_app) {
+        switch (r.command) {
+            case 1010:
+            case 1011:
+                if (arguments != (r.command == 1010 ? 64u : 0u)) return kInvalidUserBuffer;
+                if (r.command == 1010 && read64(arg, 0) != 0x00746c7561666544ull) return send(invalid_object);
+                if (display.id) return send(kInvalidState);
+                if (!next_display_id_) return send(kernel_result(105));
+                display.id = next_display_id_++;
+                return send(0, display.id, 8);
+            case 1020:
+            case 1102:
+                if (arguments != 8) return kInvalidUserBuffer;
+                if (!display.id || display.id != read64(arg, 0)) return send(invalid_object);
+                if (r.command == 1102) return send(0, kFrameWidthMax, 16, kFrameHeightMax);
+                if (display.producer) return send(kInvalidState);
+                display.id = 0;
+                return send(0);
+            case 2030: {
+                if (arguments != 16 || r.output.size < 48 || r.output.size > 256) return kInvalidUserBuffer;
+                if (!display.id || read64(arg, 8) != display.id || read32(arg, 0) != 1) return send(invalid_object);
+                if (display.producer || !next_display_id_) return send(kInvalidState);
+                auto* parcel = output_buffer(port, r.output, r.output.size, page, size);
+                if (!parcel) return kInvalidUserBuffer;
+                display.producer = next_display_id_++;
+                std::fill_n(parcel, 48, uint8_t{0});
+                write32(parcel, 0, 32);
+                write32(parcel, 4, 16);
+                write32(parcel, 12, 48);
+                write32(parcel, 16, 2);
+                write32(parcel, 24, display.producer);
+                std::copy_n("dispdrv", 8, parcel + 40);
+                return send(0, display.producer, 16, 48);
+            }
+            case 2031:
+                if (arguments != 8) return kInvalidUserBuffer;
+                if (!display.producer || read64(arg, 0) != display.producer) return send(invalid_object);
+                display.producer = 0;
+                display.connected = false;
+                display.references[0] = display.references[1] = 0;
+                return send(0);
+            case 2101:
+                if (arguments != 16) return kInvalidUserBuffer;
+                if (!display.producer || read64(arg, 8) != display.producer) return send(invalid_object);
+                // GuestSurface always scales content to fit while preserving its aspect ratio.
+                return send(read32(arg, 0) == 2 ? 0 : kNotImplemented);
+            default: return send(kNotImplemented);
+        }
+    }
+    if (arguments < 4) return kInvalidUserBuffer;
+    if (!display.producer || read32(arg, 0) != display.producer) return send(invalid_object);
+    if (r.command == 1) {
+        if (arguments != 12) return kInvalidUserBuffer;
+        const auto type = read32(arg, 8), delta = read32(arg, 4);
+        if (type > 1 || (delta != 1 && delta != UINT32_MAX)) return send(invalid_object);
+        auto& count = display.references[type];
+        if ((delta == 1 && count == UINT32_MAX) || (delta != 1 && !count)) return send(kInvalidState);
+        count += delta;
+        return send(0);
+    }
+    if (!transaction) return send(kNotImplemented);
+    if (arguments < 12 || !valid_auto(r, page, r.command == 3, r.command == 3, 12) ||
+        !r.input.size || r.input.size > 0x1000 || r.output.size > 0x1000) return kInvalidUserBuffer;
+    const auto code = read32(arg, 4);
+    if (trace_) last_request_ += " transaction " + std::to_string(code);
+    const bool connect = code == 10;
+    if (!connect && code != 11) return send(kNotImplemented);
+    if (!display.references[1] || read32(arg, 8) != 0) return send(kInvalidState);
+    const auto* fields = producer_arguments(port.read(r.input.address, r.input.size), r.input.size, connect ? 12 : 4);
+    const size_t reply_bytes = connect ? 20 : 4;
+    if (!fields || r.output.size < 16 + reply_bytes) return kInvalidUserBuffer;
+    const bool valid = connect ? !display.connected && read32(fields, 0) == 0 &&
+        read32(fields, 4) == 2 && read32(fields, 8) <= 1 : display.connected && read32(fields, 0) == 2;
+    auto* output = output_buffer(port, r.output, r.output.size, page, size);
+    if (!output) return kInvalidUserBuffer;
+    std::fill_n(output, 16 + reply_bytes, uint8_t{0});
+    write32(output, 0, reply_bytes);
+    write32(output, 4, 16);
+    write32(output, 12, 16 + reply_bytes);
+    if (valid) {
+        display.connected = connect;
+        if (connect) {
+            connected_vi_producer_ = true;
+            write32(output, 16, kFrameWidthMax);
+            write32(output, 20, kFrameHeightMax);
+        }
+    } else {
+        write32(output, 16 + reply_bytes - 4, static_cast<uint32_t>(-22));
+    }
+    return send(0);
+}
+
 uint32_t IpcSession::send(uint64_t handle, uint8_t* page, size_t size, IpcPort& port) {
     auto* entry = lookup(handle);
-    if (!entry) return kInvalidHandle;
+    if (!entry) {
+        if (trace_ && page && size >= 8) {
+            Request rejected;
+            last_request_ += " / invalid session " + std::to_string(handle);
+            if (parse(page, size, rejected)) last_request_ += " command " + std::to_string(rejected.command);
+            if (last_request_.size() > 250) last_request_.erase(0, last_request_.size() - 250);
+        }
+        return kInvalidHandle;
+    }
     if (entry->endpoint == Endpoint::audio_event) return kInvalidHandle;
     if (entry->disconnected) return kernel_result(123);
+    if (entry->endpoint == Endpoint::vi_root || entry->endpoint == Endpoint::vi_app ||
+        entry->endpoint == Endpoint::vi_relay) return send_vi(*entry, page, size, port);
     if (entry->endpoint == Endpoint::fs) return send_fs(*entry, page, size, port);
     Request request;
     if (trace_) last_request_ = "HIPC endpoint " + std::to_string(static_cast<int>(entry->endpoint));
@@ -602,6 +794,7 @@ uint32_t IpcSession::send(uint64_t handle, uint8_t* page, size_t size, IpcPort& 
         if (entry->initialized) {
             if (name == kSetName) result = open(Endpoint::set, out_handle);
             else if (name == kAudoutName) result = open(Endpoint::audio_manager, out_handle);
+            else if (name == 0x753a6976) result = open(Endpoint::vi_root, out_handle); // vi:u
             else if (name == kFsName) result = open(Endpoint::fs, out_handle);
             else if (name == kTimeUser || name == kTimeMenu || name == kTimeSystem) {
                 result = open(Endpoint::time, out_handle);

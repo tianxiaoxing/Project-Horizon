@@ -25,13 +25,14 @@ public final class MainActivity extends Activity {
     private static final int PICK = 1;
     private static final int CAPACITY = 8;
     private static final int BYTE_CAPACITY = 32 * 1024 * 1024;
-    private static final String[] SAMPLE_ASSETS = { "save42.nro", "save7.nro", "horizon-frame.nro", NativeRuntime.LOADER_SAMPLE };
+    private final List<String> sampleAssets = new ArrayList<>(Arrays.asList("save42.nro", "save7.nro", "horizon-frame.nro", NativeRuntime.LOADER_SAMPLE, NativeRuntime.GRAPHICS_SAMPLE));
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
-    private final ArrayList<String> ids = new ArrayList<>();
+    private final ArrayList<CatalogProgram> choices = new ArrayList<>();
     private final Map<String, CatalogProgram> programs = new LinkedHashMap<>();
     private final Map<String, String> sampleLabels = new HashMap<>();
     private ArrayAdapter<String> labels;
     private Spinner selection;
+    private CheckBox softwareRenderer;
     private EditText save;
     private TextView log, nativeOutcome;
     private GuestSurface display;
@@ -60,7 +61,7 @@ public final class MainActivity extends Activity {
         scroll.addView(column);
         setContentView(scroll);
         TextView info = new TextView(this);
-        info.setText("Horizon Native Runtime\n受限解释器 · HNR 样本格式\n"
+        info.setText("Horizon Native Runtime\nHomebrew 程序库\n"
             + "样本存档、像素输出 · Android API " + Build.VERSION.SDK_INT
             + " · " + String.join(", ", Build.SUPPORTED_ABIS)
             + " · 页字节数 " + Os.sysconf(OsConstants._SC_PAGESIZE)
@@ -70,6 +71,20 @@ public final class MainActivity extends Activity {
         selection = new Spinner(this);
         selection.setAdapter(labels);
         column.addView(selection);
+        softwareRenderer = new CheckBox(this);
+        softwareRenderer.setText("此程序使用软件绘图");
+        softwareRenderer.setVisibility(View.GONE);
+        column.addView(softwareRenderer);
+        softwareRenderer.setOnClickListener(view -> getSharedPreferences("renderers", MODE_PRIVATE).edit()
+            .putBoolean(selected(), softwareRenderer.isChecked()).apply());
+        selection.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onNothingSelected(AdapterView<?> parent) { softwareRenderer.setVisibility(View.GONE); }
+            public void onItemSelected(AdapterView<?> parent, View row, int position, long itemId) {
+                CatalogProgram program = choices.get(position);
+                softwareRenderer.setVisibility(program.usesNroBackend() ? View.VISIBLE : View.GONE);
+                softwareRenderer.setChecked(getSharedPreferences("renderers", MODE_PRIVATE).getBoolean(program.id, false));
+            }
+        });
         pick = button(column, "导入 NRO", view -> pickDocument());
         samples = button(column, "添加内置样本", view -> submit(this::addSamples));
         run = button(column, "运行所选程序", view -> runSelected());
@@ -121,7 +136,8 @@ public final class MainActivity extends Activity {
         pick.setEnabled(!active);
         samples.setEnabled(!active);
         selection.setEnabled(!active);
-        boolean selected = !active && !ids.isEmpty();
+        softwareRenderer.setEnabled(!active);
+        boolean selected = !active && !choices.isEmpty();
         run.setEnabled(selected);
         nativeSample.setEnabled(!active);
         ipcSample.setEnabled(!active);
@@ -191,15 +207,16 @@ public final class MainActivity extends Activity {
         String label = sampleLabels.getOrDefault(program.id, program.id.substring(0, 16));
         runOnUiThread(() -> {
             if (closed) return;
-            ids.add(program.id);
+            choices.add(program);
             labels.add(label);
         });
     }
 
     private void restore() throws IOException {
-        for (String name : SAMPLE_ASSETS) {
+        if (Arrays.asList(getAssets().list("")).contains("display-journal.nro")) sampleAssets.add("display-journal.nro");
+        for (String name : sampleAssets) {
             try (InputStream input = getAssets().open(name)) {
-                sampleLabels.put(CatalogProgram.load(input).id, name);
+                sampleLabels.put(CatalogProgram.load(input).id, name.equals("display-journal.nro") ? "显示与存档手记" : name);
             }
         }
         File directory = path("programs", "unused").getParentFile();
@@ -238,7 +255,7 @@ public final class MainActivity extends Activity {
     }
 
     private void addSamples() throws IOException {
-        for (String name : SAMPLE_ASSETS) {
+        for (String name : sampleAssets) {
             try (InputStream input = getAssets().open(name)) { install(input); }
         }
     }
@@ -258,13 +275,14 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private String selected() { return ids.get(selection.getSelectedItemPosition()); }
+    private String selected() { return choices.get(selection.getSelectedItemPosition()).id; }
 
     private void runSelected() {
         graphicsPreview = false;
-        String id = selected();
-        CatalogProgram program = programs.get(id);
+        CatalogProgram program = choices.get(selection.getSelectedItemPosition());
+        String id = program.id;
         mediaPreview = program.usesNroBackend();
+        boolean software = getSharedPreferences("renderers", MODE_PRIVATE).getBoolean(id, false);
         resetInput();
         String session = UUID.randomUUID().toString();
         AtomicBoolean cancellation = new AtomicBoolean();
@@ -281,7 +299,7 @@ public final class MainActivity extends Activity {
             try {
                 if (program.usesNroBackend()) {
                     try (MediaPlayback playback = playback(session, cancellation)) {
-                        publishNativeResult(session, program.runImported(cancellation, playback, volumeRoot()), playback.status());
+                        publishNativeResult(session, program.runImported(cancellation, playback, volumeRoot(), software), playback.status());
                     }
                 } else {
                     int code = program.runFixture(cancellation, savePort(id, session),

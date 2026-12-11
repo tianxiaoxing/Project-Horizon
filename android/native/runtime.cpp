@@ -369,8 +369,8 @@ public:
         return true;
     }
 
-    bool read_volume(std::vector<uint8_t>& image) override { return session_ && session_->read_volume(image); }
-    bool commit_volume(const std::vector<uint8_t>& image) override { return session_ && session_->commit_volume(image); }
+    bool read_volume(uint64_t key, std::vector<uint8_t>& image) override { return session_ && session_->read_volume(key, image); }
+    bool commit_volume(uint64_t key, const std::vector<uint8_t>& image) override { return session_ && session_->commit_volume(key, image); }
 
     uint64_t audio_played_frames() override {
         return session_ ? std::min(audio_frames_, session_->audio_played_frames()) : 0;
@@ -1020,6 +1020,7 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
                                [&] { return port && port->stopped(); },
                                [&] { return exited; }, result.diagnostic};
         fault = run_compat_cpu(memory.cpu_regions(), execution);
+        if (fault != Fault::none && ipc.connected_vi_producer()) result.diagnostic += " / VI producer connected";
         if (fault != Fault::none || exited) return fault;
         return finish();
     }

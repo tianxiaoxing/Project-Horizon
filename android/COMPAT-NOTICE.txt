@@ -9,3 +9,8 @@ The matching source archive is hnr-android-homebrew-compat-source.zip. It
 contains the HNR sources, build scripts and the exact Unicorn release source.
 The build downloads its pinned source from
 https://github.com/unicorn-engine/unicorn/tree/2.1.4
+
+Display Journal uses the unmodified libnx v4.12.0 IPC headers and SVC assembly
+from commit 7644c9b26099aa2d2145bc72a21ee24190e92085. Its ISC notice is
+included as libnx-LICENSE.txt. The matching sources include the libnx archive.
+The APK also includes Kotlin stdlib; see kotlin-LICENSE.txt.

@@ -18,8 +18,8 @@ constexpr uint32_t fs_result(uint32_t description) { return (description << 9) |
 class VolumeStore {
 public:
     virtual ~VolumeStore() = default;
-    virtual bool read_volume(std::vector<uint8_t>&) { return false; }
-    virtual bool commit_volume(const std::vector<uint8_t>&) { return false; }
+    virtual bool read_volume(uint64_t, std::vector<uint8_t>&) { return false; }
+    virtual bool commit_volume(uint64_t, const std::vector<uint8_t>&) { return false; }
 };
 
 // A private guest namespace. Guest path strings are only keys in the snapshot.
@@ -33,6 +33,9 @@ public:
     struct DirectoryEntry { std::string name; bool directory; size_t size; };
     static bool valid_path(std::string_view path);
 
+    explicit Volume(uint64_t system_id = 0) : system_id_(system_id) {}
+    uint32_t create_system(VolumeStore& store, uint64_t capacity);
+    size_t capacity() const { return capacity_; }
     uint32_t mount(VolumeStore& store);
     uint32_t commit(VolumeStore& store);
     Node* find(std::string_view path);
@@ -41,12 +44,14 @@ public:
     uint32_t remove(std::string_view path, bool directory);
     uint32_t rename_file(std::string_view path, std::string_view dest);
     std::vector<DirectoryEntry> list(std::string_view path, uint32_t mode) const;
-    size_t free_space() const { return kFsDataLimit - data_size(); }
+    size_t free_space() const { return capacity_ - data_size(); }
     void modified(Node& file);
     void accessed(Node& file);
 
 private:
     using Entries = std::map<std::string, Node, std::less<>>;
+    uint64_t system_id_;
+    size_t capacity_ = kFsDataLimit;
     Entries entries_;
     Node root_{true, {}};
     bool mounted_ = false;

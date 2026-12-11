@@ -106,6 +106,9 @@ try {
             $text -notmatch 'PASS native-audout-auto\.nro: 48 kHz stereo PCM via bundled and imported runs / AudioTrack played 2400 frames before event' -or
             $text -notmatch 'PASS native-storage\.nro: committed, reloaded, isolated by digest and refused damaged state' -or
             $text -notmatch 'INSTRUMENTATION_CODE: -1') { throw 'Android JNI integration verification failed' }
+        if ($CompatibilityApk -and !$text.Contains('PASS display-journal.nro: libnx CMIF, Default 192x108, committed visits 1 and 2')) {
+            throw 'Display Journal failed its two-run save check'
+        }
         if ($CompatibilityApk -and $text -notmatch 'Upstream nx-hbmenu v3\.6\.1 compatibility (exit|stopped)') {
             throw 'The unchanged upstream NRO did not reach the APK compatibility backend'
         }

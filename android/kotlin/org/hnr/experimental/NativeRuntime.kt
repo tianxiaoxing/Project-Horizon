@@ -79,12 +79,13 @@ object NativeRuntime {
     @JvmOverloads
     @Throws(RuntimeCore.Fault::class)
     fun runImported(
-        image: ByteArray, cancelled: AtomicBoolean, media: MediaSink? = null, volumeRoot: File? = null
-    ): Result = execute(image, cancelled, allowNative = false, media = media, volumeRoot = volumeRoot)
+        image: ByteArray, cancelled: AtomicBoolean, media: MediaSink? = null, volumeRoot: File? = null,
+        software: Boolean = false
+    ): Result = execute(image, cancelled, allowNative = false, media = media, volumeRoot = volumeRoot, software = software)
 
     private fun execute(
         image: ByteArray, cancelled: AtomicBoolean, allowNative: Boolean, buttons: Int = 0,
-        media: MediaSink? = null, volumeRoot: File? = null
+        media: MediaSink? = null, volumeRoot: File? = null, software: Boolean = false
     ): Result {
         if (!available) throw RuntimeCore.Fault("NATIVE_LIBRARY_UNAVAILABLE")
         if (cancelled.get()) throw RuntimeCore.Fault("STOPPED")
@@ -93,10 +94,10 @@ object NativeRuntime {
         val volume = volumeRoot?.let { ProgramVolume(it, VolumeIdentity(RuntimeCore.imageId(image))) }
         val signals = Signals(cancelled, buttons, media, volume)
         val result = if (volume == null) {
-            runNro(image, debug, frame, allowNative, signals, media != null)
+            runNro(image, debug, frame, allowNative, signals, media != null, software)
         } else synchronized(volumeLock) {
             if (cancelled.get()) throw RuntimeCore.Fault("STOPPED")
-            runNro(image, debug, frame, allowNative, signals, media != null)
+            runNro(image, debug, frame, allowNative, signals, media != null, software)
         }
         if (result < 0) {
             val end = debug.indexOf(0).let { if (it < 0) debug.size else it }
@@ -157,17 +158,21 @@ object NativeRuntime {
         fun fileName(): String = stableApplicationId?.let { "app-$it.hnv" } ?: "$contentDigest.hnv"
     }
 
-    private class ProgramVolume(private val directory: File, identity: VolumeIdentity) {
-        private val snapshot = AtomicFile(File(directory, identity.fileName()))
+    private class ProgramVolume(private val directory: File, private val identity: VolumeIdentity) {
+        private fun file(key: Long): File {
+            if (key == 0L) return File(directory, identity.fileName())
+            return File(File(directory, identity.fileName() + ".system"), java.lang.Long.toHexString(key) + ".hnv")
+        }
 
-        fun read(): ByteArray? {
+        fun read(key: Long): ByteArray? {
+            val snapshot = AtomicFile(file(key))
             try {
                 snapshot.openRead().use { input ->
                     val output = ByteArrayOutputStream()
                     val chunk = ByteArray(4096)
                     while (true) {
                         val count = input.read(chunk)
-                        if (count == -1) return output.toByteArray()
+                        if (count == -1) return if (output.size() == 0) null else output.toByteArray()
                         if (count == 0 || output.size() > VOLUME_LIMIT - count) return null
                         output.write(chunk, 0, count)
                     }
@@ -179,8 +184,15 @@ object NativeRuntime {
             }
         }
 
-        fun commit(data: ByteArray): Boolean {
-            if (data.size > VOLUME_LIMIT || (!directory.isDirectory && !directory.mkdirs())) return false
+        fun commit(key: Long, data: ByteArray): Boolean {
+            val target = file(key)
+            val parent = target.parentFile ?: return false
+            if (data.size > VOLUME_LIMIT || (!parent.isDirectory && !parent.mkdirs())) return false
+            if (key != 0L && !target.exists()) {
+                val slots = parent.list { _, name -> name.endsWith(".hnv") } ?: return false
+                if (slots.size >= 8) return false
+            }
+            val snapshot = AtomicFile(target)
             val output = try { snapshot.startWrite() } catch (_: IOException) { return false }
             try {
                 output.write(data)
@@ -190,7 +202,7 @@ object NativeRuntime {
                 snapshot.failWrite(output)
                 return false
             }
-            return read()?.contentEquals(data) == true
+            return read(key)?.contentEquals(data) == true
         }
     }
 
@@ -207,8 +219,8 @@ object NativeRuntime {
         fun onAudio(samples: ShortArray, rate: Int, channels: Int): Boolean = media?.onAudio(samples, rate, channels) ?: false
 
         fun playedFrames(): Long = media?.playedFrames() ?: 0
-        fun readVolume(): ByteArray? = volume?.read()
-        fun commitVolume(data: ByteArray): Boolean = !stopped() && volume?.commit(data) == true
+        fun readVolume(key: Long): ByteArray? = volume?.read(key)
+        fun commitVolume(key: Long, data: ByteArray): Boolean = !stopped() && volume?.commit(key, data) == true
 
         fun pace(nanos: Long) {
             val end = System.nanoTime() + nanos
@@ -228,7 +240,7 @@ object NativeRuntime {
     }
 
     @JvmStatic private external fun runNro(
-        image: ByteArray, debug: ByteArray, frame: IntArray, allowNative: Boolean, signals: Signals, streamed: Boolean
+        image: ByteArray, debug: ByteArray, frame: IntArray, allowNative: Boolean, signals: Signals, streamed: Boolean, software: Boolean
     ): Long
     @JvmStatic private external fun inspectNro(image: ByteArray): Int
     @JvmStatic private external fun faultName(fault: Int): String

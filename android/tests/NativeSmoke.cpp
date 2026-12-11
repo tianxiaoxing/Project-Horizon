@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "runtime.hpp"
+#include <map>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
@@ -81,10 +82,11 @@ struct StorageProbe final : hnr::SessionPort {
     bool audio(const hnr::PcmBlock&, unsigned, unsigned) override { return false; }
     uint64_t audio_played_frames() override { return 0; }
     void pace(uint64_t) override {}
-    bool read_volume(std::vector<uint8_t>& image) override { image = disk; return true; }
-    bool commit_volume(const std::vector<uint8_t>& image) override {
+    std::map<uint64_t, std::vector<uint8_t>> system;
+    bool read_volume(uint64_t key, std::vector<uint8_t>& image) override { image = key ? system[key] : disk; return true; }
+    bool commit_volume(uint64_t key, const std::vector<uint8_t>& image) override {
         if (!writable) return false;
-        disk = image;
+        (key ? system[key] : disk) = image;
         ++commits;
         return true;
     }

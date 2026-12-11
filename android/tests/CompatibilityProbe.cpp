@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "runtime.hpp"
+#include <map>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -12,8 +13,9 @@ struct ProbePort final : hnr::SessionPort {
     bool audio(const hnr::PcmBlock&, unsigned, unsigned) override { return false; }
     uint64_t audio_played_frames() override { return 0; }
     void pace(uint64_t) override {}
-    bool read_volume(std::vector<uint8_t>& image) override { image = volume; return true; }
-    bool commit_volume(const std::vector<uint8_t>& image) override { volume = image; return true; }
+    std::map<uint64_t, std::vector<uint8_t>> system;
+    bool read_volume(uint64_t key, std::vector<uint8_t>& image) override { image = key ? system[key] : volume; return true; }
+    bool commit_volume(uint64_t key, const std::vector<uint8_t>& image) override { (key ? system[key] : volume) = image; return true; }
 };
 
 int main(int argc, char** argv) {

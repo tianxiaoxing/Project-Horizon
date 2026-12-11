@@ -8,6 +8,7 @@ namespace hnr {
 namespace {
 constexpr uint32_t kLegacyVolumeMagic = 0x31464e48; // HNF1
 constexpr uint32_t kVolumeMagic = 0x32464e48; // HNF2
+constexpr uint32_t kSystemVolumeMagic = 0x31534e48; // HNS1: capacity followed by the HNF2 filesystem.
 constexpr size_t kLegacyEntryHeader = 12;
 constexpr size_t kEntryHeader = 36;
 constexpr uint32_t kStorageError = fs_result(5305);
@@ -106,11 +107,34 @@ bool Volume::decode(const std::vector<uint8_t>& image, Entries& entries) {
     return true;
 }
 
+uint32_t Volume::create_system(VolumeStore& store, uint64_t capacity) {
+    if (!system_id_ || capacity == 0 || capacity > kFsDataLimit) return fs_result(6001);
+    std::vector<uint8_t> existing;
+    if (!store.read_volume(system_id_, existing)) return kStorageError;
+    if (!existing.empty()) return fs_result(2);
+    capacity_ = static_cast<size_t>(capacity);
+    dirty_ = true;
+    const auto result = commit(store);
+    mounted_ = result == 0;
+    return result;
+}
+
 uint32_t Volume::mount(VolumeStore& store) {
     if (mounted_) return 0;
     std::vector<uint8_t> image;
     Entries loaded;
-    if (!store.read_volume(image) || !decode(image, loaded)) return kStorageError;
+    if (!store.read_volume(system_id_, image)) return kStorageError;
+    if (system_id_) {
+        if (image.empty()) return fs_result(1);
+        if (image.size() < 16 || read_word(image.data()) != kSystemVolumeMagic) return kStorageError;
+        capacity_ = read_word(image.data() + 4);
+        if (!capacity_ || capacity_ > kFsDataLimit) return kStorageError;
+        image.erase(image.begin(), image.begin() + 8);
+    }
+    if (!decode(image, loaded)) return kStorageError;
+    size_t used = 0;
+    for (const auto& item : loaded) used += item.second.data.size();
+    if (used > capacity_) return kStorageError;
     entries_ = std::move(loaded);
     mounted_ = true;
     return 0;
@@ -119,6 +143,10 @@ uint32_t Volume::mount(VolumeStore& store) {
 uint32_t Volume::commit(VolumeStore& store) {
     if (!dirty_) return 0;
     std::vector<uint8_t> image;
+    if (system_id_) {
+        append_word(image, kSystemVolumeMagic);
+        append_word(image, static_cast<uint32_t>(capacity_));
+    }
     append_word(image, kVolumeMagic);
     append_word(image, static_cast<uint32_t>(entries_.size()));
     for (const auto& item : entries_) {
@@ -131,7 +159,7 @@ uint32_t Volume::commit(VolumeStore& store) {
         image.insert(image.end(), item.first.begin(), item.first.end());
         image.insert(image.end(), item.second.data.begin(), item.second.data.end());
     }
-    if (!store.commit_volume(image)) return kStorageError;
+    if (!store.commit_volume(system_id_, image)) return kStorageError;
     dirty_ = false;
     return 0;
 }

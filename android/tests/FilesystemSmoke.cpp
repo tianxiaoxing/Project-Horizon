@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "hipc.hpp"
+#include <map>
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -34,8 +35,9 @@ struct Port final : hnr::IpcPort {
     }
     bool audio(const hnr::PcmBlock&, unsigned, unsigned, uint64_t&) override { return false; }
     uint64_t audio_played_frames() override { return 0; }
-    bool read_volume(std::vector<uint8_t>& image) override { image = persisted; return true; }
-    bool commit_volume(const std::vector<uint8_t>& image) override { persisted = image; return true; }
+    std::map<uint64_t, std::vector<uint8_t>> system;
+    bool read_volume(uint64_t key, std::vector<uint8_t>& image) override { image = key ? system[key] : persisted; return true; }
+    bool commit_volume(uint64_t key, const std::vector<uint8_t>& image) override { (key ? system[key] : persisted) = image; return true; }
 
     void path(size_t at, std::string_view value) {
         auto* data = memory.data() + at;
@@ -140,6 +142,42 @@ int main() {
     Port port;
     Client client(port);
     CHECK(client.setup());
+    const auto sd = client.mount;
+    const auto system_id = uint64_t{0x80000000484e5201};
+    const auto open_save = [&](Client& c, uint64_t id) {
+        c.message(4, 52, 72, c.root);
+        put(c.tls.data(), c.args + 32, id, 8);
+        return c.send(c.fs, true);
+    };
+    CHECK(open_save(client, system_id) == hnr::fs_result(1));
+    client.message(4, 23, 128, client.root);
+    put(client.tls.data(), client.args + 24, system_id, 8);
+    put(client.tls.data(), client.args + 64, 64, 8);
+    put(client.tls.data(), client.args + 80, 0x4000, 8);
+    const auto create_request = client.tls;
+    CHECK(client.send(client.fs, true) == 0);
+    client.tls = create_request;
+    CHECK(client.send(client.fs, true) == hnr::fs_result(2));
+    CHECK(open_save(client, system_id) == 0);
+    client.mount = client.value(4);
+    port.path(kPath, "/");
+    CHECK(client.call(12) == 0 && client.value() == 64);
+    port.path(kPath, "/private");
+    client.message(4, 0, 16, client.mount, 1);
+    put(client.tls.data(), client.args + 8, 65, 8);
+    CHECK(client.send(client.fs, true) == hnr::fs_result(39));
+    CHECK(client.call(2) == 0 && client.call(10, 0, 0) == 0);
+    client.mount = sd;
+    CHECK(client.call(7) == hnr::fs_result(1));
+    Client second(port);
+    CHECK(second.setup() && open_save(second, system_id) == 0);
+    second.mount = second.value(4);
+    CHECK(second.call(7) == 0 && second.value(4) == 0);
+    CHECK(open_save(second, system_id + 1) == hnr::fs_result(1));
+    auto& named_image = port.system.at(system_id);
+    named_image[0] = 0;
+    Client damaged(port);
+    CHECK(damaged.setup() && open_save(damaged, system_id) == hnr::fs_result(5305));
     port.path(kPath, "/old");
     CHECK(client.call(14) == 0 && client.tls[72] == 0);
     CHECK(client.call(8, 4, 1, 1) == 0);
@@ -176,6 +214,18 @@ int main() {
     CHECK(client.close(dir) == 0);
     CHECK(client.call(11) == 0 && client.value() == hnr::kFsDataLimit - 3);
     CHECK(client.call(12) == 0 && client.value() == hnr::kFsDataLimit);
+
+    // Quotas bound simultaneous objects, not the number of opens since launch.
+    for (unsigned i = 0; i < 64; ++i) {
+        port.path(kPath, "/new");
+        CHECK(client.call(8, 4, 1, 1) == 0);
+        auto current = static_cast<uint32_t>(client.value(4));
+        CHECK(current != file && client.close(file) == hnr::kernel_result(114));
+        CHECK(client.close(current) == 0);
+        uint64_t session = 0;
+        CHECK(client.ipc.connect("sm:", session) == 0);
+        CHECK(client.ipc.close(session) == 0 && client.ipc.close(session) == hnr::kernel_result(114));
+    }
 
     port.path(kPath, "/new");
     CHECK(client.call(1) == 0 && client.call(7) == hnr::fs_result(1));

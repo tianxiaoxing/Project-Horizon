@@ -43,6 +43,10 @@ Run $java @('-cp',$testClasses,'org.hnr.experimental.CoreTest',"$assets/exit42.n
 Run $java @('-cp',$testClasses,'org.hnr.experimental.MemoryTest',"$assets/exit42.nro","$assets/save42.nro","$assets/save7.nro")
 & (Join-Path $PSScriptRoot 'Build-Native.ps1') -BuildDir $build -Compatibility:$Compatibility
 if ($Compatibility) {
+    Copy-Item -LiteralPath "$root/work/native-toolchain/kotlinc/license/LICENSE.txt" -Destination "$assets/kotlin-LICENSE.txt"
+    Copy-Item -LiteralPath "$root/work/native-toolchain/kotlinc/license/NOTICE.txt" -Destination "$assets/kotlin-NOTICE.txt"
+    Copy-Item -LiteralPath "$root/work/native-toolchain/android-ndk-r28c/NOTICE" -Destination "$assets/ndk-NOTICE.txt"
+    & "$PSScriptRoot/Build-DisplayJournal.ps1" -BuildDir $build
     Copy-Item -LiteralPath "$root/work/homebrew-upstream/unicorn-2.1.4/COPYING" -Destination "$assets/unicorn-COPYING.txt"
     Copy-Item -LiteralPath "$PSScriptRoot/COMPAT-NOTICE.txt" -Destination $assets
 }
@@ -65,8 +69,8 @@ $manifest = [xml](Get-Content (Join-Path $PSScriptRoot 'AndroidManifest.xml') -R
 $manifest.DocumentElement.SetAttribute('package', 'org.hnr.experimental')
 if ($Compatibility) {
     $androidNs = 'http://schemas.android.com/apk/res/android'
-    $manifest.DocumentElement.SetAttribute('versionCode', $androidNs, '16')
-    $manifest.DocumentElement.SetAttribute('versionName', $androidNs, '0.15-homebrew-compat')
+    $manifest.DocumentElement.SetAttribute('versionCode', $androidNs, '17')
+    $manifest.DocumentElement.SetAttribute('versionName', $androidNs, '0.16-homebrew-compat')
 }
 $manifest.Save("$build/AndroidManifest.xml")
 Run "$bt/aapt2.exe" @('link','-o',"$build/unsigned.apk",'-I',$jar,'--manifest',"$build/AndroidManifest.xml",'-A',$assets)
@@ -77,6 +81,7 @@ Run "$bt/zipalign.exe" @('-f','-P','16','4',"$build/unsigned.apk","$build/aligne
 $key = "$root/work/android-build/hnr-debug.p12"
 New-Item -ItemType Directory -Force (Split-Path $key -Parent) | Out-Null
 if (!(Test-Path $key)) {
+    if ($Compatibility) { throw 'Restore the original HNR signing key to build an in-place compatibility upgrade.' }
     Run "$env:JAVA_HOME/bin/keytool.exe" @('-genkeypair','-storetype','PKCS12','-keystore',$key,'-storepass','android','-keypass','android','-alias','hnr-local-debug','-dname','CN=HNR Local Debug','-keyalg','RSA','-keysize','2048','-validity','10000')
 }
 $signer = "$bt/lib/apksigner.jar"

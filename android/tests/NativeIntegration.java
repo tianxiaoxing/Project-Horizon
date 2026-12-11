@@ -30,6 +30,7 @@ public final class NativeIntegration extends Instrumentation {
             String boot = check(NativeRuntime.BOOT_SAMPLE, "HNR Homebrew loader");
             String bootImported = checkImport(NativeRuntime.BOOT_SAMPLE, "HNR Homebrew loader");
             String storage = checkStorage();
+            String journal = checkDisplayJournal();
             String upstream = checkUpstream();
             if (!upstream.isEmpty()) {
                 String repeated = checkUpstream();
@@ -41,7 +42,7 @@ public final class NativeIntegration extends Instrumentation {
             String audout = checkAudout(NativeRuntime.AUDOUT_SAMPLE, "HNR audout PCM released", false);
             String audioEvents = checkAudout(NativeRuntime.AUDOUT_AUTO_SAMPLE, "HNR audout AutoSelect played", true);
             output.putString("stream", "\n" + String.join("\n", debug, ipc, tls, loader, imported, boot, bootImported,
-                graphics, media, audout, audioEvents, storage, upstream) + "\n");
+                graphics, media, audout, audioEvents, storage, journal, upstream) + "\n");
             finish(Activity.RESULT_OK, output);
         } catch (Throwable error) {
             output.putString("stream", "\n" + error + "\n");
@@ -169,7 +170,30 @@ public final class NativeIntegration extends Instrumentation {
                 renderer = frame.renderer;
             }
         }
+        try (InputStream input = getTargetContext().getAssets().open(NativeRuntime.GRAPHICS_SAMPLE)) {
+            NativeRuntime.Frame software = CatalogProgram.load(input)
+                .runImported(new AtomicBoolean(), null, null, true).frame;
+            if (software == null || !"Software".equals(software.renderer) ||
+                software.pixels[20 * software.width + 28] != 0xffffb45f) {
+                throw new AssertionError("Per-program software renderer lost the guest frame");
+            }
+        }
         return "PASS native-graphics.nro: " + renderer + " 96x54 bitmap and input-dependent pixels";
+    }
+
+    private String checkDisplayJournal() throws Exception {
+        if (!java.util.Arrays.asList(getTargetContext().getAssets().list("")).contains("display-journal.nro")) return "";
+        File volume = new File(getTargetContext().getCacheDir(), "display-journal-" + UUID.randomUUID());
+        for (int visit = 1; visit <= 2; ++visit) {
+            try (InputStream image = getTargetContext().getAssets().open("display-journal.nro")) {
+                NativeRuntime.Result result = CatalogProgram.load(image).runImported(new AtomicBoolean(), null, volume);
+                if (!result.compatibilityMode || result.code != 0 ||
+                    !("Display 192x108 / visit " + visit).equals(result.debugOutput)) {
+                    throw new AssertionError("Display Journal: " + result.code + " / " + result.debugOutput);
+                }
+            }
+        }
+        return "PASS display-journal.nro: libnx CMIF, Default 192x108, committed visits 1 and 2";
     }
 
     private String checkUpstream() throws Exception {
@@ -185,7 +209,7 @@ public final class NativeIntegration extends Instrumentation {
             return "Upstream nx-hbmenu v3.6.1 compatibility exit " + result.code;
         } catch (RuntimeCore.Fault fault) {
             final String detail = fault.getMessage();
-            if (detail == null || (!detail.contains("AArch64 SVC") && !detail.contains("guest PC"))) throw fault;
+            if (detail == null || !detail.contains("VI producer connected")) throw fault;
             return "Upstream nx-hbmenu v3.6.1 compatibility stopped / " + detail;
         }
     }
