@@ -57,5 +57,5 @@
     <string name="horizon_component_build_queued">Lab 构建已排队，可在 Dev Harness 查看进度。</string>
     <string name="horizon_component_build_setup">请在 Dev Harness 准备构建工具及与安装包匹配的 Horizon 源码。</string>
     <string name="horizon_pc_update_found">PC 运行环境有新版，可在 Horizon 更新页查看。</string>
-    <string name="horizon_ime_upstream">已接入 DroidDeck 0.8.0085 的原生移植目录、着色器预编译、Steam 攻略、Winlator 布局、设置搜索历史、拼音与桌面快捷方式修复</string>
+    <string name="horizon_ime_upstream">已接入 DroidDeck 0.8.0085 的 Steam 会话快照、NPU 辅助插帧、ZeroFG、功耗调节、原生移植目录、着色器预编译、Steam 攻略、Winlator 布局、设置搜索历史、拼音与桌面快捷方式修复</string>
 </resources>

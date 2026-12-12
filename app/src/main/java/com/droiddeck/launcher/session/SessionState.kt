@@ -7,6 +7,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 object SessionState {
+    /** The session is being saved to storage (SessionSnapshots). */
+    var savingSnapshot by mutableStateOf(false)
+    /** How far the save has got, 0..1, and whether it finished (until the session it ended is gone). */
+    var snapshotProgress by mutableStateOf(0f)
+    var snapshotSealed by mutableStateOf(false)
+    /** Saves to storage that have finished, and why the last one failed (null when it worked). */
+    var snapshotSaves by mutableIntStateOf(0)
+    @Volatile var snapshotFailure: String? = null
+    /** The running session can be saved to storage: it started with snapshots on, or from a snapshot. */
+    var snapshotsOn by mutableStateOf(false)
+
     @Volatile
     var phase = SessionPhase.IDLE
 

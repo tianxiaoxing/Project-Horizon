@@ -3580,6 +3580,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         install(release)
     }
 
+    internal fun restoreSnapshot(id: String): Boolean {
+        if (SessionState.running || SessionState.savingSnapshot) return false
+        return startSession(Intent(this, SessionActivity::class.java)
+            .putExtra(SessionService.EXTRA_SNAPSHOT_SLOT, id), steamSession = true)
+    }
+
     private fun startSession(intent: Intent, steamSession: Boolean = false, queueIfBlocked: Boolean = false): Boolean {
         if (org.projecthorizon.runtime.PcRuntimeCheck.running()) {
             android.widget.Toast.makeText(this, R.string.horizon_pc_busy, android.widget.Toast.LENGTH_SHORT).show()

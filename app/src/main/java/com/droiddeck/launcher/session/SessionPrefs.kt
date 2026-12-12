@@ -61,6 +61,8 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("shaderPrepManual", on).apply()
     }
 
+    fun sessionSnapshots(context: Context) = prefs(context).getBoolean("sessionSnapshots", false)
+    fun setSessionSnapshots(context: Context, on: Boolean) = prefs(context).edit().putBoolean("sessionSnapshots", on).apply()
 
     private fun prefs(context: Context) = context.getSharedPreferences("session", Context.MODE_PRIVATE)
 

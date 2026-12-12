@@ -139,6 +139,7 @@ internal fun DesktopPage(s: FrontEndState, a: FrontEndActions, modifier: Modifie
             ))
         }
         PcRuntimeSection(s, a)
+        HorizonSnapshotSection(s)
         HorizonShaders(s)
         HorizonWorkspaceSection(stringResource(R.string.horizon_workspace_desktop_apps)) {
             Actions {

@@ -10,6 +10,15 @@ add_subdirectory(adrenotools)
 
 add_subdirectory(thirdparty/dxbc)
 
+include(FetchContent)
+set(ZEROFG_VULKAN_HEADERS_DIR "${CMAKE_SYSROOT}/usr/include" CACHE PATH "" FORCE)
+set(ZEROFG_PREBUILT_SHADERS ON CACHE STRING "" FORCE)
+FetchContent_Declare(zerofg
+    URL "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/zerofg/ZeroFG-1e4b887c.tar.gz"
+    URL_HASH SHA256=a7431054a0e3d9333b984c805c7008fcfe2d5bf156404b5cd5d542498f990f2a
+)
+FetchContent_MakeAvailable(zerofg)
+
 set(DDFG_UPSTREAM "v0.3.0")
 set(DDFG_CHAIN_SRC
         framegen/ddfg/framegen.cpp

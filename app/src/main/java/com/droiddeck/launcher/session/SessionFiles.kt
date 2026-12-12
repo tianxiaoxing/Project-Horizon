@@ -113,6 +113,10 @@ object SessionFiles {
         GameEnvironmentStore.publish(context)
         WinComponents.publish(context)
         val files = arrayOf(
+            "usr/local/bin/ddsnap" to "usr/local/bin/ddsnap",
+            "usr/local/bin/ddwlrelay" to "usr/local/bin/ddwlrelay",
+            "usr/local/lib/droiddeck-snapshot/libvkshim.so" to "usr/local/lib/droiddeck-snapshot/libvkshim.so",
+            "usr/local/lib/droiddeck-snapshot/vkshim_icd.json" to "usr/local/lib/droiddeck-snapshot/vkshim_icd.json",
             "usr/local/bin/droiddeck-fossilize-replay" to "usr/local/bin/droiddeck-fossilize-replay",
             "usr/local/share/doc/droiddeck-fossilize/LICENSE" to "usr/local/share/doc/droiddeck-fossilize/LICENSE",
             "usr/local/share/doc/droiddeck-fossilize/LICENSE.miniz" to "usr/local/share/doc/droiddeck-fossilize/LICENSE.miniz",

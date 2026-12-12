@@ -123,11 +123,17 @@ object ComponentsManager {
         }
     }
 
+    // Both files live in the same directory. File.renameTo on Windows cannot replace an existing state.
+    private fun publishState(staged: File, target: File) {
+        java.nio.file.Files.move(staged.toPath(), target.toPath(),
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    }
+
     private fun writeStateFile(file: File, text: String) {
         val tmp = File(file.parentFile, file.name + ".tmp")
         try {
             writeSynced(tmp, text)
-            check(tmp.renameTo(file)) { "Could not save component selections: ${file.name}" }
+            publishState(tmp, file)
         } finally {
             tmp.delete()
         }
@@ -167,7 +173,7 @@ object ComponentsManager {
                 .put("state", state)
                 .put("launchSha256", Hashes.sha256(tmp))
                 .toString())
-            check(tmp.renameTo(File(dir, "desired.tsv"))) { "Could not publish component selections" }
+            publishState(tmp, File(dir, "desired.tsv"))
             writeStateFile(stateFile(context), state.toString(2))
             check(pendingStateFile(context).delete()) { "Could not finish saving component selections" }
         } finally {

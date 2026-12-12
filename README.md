@@ -11,17 +11,32 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 
 ## Android 下载与更新
 
-**[3.2.0.26 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.26)** 适合日常使用。想体验新功能，请选择 **[3.2.0.28 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.28-preview)**。
+**[3.2.0.26 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.26)** 适合日常使用。想体验新功能，请选择 **[3.2.0.29 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.29-preview)**。
 
 已安装用户从「更多 → 更新」选择稳定版或预览版并检查更新。首次安装可在对应发布页的 Assets 中下载 ARM64 APK。最低 Android 8.0，主要测试设备为骁龙平台。预览版版本号更高，不能直接覆盖降级到正式版，请勿为降级卸载应用。
 
 | 版本与下载 | 本版主要变化 |
 | --- | --- |
+| [3.2.0.29 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.29-preview) | Steam 会话快照、骁龙 NPU 辅助插帧、ZeroFG 和默认只读的功耗面板。 |
 | [3.2.0.28 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.28-preview) | nx2Arm Edge、原生移植目录、Steam 攻略与着色器预编译、Winlator 手柄布局和设置搜索历史。 |
 | [3.2.0.27 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.27-preview) | 手机横屏布局、游戏详情快捷操作、nx2Arm 基础环境升级、Steam 拼音与快捷方式。 |
 | [3.2.0.26 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.26) | Switch 双运行环境、上游组件中心和 Steam 系统按键修复。与原 3.2.0.26 预览包相同。 |
 
+**使用快照前请先在游戏中存档。** 保存会结束 Steam 会话，至少预留 3 GiB。快照仅限同一构建。NPU 需要兼容的骁龙 DSP 和已安装的 Lossless Scaling，调频需要设备支持和用户授权。上述功能仍需真机验证。详见[更新指南](docs/horizon-updates.md)。
+
 ## 更新记录
+
+### 3.2.0.29 预览版
+
+相较 3.2.0.28，这一版将三项会话功能接入 Horizon 现有界面，无需另装 DroidDeck。
+
+- **Steam 整机会话快照**。在 PC 运行环境页启用，重新启动 Steam 后，从侧栏「会话」选择「保存并退出」。回到 PC 页可按时间和大小选择恢复或删除。只保存 Horizon 内的 Steam 和游戏进程，要求同一构建、原生用户空间和兼容的直连 Vulkan 驱动。
+- **插帧**。新增内置 ZeroFG。选择 LSFG 后，可在支持的骁龙设备上启用 NPU 辅助运动估计，按游戏保存设置。LSFG 需要自行安装兼容的 Lossless Scaling，NPU 模式会增加一帧延迟。
+- **功耗调节**。会话侧栏新增温度、频率和电池读数。默认仅监测，支持的设备在主动授权 Root 并开启后，可设置目标帧率、频率上限和熄屏节能。退出会话时尝试还原原值。
+
+**快照仍在试验阶段。** 请先在游戏内存档，至少预留 3 GiB 可用空间，实际占用可能更大。保存失败也可能结束会话，恢复后原快照失效。快照含进程内存和登录状态，请勿分享。更新前先恢复并存档。
+
+本地回归测试通过 259 项，Windows 符号链接用例跳过 1 项。快照恢复、DSP 性能和设备调频还需真机验证。
 
 ### 3.2.0.28 预览版
 
@@ -31,6 +46,8 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 - **Steam 游戏详情**。可查看攻略、ProtonDB 兼容性资料和本地游玩时长。PC 运行环境页新增着色器预编译，可手动准备或选择空闲时自动处理，需要兼容驱动和可用的管线记录。
 - **手柄布局**。支持导入 Winlator 的 `.icp` 文件，也能先预览社区方案再选用。设置页增加可清空的搜索历史。
 - **nx2Arm Edge**。转换任务可以选择基础版或 Edge。同一游戏的不同构建可以分别启动，遇到兼容问题可继续使用基础版。
+
+本次补发的是原始 Android 安装包。对应标签的源码依据保留的构建输入和版本差异整理，未验证逐字节复现。请在下方下载 APK，源码压缩包不能直接安装。
 
 ### 3.2.0.27 预览版
 

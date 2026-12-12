@@ -10,7 +10,11 @@ class SessionDrawerPageTest {
         assertEquals(SessionDrawerPage.DISPLAY, pages.step(SessionDrawerPage.CONTROLLER, 1))
         assertEquals(SessionDrawerPage.VR, pages.step(SessionDrawerPage.CONTROLLER, -1))
         assertEquals(SessionDrawerPage.HUD, pages.step(SessionDrawerPage.DISPLAY, 1))
-        assertEquals(SessionDrawerPage.EFFECTS, pages.step(SessionDrawerPage.HUD, 1))
+        assertEquals(SessionDrawerPage.POWER, pages.step(SessionDrawerPage.HUD, 1))
+        assertEquals(SessionDrawerPage.EFFECTS, pages.step(SessionDrawerPage.POWER, 1))
+        assertEquals(SessionDrawerPage.HUD, pages.step(SessionDrawerPage.POWER, -1))
+        assertTrue(DrawerPages.hideable(SessionDrawerPage.POWER))
+        assertEquals(SessionDrawerPage.EFFECTS, (pages - SessionDrawerPage.POWER).step(SessionDrawerPage.HUD, 1))
         assertEquals(SessionDrawerPage.GAMES, pages.step(SessionDrawerPage.EFFECTS, 1))
         assertEquals(SessionDrawerPage.SESSION, pages.step(SessionDrawerPage.GAMES, 1))
     }

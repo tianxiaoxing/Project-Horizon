@@ -1,4 +1,4 @@
-"""Extract Horizon Steam assets from the official DroidDeck APK."""
+"""Extract Steam Pinyin, Fossilize, session snapshots and LSFG NPU assets from the official DroidDeck APK."""
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -35,11 +35,20 @@ def stage(apk, output):
         for license_file in ("LICENSE", "LICENSE.miniz", "LICENSE.rapidjson", "LICENSE.volk"):
             name = "usr/local/share/doc/droiddeck-fossilize/" + license_file
             data[name] = z.read("assets/linuxfs/" + name)
+        for name in (
+            "usr/local/bin/ddsnap", "usr/local/bin/ddwlrelay",
+            "usr/local/lib/droiddeck-snapshot/libvkshim.so", "usr/local/lib/droiddeck-snapshot/vkshim_icd.json",
+            "libddnatv-hook.so", "libddsession.so", "x86_64/libddsession.so", "i386/libddsession.so",
+        ):
+            data[name] = z.read("assets/linuxfs/" + name)
+        dsp = output.parent / "lsfg-npu/libthorflow_skel.so"
+        dsp.parent.mkdir(parents=True, exist_ok=True)
+        dsp.write_bytes(z.read("assets/lsfg-npu/libthorflow_skel.so"))
         for name, raw in data.items():
             p = output / name
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(raw)
-        print("Verified and staged", len(data), "DroidDeck Steam assets")
+        print("Verified and staged", len(data), "DroidDeck runtime assets and LSFG DSP")
 
 
 if __name__ == "__main__":

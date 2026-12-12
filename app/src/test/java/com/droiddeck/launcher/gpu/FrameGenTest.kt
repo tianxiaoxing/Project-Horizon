@@ -48,6 +48,21 @@ class FrameGenTest {
         assertEquals(FrameGen.Mode(FrameGen.ENGINE_DDFG, 2), FrameGen.mode(context))
     }
 
+    @Test fun npuSelectionStaysWithLsfgAndClearsWithTheOverride() {
+        val global = FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 3)
+        val lsfg = FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 90, npu = true)
+        FrameGen.set(context, global)
+        FrameGen.setForGame(context, "123", lsfg)
+        assertEquals(lsfg, FrameGen.mode(context, "123"))
+        assertEquals(global, FrameGen.mode(context, "124"))
+        FrameGen.clearGame(context, "123")
+        assertEquals(global, FrameGen.mode(context, "123"))
+        FrameGen.set(context, lsfg)
+        assertEquals(lsfg, FrameGen.mode(context))
+        FrameGen.clearGlobal(context)
+        assertEquals(FrameGen.Mode.OFF, FrameGen.mode(context))
+    }
+
     @Test fun perGameOverrideIsIsolatedFromGlobalMode() {
         val global = FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 90)
         val game = FrameGen.Mode(FrameGen.ENGINE_DDFG, 3)

@@ -79,6 +79,7 @@
         android:requestLegacyExternalStorage="true"
         android:appCategory="game"
         android:isGame="true">
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
 
         <meta-data android:name="android.game_mode_config" android:resource="@xml/game_mode_config" />
         <service android:name=".glasses.LumaRgbCaptureService" android:exported="false"

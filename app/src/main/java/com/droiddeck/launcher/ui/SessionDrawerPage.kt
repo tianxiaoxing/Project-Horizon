@@ -11,6 +11,7 @@ internal enum class SessionDrawerPage(val firstControl: String) {
     GLASSES("glasses-game"),
     DISPLAY("fg"),
     HUD("hud"),
+    POWER("power-master"),
     EFFECTS("look"),
     GAMES("anisotropy"),
     AGENT("agent-input"),

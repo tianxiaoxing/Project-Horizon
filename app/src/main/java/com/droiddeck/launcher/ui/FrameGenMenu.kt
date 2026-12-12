@@ -5,6 +5,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.droiddeck.launcher.R
+import androidx.compose.runtime.LaunchedEffect
+import com.droiddeck.launcher.gpu.LsfgNpu
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
 
@@ -26,8 +31,8 @@ internal fun FrameGenMenu(
         }
         @Composable
         fun item(m: FrameGen.Mode, enabled: Boolean = true, detail: String? = null, focus: FocusRequester? = null) =
-            MenuItem(FrameGen.label(context, m), checked = mode == m, enabled = enabled, detail = detail, focusRequester = focus) {
-                onPick(m); host.open = null
+            MenuItem(FrameGen.label(context, m), checked = mode.copy(npu = false) == m, enabled = enabled, detail = detail, focusRequester = focus) {
+                onPick(m.copy(npu = m.engine == FrameGen.ENGINE_LSFG && mode.npu)); host.open = null
             }
         item(FrameGen.Mode.OFF, focus = firstItemFocus)
         if (gameProfileId != null) {
@@ -37,6 +42,22 @@ internal fun FrameGenMenu(
             }
         }
         for (m in 2..4) item(FrameGen.Mode(FrameGen.ENGINE_DDFG, m))
+        for (m in 2..4) item(FrameGen.Mode(FrameGen.ENGINE_ZEROFG, m))
+        if (mode.engine == FrameGen.ENGINE_LSFG) {
+            LaunchedEffect(mode.npu, lossless.ready) {
+                if (!lossless.ready) return@LaunchedEffect
+                repeat(15) {
+                    if (withContext(Dispatchers.IO) { LsfgNpu.refresh(context.applicationContext) }) return@LaunchedEffect
+                    delay(1000)
+                }
+            }
+            val reason = need ?: LsfgNpu.blocked(context, LsfgNpu.state)
+            MenuItem(stringResource(R.string.lsfg_npu_title), checked = mode.npu, enabled = mode.npu || reason == null,
+                detail = reason ?: stringResource(R.string.lsfg_npu_hint)) {
+                onPick(mode.copy(npu = !mode.npu))
+                host.open = null
+            }
+        }
         val lsfg = (2..4).map { FrameGen.Mode(FrameGen.ENGINE_LSFG, it) } +
             FrameGen.ADAPTIVE_TARGETS.map { FrameGen.Mode(FrameGen.ENGINE_LSFG, target = it) }
         lsfg.forEachIndexed { i, m -> item(m, enabled = lossless.ready, detail = need.takeIf { i == 0 }) }
