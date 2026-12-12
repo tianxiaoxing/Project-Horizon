@@ -15,8 +15,10 @@
 ## 已实测的范围
 
 - 安卓 ARM64 API 26 上，从系统文件选择器导入整合包中未修改的 `hbmenu.nsp`（363,736 字节，菜单工具），恢复卡片再启动。实际进入 suyu 的 `retro_init` 和 `retro_load_game`。核心因缺少本机资料拒绝加载。该模拟器没有 Vulkan 设备。进程退出后桌面显示错误，仍选中原条目。
+- 安卓 ARM64 API 30 的虚拟机在调试服务可用前崩溃，关闭模拟 Wi-Fi 后重试仍未完成启动。未获得该环境的 Vulkan 或应用运行结果。本轮没有使用 ARM64 真机。
 - 安卓 x86_64 API 35 上，复现并修复系统拒绝按路径重开文档的问题，验证移除条目后下载目录中的文件仍在。该架构没有内置 suyu 核心。18 项旧版安卓回归通过。
 - ARM64 和 x86_64 都验证了输入采样、1280×720 真实 Surface 回读、色彩、行距、留边、空白帧及中断。x86_64 另用 HNR 的 Vulkan 测试图验证按右键后区域移动及回读颜色。该驱动能运行基础 Vulkan 测试，但缺少核心要求的 `VK_KHR_driver_properties` 等扩展。复跑命令见 [RetailSurfaceSmoke.cpp](../android/tests/RetailSurfaceSmoke.cpp)。
+- 最终开发版在 x86_64 上重跑了 18 项回归和图形测试。ARM64 API 26 的整包测试早于最后一次驱动扩展检查和提示文案调整。
 - [PackageCheck.java](../android/tests/PackageCheck.java) 覆盖原始菜单包、多模块、大文件路由和损坏数据。8 GiB 是模拟的声明长度，只验证读取前缀即可分流。
 
 ## 本机构建
