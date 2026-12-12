@@ -18,12 +18,12 @@ internal fun topLevelPage(page: String): String = when {
     else -> page
 }
 
-private val pcSubpages = setOf("games", "desktop", "steam", "stores", "store", "pc-runtime")
+private val pcSubpages = setOf("games", "desktop", "recomps", "steam", "stores", "store", "pc-runtime")
 
 internal fun parentPage(page: String): String? = when {
     page == HORIZON_ANDROID_APPS -> HORIZON_ANDROID_GAMES
     page == "switch-tools" -> "switch"
-    page in setOf("desktop", "stores", "games", "steam") -> "pc"
+    page in setOf("desktop", "stores", "games", "steam", "recomps") -> "pc"
     page in setOf("pc-runtime", "store") || page.startsWith("emu:") || page.startsWith("user:") -> "desktop"
     page.startsWith("rom:") -> "emu:" + page.removePrefix("rom:").substringBefore(':')
     else -> null

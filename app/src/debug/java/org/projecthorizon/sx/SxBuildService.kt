@@ -44,11 +44,14 @@ class SxBuildService : Service() {
         val extensions = setOf("xci", "nsp", "nsz", "xcz")
         private const val CHANNEL = "switch-builds"
         private const val NOTIFICATION = 3202
-        const val PROFILE_FILE = "nx2arm-profiles-r1-bf1e4edd.zip"
-        const val PROFILE_RELEASE = "https://github.com/zFitness/nx2androidX/releases/tag/${Env.VERSION}"
+        const val PROFILE_FILE = "nx2arm-profiles-rolling-r1-cedaee93.zip"
+        const val BUNDLED_PROFILES = "bundled-profiles"
+        fun bundled(context: android.content.Context) =
+            context.assets.list("horizon/sx-builds")?.contains(PROFILE_FILE) == true
+        const val PROFILE_RELEASE = "https://github.com/zFitness/nx2arm/releases/tag/${Env.VERSION}"
         const val RESTORE_PROFILES = "restore-profiles"
-        private val PROFILE_ASSET = Regex("nx2arm-profiles-r[0-9]+-[0-9a-f]{8,40}\\.zip")
-        internal const val PROFILE_SHA256 = "5e9cf1ba07fa020b0706d6aec1002c8b9fd3be4ae42607e65d7789a79c289480"
+        private val PROFILE_ASSET = Regex("nx2arm-profiles-rolling-r[0-9]+-[0-9a-f]{8,40}\\.zip")
+        internal const val PROFILE_SHA256 = "1eeafa1a60038dcaebfdd2fc4fef3378dbc4e30cd322a13e31a4cb27244d0f6b"
         private const val MAX_FIRMWARE_BYTES = 2L * 1024 * 1024 * 1024
         private val SYSTEM_CONTENT_NAME = Regex("[0-9a-f]{32}(?:\\.cnmt)?\\.nca", RegexOption.IGNORE_CASE)
         private val PROFILE_VERSIONS = Regex("\\b(v[0-9]+) is not a version game profile [0-9a-fA-F]+ registers \\((v[0-9]+)")
@@ -82,15 +85,17 @@ class SxBuildService : Service() {
         val prepare = intent?.action == "prepare"
         val operation = when {
             intent?.action == RESTORE_PROFILES -> RESTORE_PROFILES
+            intent?.action == BUNDLED_PROFILES -> BUNDLED_PROFILES
             profiles != null -> "profiles"
             prepare -> "prepare"
             else -> "build"
         }
-        if (!prepare && operation != RESTORE_PROFILES && profiles == null && (game == null || keys == null || ext !in extensions)) {
+        if (operation == "build" && (game == null || keys == null || ext !in extensions)) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
         cancel = false
+        val edge = intent?.getBooleanExtra("edge", false) == true
         val experiment = intent?.getBooleanExtra("experiment", false) == true
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Switch 转换", NotificationManager.IMPORTANCE_LOW),
@@ -104,7 +109,7 @@ class SxBuildService : Service() {
             return START_NOT_STICKY
         }
         SxSessionState.converting = true
-        Thread({ build(game, keys, ext, profiles, firmware, experiment, operation) }, "HorizonSwitchPort").start()
+        Thread({ build(game, keys, ext, profiles, firmware, experiment, edge, operation) }, "HorizonSwitchPort").start()
         return START_NOT_STICKY
     }
 
@@ -255,7 +260,7 @@ class SxBuildService : Service() {
 
     private fun verifiedProfile(bytes: Long, sha256: String): Boolean {
         if (sha256 == PROFILE_SHA256) return true
-        val url = URL("https://api.github.com/repos/zFitness/nx2androidX/releases/tags/${Env.VERSION}")
+        val url = URL("https://api.github.com/repos/zFitness/nx2arm/releases/tags/${Env.VERSION}")
         val connection = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 12_000
             readTimeout = 12_000
@@ -280,7 +285,7 @@ class SxBuildService : Service() {
 
     @OptIn(ExperimentalPathApi::class)
     private fun build(
-        game: Uri?, keys: Uri?, ext: String?, profiles: Uri?, firmware: Uri?, experimental: Boolean, operation: String,
+        game: Uri?, keys: Uri?, ext: String?, profiles: Uri?, firmware: Uri?, experimental: Boolean, edge: Boolean, operation: String,
     ) {
         var input: File? = null
         var summary = "Switch 移植任务已中断"
@@ -309,7 +314,7 @@ class SxBuildService : Service() {
                 update("准备环境 · $it")
             }
             check(!cancel) { "任务已取消" }
-            if (profiles != null) {
+            if (profiles != null || operation == BUNDLED_PROFILES) {
                 scope.listFiles().orEmpty().filter {
                     it.name.startsWith("profile-import-") && it.canonicalFile == it
                 }.forEach { it.toPath().deleteRecursively() }
@@ -318,7 +323,21 @@ class SxBuildService : Service() {
                 try {
                     update("校验 nx2Arm 官方兼容配置包")
                     val digest = MessageDigest.getInstance("SHA-256")
-                    copy(profiles, zip, 1024L * 1024 * 1024, digest)
+                    if (operation == BUNDLED_PROFILES) {
+                        assets.open("horizon/sx-builds/$PROFILE_FILE").use { src ->
+                            java.security.DigestInputStream(src, digest).use { input ->
+                                zip.outputStream().use { out ->
+                                    val buffer = ByteArray(1024 * 1024)
+                                    while (true) {
+                                        check(!cancel) { "任务已取消" }
+                                        val n = input.read(buffer)
+                                        if (n < 0) break
+                                        out.write(buffer, 0, n)
+                                    }
+                                }
+                            }
+                        }
+                    } else copy(requireNotNull(profiles), zip, 1024L * 1024 * 1024, digest)
                     val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
                     check(verifiedProfile(zip.length(), sha256)) { "请选择 nx2Arm ${Env.VERSION} 发布页上的官方兼容配置 ZIP" }
                     check(!cancel) { "任务已取消" }
@@ -350,6 +369,10 @@ class SxBuildService : Service() {
             val job = File(jobs, UUID.randomUUID().toString()).apply { check(mkdir()) }
             val inputs = File(job, "input").apply { check(mkdir()) }
             input = inputs
+            val configs = if (edge) {
+                update("正在校验 nx2Arm Edge")
+                assets.open("horizon/sx-builds/edge.zip").use { SxEdge.unpack(it, inputs) }
+            } else null
             val gameFile = File(inputs, "game.$ext")
             val keyFile = File(inputs, "local.keys")
             copy(keys, keyFile, 1024 * 1024)
@@ -399,6 +422,7 @@ class SxBuildService : Service() {
                 gameFile.path, keyFile.path, touch = true, fps60 = false,
                 experimental = experimental, aliasHeadroom = -1,
                 firmware = systemContents?.path.orEmpty(),
+                edgeConfigs = configs,
                 packDir = ports.path, workDir = source.path, runtimeDir = runtimes.path,
                 onExit = { rc = it }, onEnd = {},
             ).join()
@@ -410,12 +434,13 @@ class SxBuildService : Service() {
             }
             val port = SxLibrary.resultPack(job, result)
                 ?: throw IOException("porter 未返回可登记的数据包")
+            check(port.edge == edge) { "nx2Arm 生成的环境与选项不符，未登记本次转换" }
             val host = SxLibrary.host(this, port)
                 ?: throw IOException("数据包已生成，原生宿主身份或版本校验未通过")
             check(host.canRead() && host.setReadOnly()) { "无法保护已生成的原生宿主" }
             val marker = File(job, "completed.pending").apply { writeText(port.pack.canonicalPath) }
             check(marker.renameTo(File(job, "completed"))) { "无法登记游戏数据包" }
-            summary = "已登记 ${port.name} · 实机运行待验证"
+            summary = "已登记 ${port.name} · nx2Arm " + if (edge) "Edge" else "基础版"
             succeeded = true
         } catch (e: Exception) {
             summary = if (cancel) "任务已取消" else (e.message ?: "Switch 移植失败").take(200)

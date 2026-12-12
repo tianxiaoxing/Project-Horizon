@@ -302,6 +302,10 @@ private fun Content(
         StorePage(s, a, modifier)
         return
     }
+    if (selected == "recomps") {
+        HorizonPorts(s, modifier.padding(horizontal = padH, vertical = padV))
+        return
+    }
     if (selected == "stores") {
         Box(modifier) {
             StoresPage(s, a, Modifier.fillMaxSize())

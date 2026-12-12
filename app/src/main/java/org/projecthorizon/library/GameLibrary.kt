@@ -28,6 +28,7 @@ internal data class EmbeddedPort(
     val cover: File?,
     val ready: Boolean,
     val builtAt: Long = 0L,
+    val edge: Boolean = false,
 ) {
     val entry = LaunchEntry(GameRuntime.EMBEDDED_SWITCH, pack.absolutePath)
 }
@@ -130,6 +131,8 @@ internal class GameLibrary(
     fun app(entry: LaunchEntry): InstalledGameApp? = discovery?.apps?.firstOrNull { it.target == entry.target }
 
     fun entrySource(entry: LaunchEntry): String = app(entry)?.app?.packageName ?: entry.target.substringBefore('#')
+
+    fun edgePort(entry: LaunchEntry) = discovery?.ports?.any { it.entry.id == entry.id && it.edge } == true
 
     fun portBuildTime(entry: LaunchEntry): Long? =
         discovery?.ports?.firstOrNull { it.entry.id == entry.id }?.builtAt?.takeIf { it > 0L }

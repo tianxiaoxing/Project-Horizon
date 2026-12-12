@@ -1,0 +1,26 @@
+<resources>
+    <string name="flow_community_hint">Layouts shared by Winlator players. Their buttons send keyboard and mouse keys.</string>
+    <string name="flow_community">Community</string>
+    <string name="flow_community_failed">Could not load the shared layouts. Check the connection and try again.</string>
+    <string name="flow_loading">Loading…</string>
+    <string name="flow_preview">Preview</string>
+    <string name="flow_use">Use</string>
+    <string name="flow_mine">Mine</string>
+    <string name="settings_search_history">Search history</string>
+    <string name="settings_search_history_clear">Clear search history</string>
+    <string name="horizon_nx_base">nx2Arm Base</string>
+    <string name="horizon_ports">Native ports</string>
+    <string name="ports_allow_installs">Allow Horizon to install apps, then press Install again.</string>
+    <string name="ports_apk_fail_blocked">Android blocked the install.</string>
+    <string name="ports_apk_fail_cancelled">The install was cancelled.</string>
+    <string name="ports_apk_fail_conflict">A copy signed by someone else is installed. Uninstall it first.</string>
+    <string name="ports_apk_fail_cpu">This app has no code for this device\'s CPU (%1$s).</string>
+    <string name="ports_apk_fail_downgrade">A newer version is already installed.</string>
+    <string name="ports_apk_fail_invalid">The app file is damaged.</string>
+    <string name="ports_apk_fail_other">The install failed: %1$s</string>
+    <string name="ports_apk_fail_storage">There is not enough space to install it.</string>
+    <string name="ports_apk_mismatch">The download is a different app (%1$s) from the one the catalog lists, so it was not installed.</string>
+    <string name="ports_apk_signer">The download is signed by someone other than the app\'s author, so it was not installed.</string>
+    <string name="ports_apk_unreadable">The downloaded file is not an app Android can read.</string>
+    <string name="ports_apk_wrong_cpu">This app only has code for %1$s, and this device needs %2$s.</string>
+</resources>

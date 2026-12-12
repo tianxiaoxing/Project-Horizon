@@ -109,6 +109,9 @@ object LibraryFileScanner {
                       hostDeclared = hostDeclared,
                       noLsfg = if (man.has("no_lsfg")) man.optBoolean("no_lsfg") else null,
                       profileH = man.optString("profile_h"),
+                      edge = man.optJSONObject("built_from")?.let {
+                          it.optString("kind") == "config" && it.optString("folder") == "edge"
+                      } == true,
                       marker = marker)
     }
 

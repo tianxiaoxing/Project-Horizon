@@ -203,6 +203,7 @@ internal fun SetupPanel(
     val tabs = SettingsSection.entries.map { stringResource(it.title) }
     var tab by rememberSaveable { mutableStateOf(SetupTabs.openSection?.ordinal ?: if (SetupTabs.openLauncher) LAUNCHER_TAB else OVERVIEW_TAB) }
     var query by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(ctx) { SettingsSearchHistory.load(ctx) }
     var logsRefresh by remember { mutableStateOf(0) }
     var deleteSessionLogs by remember { mutableStateOf<java.io.File?>(null) }
     SetupTabs.openLauncher = false
@@ -248,7 +249,15 @@ internal fun SetupPanel(
             val listing = query.isNotBlank()
             val fixed = tab == CONTROLLER_TAB && !listing
             Column(modifier = Modifier.weight(1f).fillMaxWidth().then(if (fixed) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(bottom = if (fixed) 0.dp else 24.dp)) {
-                if (listing) SettingsSearchResults(query) { section -> pick(section.ordinal) }
+                if (listing) {
+                    SettingsSearchResults(query) { section ->
+                        SettingsSearchHistory.add(ctx, query)
+                        pick(section.ordinal)
+                    }
+                    if (SettingsSearchHistory.items.isNotEmpty()) {
+                        SettingsSearchHistoryList(onPick = { query = it }) { SettingsSearchHistory.clear(ctx) }
+                    }
+                }
                 else when (tab) {
                     OVERVIEW_TAB -> {
                         OnboardingCard(limitBlocks, a.onShowPhantomGate)

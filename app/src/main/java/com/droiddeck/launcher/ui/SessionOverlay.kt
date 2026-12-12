@@ -1644,6 +1644,9 @@ private fun SelectedGameProfileGroup(host: MenuHost, a: DrawerActions, track: (S
             chipModifier = track("game-profile"),
             onPick = a.onSelectedGameProfile,
         )
+        a.selectedGameProfileId?.takeIf { it in 1..Int.MAX_VALUE.toLong() }?.let { id ->
+            a.gameProfiles.firstOrNull { it.first == id }?.let { (_, name) -> HorizonGuides(id, name, inSession = true) }
+        }
         if (a.gameProfileRefreshFailed) {
             Text(
                 stringResource(

@@ -28,6 +28,13 @@ def stage(apk, output):
             data[name] = raw
         script = "usr/local/bin/droiddeck-steam-ime"
         data[script] = z.read("assets/linuxfs/" + script)
+        replay = "usr/local/bin/droiddeck-fossilize-replay"
+        data[replay] = z.read("assets/linuxfs/" + replay)
+        if data[replay][:5] != b"\x7fELF\x02" or data[replay][18:20] != b"\xb7\0":
+            raise ValueError("Expected the ARM64 Fossilize replay binary")
+        for license_file in ("LICENSE", "LICENSE.miniz", "LICENSE.rapidjson", "LICENSE.volk"):
+            name = "usr/local/share/doc/droiddeck-fossilize/" + license_file
+            data[name] = z.read("assets/linuxfs/" + name)
         for name, raw in data.items():
             p = output / name
             p.parent.mkdir(parents=True, exist_ok=True)

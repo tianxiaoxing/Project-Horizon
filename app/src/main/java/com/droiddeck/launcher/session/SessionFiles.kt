@@ -113,6 +113,11 @@ object SessionFiles {
         GameEnvironmentStore.publish(context)
         WinComponents.publish(context)
         val files = arrayOf(
+            "usr/local/bin/droiddeck-fossilize-replay" to "usr/local/bin/droiddeck-fossilize-replay",
+            "usr/local/share/doc/droiddeck-fossilize/LICENSE" to "usr/local/share/doc/droiddeck-fossilize/LICENSE",
+            "usr/local/share/doc/droiddeck-fossilize/LICENSE.miniz" to "usr/local/share/doc/droiddeck-fossilize/LICENSE.miniz",
+            "usr/local/share/doc/droiddeck-fossilize/LICENSE.rapidjson" to "usr/local/share/doc/droiddeck-fossilize/LICENSE.rapidjson",
+            "usr/local/share/doc/droiddeck-fossilize/LICENSE.volk" to "usr/local/share/doc/droiddeck-fossilize/LICENSE.volk",
             "usr/local/bin/droiddeck-game-env" to "usr/local/bin/droiddeck-game-env",
             "usr/local/bin/droiddeck-game-debug" to "usr/local/bin/droiddeck-game-debug",
             "usr/local/bin/droiddeck-game-gpu" to "usr/local/bin/droiddeck-game-gpu",

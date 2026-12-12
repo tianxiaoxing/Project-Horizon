@@ -90,6 +90,7 @@ class SxBuildActivity : ComponentActivity() {
     private var scanningFolder by mutableStateOf(false)
     private var folderGames by mutableStateOf<List<TransferDocument>>(emptyList())
     private var showOptions by mutableStateOf(false)
+    private var edge by mutableStateOf(false)
     private var experimental by mutableStateOf(false)
     private var selection by mutableStateOf("")
     private var revision by mutableStateOf(0)
@@ -215,6 +216,7 @@ class SxBuildActivity : ComponentActivity() {
             submittedGame = BundleCompat.getParcelable(it, "submittedGame", Uri::class.java)
             keys = BundleCompat.getParcelable(it, "keys", Uri::class.java)
             firmware = BundleCompat.getParcelable(it, "firmware", Uri::class.java)
+            edge = it.getBoolean("edge")
             experimental = it.getBoolean("experimental")
             showOptions = it.getBoolean("showOptions")
             page = runCatching { Page.valueOf(it.getString("page").orEmpty()) }.getOrDefault(Page.LIBRARY)
@@ -229,6 +231,7 @@ class SxBuildActivity : ComponentActivity() {
                 LaunchedEffect(state) {
                     if (!state.running && state.operation == "build" && state.succeeded &&
                         submittedGame != null && game?.uri == submittedGame) {
+                        edge = false
                         game = null
                         submittedGame = null
                     }
@@ -322,6 +325,7 @@ class SxBuildActivity : ComponentActivity() {
                     val pack = entry.pack
                     Panel {
                         val detail = listOf(pack.display.takeIf(String::isNotBlank)?.let { "版本 $it" },
+                            if (pack.edge) "nx2Arm Edge" else "nx2Arm 基础版",
                             if (pack.status == "experimental") "实验性移植" else null,
                             if (entry.canPlay) "已转换" else "需要重新转换").filterNotNull()
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -386,6 +390,17 @@ class SxBuildActivity : ComponentActivity() {
                             KeyFilePanel(Modifier.fillMaxWidth(), canChoose)
                         }
                     }
+                }
+                Panel(title = "本次转换使用的环境") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for ((isEdge, label) in listOf(false to "基础版", true to "Edge")) {
+                            if (edge == isEdge) PrimaryButton("✓ $label", compact = true, enabled = canChoose) {}
+                            else SecondaryButton(label, compact = true, enabled = canChoose) { edge = isEdge }
+                        }
+                    }
+                    Text(if (edge) "尝试新游戏支持和图形修正。转换失败可以换回基础版，已转换的游戏保留。"
+                         else "使用内置 nx2Arm。兼容配置和实验性移植可单独选择。",
+                         style = MaterialTheme.typography.bodySmall)
                 }
                 SecondaryButton(
                     when {
@@ -478,9 +493,14 @@ class SxBuildActivity : ComponentActivity() {
                 val installed = profiles
                 Text(when {
                     installed == null -> "正在检查兼容配置…"
-                    installed.count == 0 -> "尚未导入兼容配置。请选择 ${Env.VERSION} 发布页上的 ZIP。"
+                    installed.count == 0 -> "尚未启用兼容配置。可使用内置配置或导入对应版本的官方 ZIP。"
                     else -> "正在使用 ${installed.count} 项兼容配置。导入后可以切回上一份。"
                 })
+                if (remember { SxBuildService.bundled(this@SxBuildActivity) }) {
+                    val current = installed?.sha256 == SxBuildService.PROFILE_SHA256
+                    PrimaryButton(if (current) "已启用内置配置" else "启用内置配置 · 219 项",
+                        enabled = installed != null && !state.running && !current) { request(SxBuildService.BUNDLED_PROFILES) }
+                }
                 PrimaryButton(
                     "导入官方兼容配置 ZIP",
                     enabled = !state.running, onClick = ::pickProfiles,
@@ -502,7 +522,7 @@ class SxBuildActivity : ComponentActivity() {
                 if (page > 0) Text("Android 内存页 ${page / 1024} KiB")
             }
             Panel(title = "转换环境") {
-                Text("nx2Arm ${Env.VERSION}")
+                Text("nx2Arm ${Env.VERSION} · 基础工具链")
                 SecondaryButton("检查转换环境", enabled = !state.running) { request("prepare") }
             }
             if (state.text.isNotEmpty()) TaskStatus(state)
@@ -605,6 +625,7 @@ class SxBuildActivity : ComponentActivity() {
         outState.putParcelable("keys", keys)
         outState.putParcelable("firmware", firmware)
         outState.putString("displayName", game?.name)
+        outState.putBoolean("edge", edge)
         outState.putBoolean("experimental", experimental)
         outState.putBoolean("showOptions", showOptions)
         outState.putString("page", page.name)
@@ -644,6 +665,7 @@ class SxBuildActivity : ComponentActivity() {
             val first = game ?: return
             val second = keys ?: return
             intent.putExtra("game", first.uri).putExtra("keys", second).putExtra("extension", extension(first.name))
+                .putExtra("edge", edge)
                 .putExtra("experiment", experimental).putExtra("firmware", firmware)
             intent.clipData = ClipData.newRawUri("game", first.uri).apply {
                 addItem(ClipData.Item(second))

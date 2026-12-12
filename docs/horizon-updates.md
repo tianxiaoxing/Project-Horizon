@@ -17,7 +17,10 @@
 **更多 → 更新** 可分别检查 Horizon 本体和官方上游组件。选择手动检查、自动检查并提示，或在空闲时更新兼容的 PC 运行环境。自动策略在启动器前台检查。外部运行环境 APK 保留 Android 安装确认。更新策略沿用已安装 PC 运行环境的空闲检查，首次下载 PC 环境仍使用初始设置流程。
 
 - **Peanuts Native** 从 [官方 Releases](https://github.com/igawa6/peanuts-native/releases) 获取发布元数据。下载时校验来源、大小和 SHA-256，并核对 APK 包名 `dev.nxnative.android.peanuts`、发布签名、安装版本和导出的 `dev.peanuts.launch.LaunchActivity`。Peanuts Native 的游戏准备与存档在它自己的应用内管理。
-- **nx2Arm** 使用 [v0.5.0-alpha01](https://github.com/zFitness/nx2arm/releases/tag/v0.5.0-alpha01) APK 中的基础编译环境、nx_extract 与 dmsh_xlate。对应的独立 rolling 配置 ZIP 已单独校验，可从环境设置选择启用或退回。上游 APK 内的 profiles.json 描述基础配置，与发布的 rolling ZIP 摘要不同。
+- **nx2Arm** 使用 [v0.5.0-alpha01](https://github.com/zFitness/nx2arm/releases/tag/v0.5.0-alpha01) APK 中的基础编译环境、nx_extract 与 dmsh_xlate。对应的独立 rolling 配置 ZIP 已单独校验，可从环境设置选择启用或退回。上游 APK 内的 profiles.json 描述基础配置，与发布的 rolling ZIP 摘要不同。从 3.2.0.28 起，随 APK 提供官方 Edge 构建选项。打包脚本校验 83 个基础文件、5 个新增路径以及全部 88 份补丁的摘要。Edge 由上游 porter 按任务生成独立的编译目录，基础工具链和 rolling 配置保持独立。转换失败时重新选择基础版即可。
+- **DroidDeck 0.8.0085 选取的功能** 包括 Recompa 和 Decomp Buddy 原生移植目录、Steam 攻略与本地时长读取、ProtonDB、Winlator 布局和设置搜索历史。安装社区移植 APK 需要 GitHub 发布链接、包名、大小、摘要、签名和 Android 确认。没有完整信息的项目可查看发布页。游戏数据由用户提供。
+- **Steam 着色器预编译** 使用同一版官方 ARM64 Fossilize 回放工具及许可证。在升级后首次启动 Steam 时部署。默认手动，可在 PC 运行环境页开启空闲自动准备。依赖 Steam 的管线记录、Mesa 单文件缓存和兼容的 Vulkan 驱动。没有记录时不生成缓存。
+
 ### 其他上游功能
 
 - **Steam 中文输入与桌面快捷方式** 取自 [DroidDeck 0.8.0085](https://github.com/Droid-Deck/DroidDeck/releases/tag/0.8.0085)。已有系统 ibus-pinyin 的环境继续使用原有安装。内嵌引擎需要 Linux 环境有 IBus。未能启动引擎时会记录日志并继续启动 Steam。宿主基线和 Gamescope、Vulkan 桥保留现有配套版本。

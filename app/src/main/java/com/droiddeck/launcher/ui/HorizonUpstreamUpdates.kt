@@ -100,7 +100,7 @@ internal fun HorizonUpstreamUpdates(s: FrontEndState, a: FrontEndActions) {
     }
     PeanutsUpdates(idle, showCheck = false)
     HorizonWorkspaceSection(stringResource(R.string.horizon_component_nx)) {
-        if (BuildConfig.DEBUG) Text(stringResource(R.string.horizon_component_installed, HorizonComponents.NX_BASE))
+        if (BuildConfig.DEBUG) Text(stringResource(R.string.horizon_component_installed, HorizonComponents.NX_BASE + " · Base + Edge"))
         ComponentRelease(catalog[HorizonComponents.NX])
         Text(stringResource(R.string.horizon_component_nx_types), style = MaterialTheme.typography.bodySmall)
         Actions {

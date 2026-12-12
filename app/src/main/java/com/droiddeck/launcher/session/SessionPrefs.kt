@@ -48,6 +48,20 @@ object SessionPrefs {
     fun backActionsOrder(inverted: Boolean): Int =
         if (inverted) BACK_QAM_THEN_MENU else BACK_MENU_THEN_QAM
 
+    fun settingsSearches(context: Context): List<String> = runCatching {
+        org.json.JSONArray(prefs(context).getString("settingsSearches", null) ?: "[]").let { a -> List(a.length()) { a.getString(it) } }
+    }.getOrDefault(emptyList())
+
+    fun setSettingsSearches(context: Context, searches: List<String>) {
+        prefs(context).edit().putString("settingsSearches", org.json.JSONArray(searches).toString()).apply()
+    }
+
+    fun shaderPrepManual(context: Context) = prefs(context).getBoolean("shaderPrepManual", true)
+    fun setShaderPrepManual(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("shaderPrepManual", on).apply()
+    }
+
+
     private fun prefs(context: Context) = context.getSharedPreferences("session", Context.MODE_PRIVATE)
 
     val orientationOptions = listOf(

@@ -1,11 +1,12 @@
 # Project Horizon Android 源码构建
 
-## 3.2.0.27 预览版
+## 3.2.0.28 预览版
 
-当前目录中的 Android 源码使用 `versionCode 27`，沿用 3.2.0.26 的应用包名、ARM64 架构和 Android 8.0 最低要求。正式版源码请检出 [v3.2.0.26](https://github.com/tianxiaoxing/Project-Horizon/tree/v3.2.0.26)。下方第 1 至 10 节保留正式版的工具链和外部输入说明。预览版请先查看以下变化。
+当前目录中的 Android 源码使用 `versionCode 28`，沿用 3.2.0.26 的应用包名、ARM64 架构和 Android 8.0 最低要求。正式版源码请检出 [v3.2.0.26](https://github.com/tianxiaoxing/Project-Horizon/tree/v3.2.0.26)。下方第 1 至 10 节保留正式版的工具链和外部输入说明。预览版请先查看以下变化。
 
 - 从 [nx2Arm v0.5.0-alpha01](https://github.com/zFitness/nx2arm/releases/tag/v0.5.0-alpha01) 准备上游 APK 和可选的滚动配置 ZIP。运行 `python3 tools/release/stage_nx2arm.py <APK> <新目录> --profiles <配置ZIP>`。校验值在脚本内。使用输出的基础工具、环境包和配置替换第 4 节中旧版同名输入。将配置 ZIP 放入 `app/src/debug/assets/horizon/sx-builds/`。
 - 从 [DroidDeck 0.8.0085](https://github.com/Droid-Deck/DroidDeck/releases/tag/0.8.0085) 准备官方 APK，在仓库根目录运行 `python3 tools/release/stage_horizon_ime.py <APK>`，脚本先核对 SHA-256，再提取本版需要的 Steam 运行文件。
+- nx2Arm 脚本额外生成 `edge.zip`，同样放到 `sx-builds/`。DroidDeck 脚本额外部署 Fossilize 工具和许可。
 
 这是历史预览包的源码整理版。以保留的构建输入、APK 资源和前后版本的源码差异为依据恢复，未验证可重建相同二进制。原始 APK 与校验值见对应 Release。请勿将此标签直接当作已验证的设备端 Lab 基线。
 

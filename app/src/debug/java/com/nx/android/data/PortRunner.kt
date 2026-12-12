@@ -30,12 +30,14 @@ class PortRunner(
         packDir: String? = null,
         workDir: String? = null,
         runtimeDir: String? = null,
+        edgeConfigs: File? = null,
         onExit: ((Int) -> Unit)? = null,
         onEnd: () -> Unit,
     ): Thread {
         val args = portArgs(gameFile, keys, touch, fps60, experimental, aliasHeadroom,
-            sharedFont, firmware, mtReplay)
+            sharedFont, firmware, mtReplay, edgeConfigs != null)
         val extra = buildMap {
+            if (edgeConfigs != null) put("NX2A_CONFIGS", edgeConfigs.absolutePath)
             if (!packDir.isNullOrBlank()) put("NX2A_PACK_DIR", packDir)
             if (!workDir.isNullOrBlank()) put("NX2A_WORK", workDir)
             if (!runtimeDir.isNullOrBlank()) put("NX2A_RUNTIMES", runtimeDir)
@@ -60,9 +62,10 @@ class PortRunner(
          */
         fun portArgs(gameFile: String, keys: String, touch: Boolean, fps60: Boolean,
                      experimental: Boolean, aliasHeadroom: Int,
-                     sharedFont: String = "", firmware: String = "", mtReplay: Boolean = false): List<String> {
+                     sharedFont: String = "", firmware: String = "", mtReplay: Boolean = false, edge: Boolean = false): List<String> {
             val args = mutableListOf("-m", MODULE, "port", gameFile, "-k", keys,
                 "--progress", "json", "--app", "--language", "system")
+            if (edge) args += listOf("--config", "edge")
             if (touch) args += "--touch"
             if (fps60) args += "--fps60"
             if (experimental) args += "--experimental"

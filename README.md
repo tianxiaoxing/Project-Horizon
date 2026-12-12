@@ -11,16 +11,26 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 
 ## Android 下载与更新
 
-**[3.2.0.26 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.26)** 适合日常使用。想体验新功能，请选择 **[3.2.0.27 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.27-preview)**。
+**[3.2.0.26 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.26)** 适合日常使用。想体验新功能，请选择 **[3.2.0.28 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.28-preview)**。
 
 已安装用户从「更多 → 更新」选择稳定版或预览版并检查更新。首次安装可在对应发布页的 Assets 中下载 ARM64 APK。最低 Android 8.0，主要测试设备为骁龙平台。预览版版本号更高，不能直接覆盖降级到正式版，请勿为降级卸载应用。
 
 | 版本与下载 | 本版主要变化 |
 | --- | --- |
+| [3.2.0.28 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.28-preview) | nx2Arm Edge、原生移植目录、Steam 攻略与着色器预编译、Winlator 手柄布局和设置搜索历史。 |
 | [3.2.0.27 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.27-preview) | 手机横屏布局、游戏详情快捷操作、nx2Arm 基础环境升级、Steam 拼音与快捷方式。 |
 | [3.2.0.26 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.26) | Switch 双运行环境、上游组件中心和 Steam 系统按键修复。与原 3.2.0.26 预览包相同。 |
 
 ## 更新记录
+
+### 3.2.0.28 预览版
+
+相较 3.2.0.27，这一版增加了游戏查找、手柄布局和 Switch 转译选项。
+
+- **原生移植目录**。在「PC → 原生移植」查看项目和数据要求，按本机 Steam 游戏筛选。受支持的项目可在核对版本和签名后下载安装。
+- **Steam 游戏详情**。可查看攻略、ProtonDB 兼容性资料和本地游玩时长。PC 运行环境页新增着色器预编译，可手动准备或选择空闲时自动处理，需要兼容驱动和可用的管线记录。
+- **手柄布局**。支持导入 Winlator 的 `.icp` 文件，也能先预览社区方案再选用。设置页增加可清空的搜索历史。
+- **nx2Arm Edge**。转换任务可以选择基础版或 Edge。同一游戏的不同构建可以分别启动，遇到兼容问题可继续使用基础版。
 
 ### 3.2.0.27 预览版
 
@@ -29,6 +39,8 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 - **手机横屏**。游戏列表和平台切换优先显示，添加、导入、绑定等操作收进「管理游戏」。详情页优先显示启动、返回和收藏，减少小屏滚动。
 - **Switch 转译**。内置 nx2Arm 基础环境更新到 v0.5.0-alpha01，并提供可选的离线兼容配置，保留基础配置切换入口。
 - **Steam 拼音与快捷方式**。接入 DroidDeck 0.8.0085 的拼音引擎和 Linux 环境内的快捷方式修复。中文输入需要运行环境支持 IBus。
+
+本次补发的是原始 Android 安装包。对应标签的源码依据保留的构建输入和版本差异整理，未验证逐字节复现。请在下方下载 APK，源码压缩包不能直接安装。
 
 ### 3.2.0.26 正式版
 

@@ -102,6 +102,7 @@ internal fun HorizonPlatformHeader(route: String, modifier: Modifier, onSelect: 
             "pc" to R.string.horizon_tab_games,
             "desktop" to R.string.horizon_tab_desktop_runtime,
             "stores" to R.string.rail_stores,
+            "recomps" to R.string.horizon_ports,
         )
         "switch" -> R.string.horizon_switch_platform to buildList {
             add("switch" to R.string.horizon_tab_games)
@@ -385,7 +386,7 @@ private fun HorizonGameDetail(game: Game, library: GameLibrary, a: FrontEndActio
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 available.forEach { entry ->
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SecondaryButton(launchEntryLabel(game, entry)) {
+                        SecondaryButton(launchEntryLabel(game, entry, library)) {
                             pickRuntime = false
                             library.launch(game, entry, a.onSteamGame)
                         }
@@ -431,11 +432,16 @@ private fun HorizonGameDetail(game: Game, library: GameLibrary, a: FrontEndActio
             }
             if (game.description.isNotBlank()) Text(game.description, color = colors.onBackground)
             LibraryMessage(library)
+            if (game.platform == GamePlatform.PC && game.platformId?.startsWith("steam:") == true) {
+                game.platformId.substringAfter(':').toLongOrNull()?.takeIf { it in 1..Int.MAX_VALUE.toLong() }?.let {
+                    HorizonGuides(it, game.title)
+                }
+            }
             HorizonWorkspaceSection(stringResource(R.string.horizon_game_entries)) {
                 if (game.entries.isEmpty()) Text(stringResource(R.string.horizon_game_no_entries))
                 for (entry in game.entries) {
                     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        val runtime = launchEntryLabel(game, entry)
+                        val runtime = launchEntryLabel(game, entry, library)
                         Text(if (entry.id == game.defaultEntryId) stringResource(R.string.horizon_game_default, runtime) else runtime,
                             style = MaterialTheme.typography.titleSmall)
                         LaunchEntryBuildTime(game, entry, library)
@@ -605,8 +611,10 @@ private fun GamePlatform.label(): Int = when (this) {
 }
 
 @Composable
-private fun launchEntryLabel(game: Game, entry: LaunchEntry): String {
-    val name = stringResource(entry.runtime.label())
+private fun launchEntryLabel(game: Game, entry: LaunchEntry, library: GameLibrary): String {
+    val name = if (entry.runtime == GameRuntime.EMBEDDED_SWITCH) {
+        if (library.edgePort(entry)) "nx2Arm Edge" else stringResource(R.string.horizon_nx_base)
+    } else stringResource(entry.runtime.label())
     if (game.platform != GamePlatform.SWITCH) return name
     val sameRuntime = game.entries.filter { it.runtime == entry.runtime }
     if (sameRuntime.size <= 1) return name

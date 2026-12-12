@@ -84,6 +84,38 @@ def stage_profiles(profiles, output):
     shutil.copyfile(profiles, output / ROLLING_FILE)
 
 
+def stage_edge(apk, output):
+    prefix = 'assets/configs/edge/'
+    manifest = apk.read(prefix + 'manifest.json')
+    config = json.loads(manifest)
+    refs = config['base_refs']
+    if (config['schema'] != 'nx2a.config.v2' or config['title'] != 'edge'
+            or config['base_code_version'] != '0.5.0@cedaee93' or not refs
+            or {'overlay/' + key for key in refs} != set(config['files'])):
+        raise ValueError('Incorrect nx2Arm Edge manifest')
+    remaining = dict(refs)
+    with tarfile.open(output / 'tools.pkg', 'r|gz') as tools:
+        for entry in tools:
+            if entry.name not in refs:
+                continue
+            ref = remaining.pop(entry.name)
+            if (ref['state'] != 'exact' or not entry.isfile() or
+                    hashlib.file_digest(tools.extractfile(entry), 'sha256').hexdigest() != ref['digest']):
+                raise ValueError(f'Edge base mismatch: {entry.name}')
+    if any(ref['state'] != 'absent' for ref in remaining.values()):
+        raise ValueError('Missing Edge base files')
+    with ZipFile(output / 'edge.zip', 'w', compression=ZIP_DEFLATED) as archive:
+        archive.writestr('manifest.json', manifest)
+        for name, digest in config['files'].items():
+            if safe_name(name)[1] not in ('porter', 'nxnative'):
+                raise ValueError(f'Invalid Edge tree: {name}')
+            data = apk.read(prefix + name)
+            if hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError(f'Invalid Edge payload: {name}')
+            archive.writestr(name, data)
+    print(f'Verified nx2Arm Edge, {len(refs)} overlays ({len(remaining)} additions)')
+
+
 def stage(apk_path, output):
     verify_apk(apk_path)
     seen = set()
@@ -118,6 +150,7 @@ def stage(apk_path, output):
                     raise ValueError(f'Unexpected payload tree: {member.name}')
                 seen.add(member.name)
                 tar_member(member, 'tool', src, tools)
+        stage_edge(apk, output)
         for name in ('tool/porter/phone_cli.py', 'tool/tools/nx_extract/nx_extract.dll', 'tool/tools/dmsh_xlate/dmsh_xlate.dll', 'tool/toolchain/clang/bin/clang'):
             if name not in seen:
                 raise ValueError(f'Missing required tool: {name}')

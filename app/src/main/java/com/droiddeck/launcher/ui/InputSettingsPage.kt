@@ -124,9 +124,14 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
         scope.launch {
             val raw = withContext(Dispatchers.IO) { readLayoutFile(context, uri) }
             val metrics = inputDisplayMetrics(context, target)
-            val imported = raw?.let { InputLayoutFile.import(context, it, layoutFileName(context, uri) ?: context.getString(R.string.ctrl_layout),
-                if (target == InputRole.PRIMARY) InputLayoutScreen.MAIN else InputLayoutScreen.SECONDARY, layout?.style ?: InputSurfaceStyle(),
-                metrics.widthPixels, metrics.heightPixels, metrics.density) }
+            val imported = raw?.let {
+                val name = layoutFileName(context, uri) ?: context.getString(R.string.ctrl_layout)
+                val screen = if (target == InputRole.PRIMARY) InputLayoutScreen.MAIN else InputLayoutScreen.SECONDARY
+                if (WinlatorLayouts.isIcp(it) && WinlatorLayouts.needsConversion(it))
+                    WinlatorLayouts.import(it, name, screen, metrics.widthPixels, metrics.heightPixels)
+                else InputLayoutFile.import(context, it, name, screen, layout?.style ?: InputSurfaceStyle(),
+                    metrics.widthPixels, metrics.heightPixels, metrics.density)
+            }
             if (imported == null) error = context.getString(R.string.input_layout_import_failed)
             else if (update { it.withLayout(imported.first).withPreset(imported.second).chooseLayout(profileId, target, imported.first.id) }) go(InputPage.SOURCE)
         }
@@ -323,8 +328,15 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                     }
                 }
                 InputPage.LAYOUTS -> {
-                    InputHint(stringResource(R.string.input_layout_geometry_hint))
-                    SettingsGroup(stringResource(R.string.input_saved_layouts)) {
+                    var community by remember { mutableStateOf(false) }
+                    Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        SheetChips(listOf(stringResource(R.string.flow_mine), stringResource(R.string.flow_community)), if (community) 1 else 0) { community = it == 1 }
+                    }
+                    if (community) CommunityLayouts(role) { imported ->
+                        if (update { it.withLayout(imported.first).withPreset(imported.second).chooseLayout(profileId, role, imported.first.id) }) go(InputPage.SOURCE)
+                    }
+                    else InputHint(stringResource(R.string.input_layout_geometry_hint))
+                    if (!community) SettingsGroup(stringResource(R.string.input_saved_layouts)) {
                         var showOther by remember { mutableStateOf(false) }
                         val available = library.layouts.filter { it.supports(role) }
                         val other = available.filter { saved -> !saved.id.startsWith("builtin.") && saved.id != layout?.id &&
