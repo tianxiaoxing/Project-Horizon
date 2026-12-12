@@ -6,7 +6,6 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.*;
 
@@ -26,6 +25,7 @@ enum NetDrive {
         final boolean folder;
         final long size;
         Item picture;
+        String hash="";
         Item(String id,String name,boolean folder,long size) {
             this.id=id;this.name=name;this.folder=folder;this.size=size;
         }
@@ -35,8 +35,9 @@ enum NetDrive {
         boolean more;
     }
     static final class Error extends IOException {
-        final boolean login;
-        Error(String message,boolean login) { super(message);this.login=login; }
+        final boolean login,renew;
+        Error(String message,boolean login) { this(message,login,false); }
+        Error(String message,boolean login,boolean renew) { super(message);this.login=login;this.renew=renew; }
     }
 
     private static boolean domain(String host,String suffix) {
@@ -59,9 +60,20 @@ enum NetDrive {
         } catch(URISyntaxException invalid) { return false; }
     }
 
+    boolean directAllowed(String value) {
+        if(value==null || !allows(value,false)) return false;
+        String host=URI.create(value).getHost().toLowerCase(Locale.ROOT);
+        return this==BAIDU?(domain(host,"pcs.baidu.com") || domain(host,"baidupcs.com")):
+                (domain(host,"pds.quark.cn") || host.startsWith("dl-"));
+    }
+
     // No credentials are copied to preferences, URLs or logs. Only request cookies
     // WebView would send to this exact HTTPS origin and path. Re-evaluate on redirect.
     private HttpsURLConnection request(String address,String body,long start,int count) throws IOException {
+        return request(address,body,start,count,null,true);
+    }
+
+    private HttpsURLConnection request(String address,String body,long start,int count,String validator,boolean session) throws IOException {
         for(int hop=0;hop<6;hop++) {
             if(!allows(address,false)) throw new Error("网盘返回了未支持的下载域名",false);
             URL url=new URL(address);
@@ -72,10 +84,14 @@ enum NetDrive {
             conn.setUseCaches(false);
             conn.setRequestProperty("Accept-Encoding","identity");
             conn.setRequestProperty("Referer",this==BAIDU?"https://pan.baidu.com/":"https://pan.quark.cn/");
-            conn.setRequestProperty("User-Agent","HNR/0.29 (Android)");
-            String cookies=CookieManager.getInstance().getCookie(address);
+            conn.setRequestProperty("User-Agent","HNR/0.30 (Android "+android.os.Build.VERSION.SDK_INT+"; org.hnr.experimental)");
+            String cookies=session?CookieManager.getInstance().getCookie(address):null;
             if(cookies!=null && !cookies.isEmpty()) conn.setRequestProperty("Cookie",cookies);
             if(count>0) conn.setRequestProperty("Range","bytes="+start+"-"+(start+count-1));
+            if(count<0 && start>0) {
+                conn.setRequestProperty("Range","bytes="+start+"-");
+                if(validator!=null && !validator.isEmpty()) conn.setRequestProperty("If-Range",validator);
+            }
             boolean success=false;
             try {
                 if(body!=null) {
@@ -94,9 +110,15 @@ enum NetDrive {
                     address=new URL(url,location).toExternalForm();
                     continue;
                 }
-                if(status==401 || status==403) throw new Error("请在网盘官网确认登录和文件权限，再重试",true);
+                if(status==401 || status==403)
+                    throw new Error(count<0?"下载授权失效或网盘拒绝下载，请重新取址":"请在网盘官网确认登录和文件权限，再重试",true,count<0);
                 if(status==429) throw new Error("网盘访问频繁，请稍后再试",false);
                 if(count>0 && status!=206) throw new Error("网盘未提供分段读取",false);
+                if(count<0) {
+                    if(start>0 && (status==200 || status==416))
+                        throw new Error("网盘未接受续传或文件已改变，已保留进度。可换同一文件的有效直链重试",false);
+                    if(status!=200 && status!=206) throw new Error("下载请求失败 · HTTP "+status,false);
+                }
                 if(count==0 && status!=200) throw new Error("网盘响应异常 · HTTP "+status,false);
                 success=true;
                 return conn;
@@ -153,6 +175,7 @@ enum NetDrive {
             String id=row.optString(baidu?"path":"fid","");
             if(name.isEmpty() || id.isEmpty()) continue;
             Item item=new Item(id,name,dir,row.optLong("size",-1));
+            item.hash=hash(row);
             if(dir || CloudLibrary.extension(name)) result.items.add(item);
             else if(item.size>0 && item.size<=2*1024*1024 && name.matches("(?i).+[.](jpg|jpeg|png|webp)"))
                 pictures.put(stem(name),item);
@@ -162,6 +185,12 @@ enum NetDrive {
         long total=metadata==null?-1:metadata.optLong("_total",-1);
         result.more=total>=0?(long)page*PAGE_SIZE<total:rows.length()>=PAGE_SIZE;
         return result;
+    }
+
+    private static String hash(JSONObject row) {
+        String hash=row.optString("md5","");
+        if(hash.isEmpty()) hash=row.optString("sha1","");
+        return hash.matches("(?i)[0-9a-f]{32}|[0-9a-f]{40}")?hash.toLowerCase(Locale.ROOT):"";
     }
 
     private static String stem(String name) {
@@ -184,6 +213,10 @@ enum NetDrive {
         String id=selected.optString(this==BAIDU?"path":"fid",file.id);
         if(!file.id.equals(id) || selected.optLong("size",file.size)!=file.size)
             throw new Error("文件已变化，请刷新列表",false);
+        String fingerprint=hash(selected);
+        if(!file.hash.isEmpty() && !fingerprint.isEmpty() && !file.hash.equals(fingerprint))
+            throw new Error("云端内容已变化，无法继续原下载",false);
+        file.hash=fingerprint;
         String value=selected.optString(this==BAIDU?"dlink":"download_url","");
         if(!allows(value,false)) throw new Error("网盘未提供可用的 HTTPS 下载地址",false);
         return value;
@@ -218,18 +251,9 @@ enum NetDrive {
         return decoder.read(source,item.size,item.name.toLowerCase(Locale.ROOT).endsWith(".xci"));
     }
 
-    long save(android.content.Context c,Item item,DriveDestination dest,AtomicBoolean cancel,
-              CloudLibrary.Progress progress) throws IOException,JSONException {
-        if(item.size<=0) throw new Error("网盘未报告文件长度，请刷新后重试",false);
-        String url=link(item);
-        if(cancel.get()) throw new InterruptedIOException();
-        HttpsURLConnection conn=request(url,null,0,0);
-        try {
-            if(conn.getContentLengthLong()>=0 && conn.getContentLengthLong()!=item.size)
-                throw new Error("下载长度和网盘记录不一致，请确认登录和下载权限",false);
-            try(InputStream in=conn.getInputStream()) {
-                return CloudLibrary.transfer(c,item.name,item.size,dest.tree,dest.path,in,cancel,progress);
-            }
-        } finally { conn.disconnect(); }
+    HttpsURLConnection open(Item item,String direct,long start,String etag) throws IOException,JSONException {
+        if(direct!=null && !directAllowed(direct)) throw new Error("下载域名与网盘不符",false);
+        String url=direct==null?link(item):direct;
+        return request(url,null,start,-1,etag,direct==null);
     }
 }

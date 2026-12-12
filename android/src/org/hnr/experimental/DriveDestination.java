@@ -18,6 +18,8 @@ final class DriveDestination {
         tree=folder.isEmpty() && saved!=null && GameFolder.writable(c,saved)?saved:null;
         path=tree!=null?DocumentsContract.getTreeDocumentId(tree):"Download/"+(folder.isEmpty()?"HNR/Games":folder)+"/";
     }
+    DriveDestination(Uri tree,String path) {this.tree=tree;this.path=path;}
+
     static boolean valid(String name) {
         if(name.length()>120 || name.isEmpty()) return false;
         for(String part:name.split("/",-1))
@@ -42,14 +44,25 @@ final class DriveDestination {
         values.put(MediaStore.MediaColumns.RELATIVE_PATH,path);
         values.put(MediaStore.MediaColumns.MIME_TYPE,"application/octet-stream");
         values.put(MediaStore.MediaColumns.IS_PENDING,1);
-        return r.insert(downloads,values);
+        Uri pending=r.insert(downloads,values);
+        if(pending!=null) {
+            try {checkName(r,pending,name);}
+            catch(IOException | RuntimeException failure) {
+                if(r.delete(pending,null,null)!=1) RunReport.event(c,"下载临时条目未能清理");
+                throw failure;
+            }
+        }
+        return pending;
     }
-    static void publish(Context c,Uri file,String name) throws IOException {
-        ContentResolver r=c.getContentResolver();
+    private static void checkName(ContentResolver r,Uri file,String name) throws IOException {
         try(Cursor row=r.query(file,new String[]{MediaStore.MediaColumns.DISPLAY_NAME},null,null,null)) {
             if(row==null || !row.moveToFirst() || !name.equals(row.getString(0)))
                 throw new CloudLibrary.Problem("本机已有同名文件或系统不支持此文件名");
         }
+    }
+    static void publish(Context c,Uri file,String name) throws IOException {
+        ContentResolver r=c.getContentResolver();
+        checkName(r,file,name);
         ContentValues done=new ContentValues();
         done.put(MediaStore.MediaColumns.IS_PENDING,0);
         if(r.update(file,done,null,null)!=1) throw new IOException("Could not publish download");

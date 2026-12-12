@@ -25,6 +25,10 @@ public final class NetDriveCheck extends Instrumentation {
         for(String invalid:new String[]{"https://quark.cn.example.org", "https://pan.baidu.com@pan.quark.cn/",
                 "http://pan.baidu.com/a","https://example.org/quark.cn/","file:///sdcard","https://pan.baidu.com:8080/"})
             require(!b.allows(invalid,true) && !q.allows(invalid,true),"unsafe URL");
+        require(b.directAllowed("https://d.pcs.baidu.com/download") && q.directAllowed("https://dl-zb.pds.quark.cn/f")
+                && !b.directAllowed(b.home) && !q.directAllowed(q.home) && !q.directAllowed("http://dl.pds.quark.cn/f")
+                && !b.directAllowed("https://d.pcs.baidu.com.example.com/") && !q.directAllowed("https://dl.pds.quark.cn@host.tld"),
+                "approved download addresses only");
         require(!q.allows(b.home,false) && !b.allows(q.home,false),"cross provider");
         NetDrive.Page bp=b.parseList(new JSONObject("{errno:0,list:["+
                 "{server_filename:'游戏',isdir:1,path:'/游戏'},"+

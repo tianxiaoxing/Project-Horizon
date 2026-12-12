@@ -21,7 +21,6 @@ public final class NetDiskActivity extends Activity {
     private static final int F=-1, W=-2;
     private final ExecutorService files=Executors.newSingleThreadExecutor();
     private final ExecutorService icons=Executors.newFixedThreadPool(2);
-    private final AtomicBoolean cancel=new AtomicBoolean();
     private final Deque<Dir> history=new ArrayDeque<>();
     private SharedPreferences prefs;
     private NetDrive drive;
@@ -68,6 +67,9 @@ public final class NetDiskActivity extends Activity {
         getWindow().setNavigationBarColor(paper);
         if(!dark) getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|
                 View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        transfer=DriveService.active;
+        if(transfer==null) transfer=DriveJob.restore(this);
+        if(transfer!=null) {palette(transfer.drive);showTransfer();return;}
         select("QUARK".equals(prefs.getString("last",""))?NetDrive.QUARK:NetDrive.BAIDU);
     }
     private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
@@ -146,10 +148,13 @@ public final class NetDiskActivity extends Activity {
         add(bar,button("更多",false,this::options));
         root.addView(bar,F,dp(56));
     }
-    private void select(NetDrive next) {
+    private void palette(NetDrive next) {
         drive=next;
         accent=drive==NetDrive.BAIDU?0xff1966e3:0xff6549ce;
         pale=dark?0xff454b58:drive==NetDrive.BAIDU?0xffe6f0ff:0xfff0ecff;
+    }
+    private void select(NetDrive next) {
+        palette(next);
         history.clear();
         current=null;
         if(prefs.getBoolean(drive.name(),false)) load(favorite());
@@ -266,14 +271,27 @@ public final class NetDiskActivity extends Activity {
             add(bar,button("‹  关闭",false,this::closeLogin));
             TextView site=text(drive.title+"   ·   "+android.net.Uri.parse(drive.home).getHost(),14,ink);
             flex(bar,site);
-            add(bar,button("登录后进入游戏库",true,()->{
+            add(bar,button(transfer==null?"登录后进入游戏库":"返回下载任务",true,()->{
                 CookieManager.getInstance().flush();
-                clearFavorite();
+                if(transfer==null) clearFavorite();
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-                load(base());
+                if(transfer!=null) showTransfer(); else load(base());
             }));
             root.addView(bar,F,dp(52));
+            if(transfer!=null)
+                root.addView(text("在官网选择同一文件并点下载   ·   "+transfer.file.name,13,muted),F,dp(26));
             browser=new WebView(this);
+            if(transfer!=null) browser.setDownloadListener((url,agent,disposition,mime,length)->{
+                if(browser==null || saving) return;
+                if(length>0 && length!=transfer.file.size) {tell("官网文件大小与所选游戏不一致");return;}
+                if(disposition!=null && disposition.toLowerCase(Locale.ROOT).contains("filename=")) {
+                    String name=URLUtil.guessFileName(url,disposition,mime);
+                    if(CloudLibrary.extension(name) && !transfer.file.name.equalsIgnoreCase(name)) {
+                        tell("官网文件名与所选游戏不一致");return;
+                    }
+                }
+                acceptWebsiteLink(url);
+            });
             WebSettings settings=browser.getSettings();
             settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);
             settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
@@ -285,6 +303,9 @@ public final class NetDiskActivity extends Activity {
                 @Override public boolean shouldOverrideUrlLoading(WebView web,WebResourceRequest request) {
                     if(web!=browser) return true;
                     if(!request.isForMainFrame()) return !"https".equals(request.getUrl().getScheme());
+                    if(transfer!=null && drive.directAllowed(request.getUrl().toString())) {
+                        acceptWebsiteLink(request.getUrl().toString());return true;
+                    }
                     if(drive.allows(request.getUrl().toString(),true)) return false;
                     tell("请在网盘官网内完成登录");return true;
                 }
@@ -301,12 +322,25 @@ public final class NetDiskActivity extends Activity {
             browser.loadUrl(drive.home);
         } catch(RuntimeException failure) {
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            welcome("无法打开登录页，请更新 Android System WebView");
+            if(transfer!=null) {transfer.status="请更新系统 WebView 后重试";showTransfer();}
+            else welcome("无法打开登录页，请更新 Android System WebView");
         }
     }
+    private void acceptWebsiteLink(String url) {
+        if(url==null || !drive.directAllowed(url)) {tell("官网没有提供可用的文件下载直链");return;}
+        dialog().setTitle("使用官网提供的地址？")
+                .setMessage(transfer.file.name+"\n"+CloudLibrary.size(transfer.file.size)+"\n请确认在官网选中了这一份文件。")
+                .setNegativeButton("取消",null).setPositiveButton("继续下载",(d,i)->{
+            if(browser==null || saving) return;
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            startDownload(url);
+        }).show();
+    }
+
     private void closeLogin() {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        if(current!=null) load(current);
+        if(transfer!=null) showTransfer();
+        else if(current!=null) load(current);
         else welcome(null);
     }
 
@@ -468,66 +502,143 @@ public final class NetDiskActivity extends Activity {
             }
         }
     }
+    private DriveJob transfer;
+    private final Handler refresh=new Handler(Looper.getMainLooper());
+    private TextView amount,stage;
+    private ProgressBar meter;
+    private boolean showingRunning;
+    private final Runnable tick=new Runnable() {
+        @Override public void run() {
+            if(!saving || isDestroyed() || isFinishing()) return;
+            if(!DriveService.running && transfer.done) {
+                saving=false;
+                DriveService.active=null;
+                setResult(RESULT_OK,new Intent().putExtra("tree",transfer.target.tree!=null));
+                finish();
+                return;
+            }
+            if(showingRunning!=DriveService.running) {showTransfer();return;}
+            long bytes=transfer.position,total=transfer.file.size;
+            meter.setProgress((int)(1000.0*bytes/Math.max(1,total)));
+            String rate=showingRunning && transfer.rate>0?"   ·   "+CloudLibrary.size(transfer.rate)+"/s":"";
+            amount.setText(String.format(Locale.ROOT,"%.1f%%     %s  /  %s%s",100.0*bytes/Math.max(1,total),
+                    bytes==0?"0 B":CloudLibrary.size(bytes),CloudLibrary.size(total),rate));
+            stage.setText(transfer.pause && showingRunning?"正在保存进度…":transfer.status);
+            if(showingRunning) refresh.postDelayed(this,400);
+        }
+    };
     private void confirm(NetDrive.Item item) {
         DriveDestination target=new DriveDestination(this);
-        dialog().setTitle("下载到手机").setMessage(item.name+"\n"+(item.size>0?CloudLibrary.size(item.size):"长度未知")+
-                "\n\n"+target.path+"\n下载时请保持 HNR 在前台。")
-                .setPositiveButton("下载",(d,i)->download(item,target))
-                .setNeutralButton("更改目录",(d,i)->destination()).setNegativeButton("取消",null).show();
+        if(item.size<=0) { tell("网盘没有返回文件大小，请刷新目录");return; }
+        dialog().setTitle("下载到手机").setMessage(item.name+"\n"+CloudLibrary.size(item.size)+
+                "\n\n"+target.path+"\n支持后台下载。续传需要网盘支持按位置读取并确认文件未变。")
+                .setPositiveButton("下载",(d,i)->{
+                    transfer=new DriveJob(this,drive,item,target);
+                    startDownload(null);
+                }).setNeutralButton("更改目录",(d,i)->destination()).setNegativeButton("取消",null).show();
     }
-    private void download(NetDrive.Item item,DriveDestination target) {
-        if(saving) return;
-        saving=true;cancel.set(false);
-        NetDrive selected=drive;
+    private void startDownload(String direct) {
+        DriveService.begin(this,transfer,direct);
+        showTransfer();
+        if(Build.VERSION.SDK_INT>=33 && !prefs.getBoolean("noticeAsked",false) &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            prefs.edit().putBoolean("noticeAsked",true).apply();
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},30);
+        }
+    }
+    private void showTransfer() {
+        refresh.removeCallbacks(tick);
         resetView();
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        saving=true;
+        showingRunning=DriveService.running;
         LinearLayout content=column();
         content.setGravity(Gravity.CENTER);
-        content.setPadding(dp(40),0,dp(40),0);
-        content.addView(text(item.name,18,ink),F,dp(48));
-        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-        bar.setMax(1000);bar.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
-        content.addView(bar,F,dp(14));
-        TextView status=text("正在取得下载地址…",14,muted);
-        content.addView(status,F,dp(54));
-        content.addView(button("取消下载",false,()->{cancel.set(true);status.setText("正在取消…");}),W,W);
+        content.setPadding(dp(18),0,dp(18),0);
+        content.setBackground(fill(surface,16));
+        content.addView(text(transfer.drive.title+"    ·    "+transfer.target.path,13,muted),F,dp(32));
+        TextView title=text(transfer.file.name,19,ink);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        content.addView(title,F,dp(42));
+        meter=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        meter.setMax(1000);meter.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
+        content.addView(meter,F,dp(18));
+        amount=text("",15,ink);
+        content.addView(amount,F,dp(30));
+        stage=text("",14,muted);stage.setSingleLine(false);stage.setMaxLines(2);
+        content.addView(stage,F,dp(52));
+        LinearLayout actions=row();
+        if(showingRunning) {
+            add(actions,button("暂停下载",true,()->transfer.pause=true));
+            add(actions,button("转到后台",false,()->moveTaskToBack(true)));
+        } else {
+            add(actions,button(transfer.position==0?"重试":"继续下载",true,()->startDownload(null)));
+            add(actions,button("授权直链",false,this::directLink));
+            add(actions,button("网盘官网",false,()->{saving=false;login();}));
+            add(actions,button("移除任务",false,this::discard));
+            add(actions,button("返回",false,this::finish));
+        }
+        content.addView(actions,W,dp(52));
         body(content);
-        RunReport.event(this,selected.title+" · 开始下载 · "+item.size+" 字节");
-        files.execute(()->{
-            try {
-                long bytes=selected.save(this,item,target,cancel,(n,total)->runOnUiThread(()->{
-                    if(cancel.get()) return;
-                    bar.setProgress((int)(1000.0*n/total));
-                    status.setText(CloudLibrary.size(n)+"  /  "+CloudLibrary.size(total));
-                }));
-                RunReport.event(this,selected.title+" · 长度校验通过 · 已保存 "+bytes+" 字节");
-                runOnUiThread(()->{
-                    if(isDestroyed()) return;
-                    saving=false;
-                    setResult(RESULT_OK,new Intent().putExtra("tree",target.tree!=null));
-                    finish();
-                });
-            } catch(IOException | JSONException | RuntimeException failure) {
-                String reason=cancel.get()?"已取消下载":problem(failure);
-                RunReport.event(this,selected.title+" · 下载未完成 · "+reason);
-                runOnUiThread(()->{
-                    if(isDestroyed()) return;
-                    saving=false;
-                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                    load(current);
-                    dialog().setTitle(selected.title).setMessage(reason).setPositiveButton("知道了",null).show();
-                });
-            }
+        tick.run();
+    }
+    private void directLink() {
+        EditText link=new EditText(this);
+        link.setSingleLine(true);link.setHint("https://…");link.setTextColor(ink);link.setHintTextColor(muted);
+        link.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        link.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        link.setSaveEnabled(false);
+        AlertDialog box=dialog().setTitle("使用"+drive.title+"授权直链")
+                .setMessage("仅限此文件的网盘 HTTPS 下载地址。分享页无法使用。链接只用于本次传输，不会保存到报告或断点。")
+                .setView(link).setNegativeButton("取消",null).setPositiveButton("下载",null).create();
+        box.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        box.show();
+        box.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String value=link.getText().toString().trim();
+            if(!drive.directAllowed(value)) {link.setError("请使用该网盘的 HTTPS 文件下载地址");return;}
+            link.setText("");
+            box.dismiss();startDownload(value);
         });
     }
+    private void discard() {
+        dialog().setTitle("移除下载任务？").setMessage("已下载的部分将被删除。网盘原文件和已完成的游戏不受影响。")
+                .setNegativeButton("取消",null).setPositiveButton("移除",(d,i)->{
+            saving=false;
+            resetView();
+            body(text("正在移除…",15,muted));
+            files.execute(()->{
+                try {
+                    transfer.discard(this);
+                    DriveService.active=null;
+                    runOnUiThread(()->{
+                        if(isDestroyed() || isFinishing()) return;
+                        transfer=null;
+                        if(current!=null) load(current); else select(drive);
+                    });
+                } catch(IOException | RuntimeException error) {
+                    runOnUiThread(()->{
+                        if(!isDestroyed() && !isFinishing()) {transfer.status=problem(error);showTransfer();}
+                    });
+                }
+            });
+        }).show();
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        refresh.removeCallbacks(tick);
+        if(saving) tick.run();
+    }
+    @Override protected void onPause() {
+        refresh.removeCallbacks(tick);
+        super.onPause();
+    }
     @Override public void onBackPressed() {
-        if(saving) {tell("如需停止，请点取消下载");return;}
+        if(saving) {if(DriveService.running) moveTaskToBack(true); else finish(); return;}
         if(browser!=null) {if(browser.canGoBack()) browser.goBack();else closeLogin();return;}
         if(current!=null && !history.isEmpty()) {up();return;}
         finish();
     }
     @Override protected void onDestroy() {
-        cancel.set(true);
+        refresh.removeCallbacks(tick);
         if(root!=null) resetView();
         icons.shutdownNow();files.shutdownNow();
         super.onDestroy();

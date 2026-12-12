@@ -90,23 +90,23 @@ final class CloudLibrary {
             }
         }
     }
-    static long transfer(Context c,String name,long total,Uri root,String path,InputStream source,
-                         AtomicBoolean cancel,Progress progress) throws IOException {
+    static void validateTarget(Context c,Uri root,String name) throws IOException {
         if(!extension(name) || name.matches("(?s).*[\\\\/\\p{Cntrl}].*") || name.startsWith("."))
             throw new Problem("请选择名称完整的 XCI、NSP 或 NSZ 文件");
-        ContentResolver resolver=c.getContentResolver();
         Uri destination=root==null?null:folder(root);
         if(root!=null) {
             for(Item item:list(c,destination))
                 if(item.name.equalsIgnoreCase(name)) throw new Problem("目标目录已有同名文件，已保留原文件");
         }
-        long written=0;
-        Uri temp=null;
-        try {
+    }
+
+    static final class Header {
+        InputStream stream;
+        String format;
+        boolean update;
+        Header(InputStream source,String name,long total) throws IOException {
             PushbackInputStream input=new PushbackInputStream(source,HorizonPackage.PREFIX);
-            InputStream stream=input;
-            String format;
-            boolean update=false;
+            stream=input;
             try {
                 format=HorizonPackage.identify(input,name.toLowerCase(Locale.ROOT));
                 if("NSP".equals(format)) {
@@ -116,6 +116,21 @@ final class CloudLibrary {
                     stream=index.replay(input);
                 } else if(!"XCI".equals(format)) throw new Problem("文件类型不支持");
             } catch(IOException bad) { throw new Problem("未收到完整游戏文件头，请检查网盘下载权限和文件格式"); }
+        }
+    }
+
+    static long transfer(Context c,String name,long total,Uri root,String path,InputStream source,
+                         AtomicBoolean cancel,Progress progress) throws IOException {
+        ContentResolver resolver=c.getContentResolver();
+        Uri destination=root==null?null:folder(root);
+        validateTarget(c,root,name);
+        long written=0;
+        Uri temp=null;
+        try {
+            Header header=new Header(source,name,total);
+            InputStream stream=header.stream;
+            String format=header.format;
+            boolean update=header.update;
             if(cancel.get()) throw new InterruptedIOException();
             temp=root==null?DriveDestination.pending(c,path,name):
                     DocumentsContract.createDocument(resolver,destination,"application/octet-stream",

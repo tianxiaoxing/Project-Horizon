@@ -1,5 +1,7 @@
 # Horizon Native Runtime
 
+[0.30-test](docs/HNR-0.30-test.md) adds resumable foreground downloads for Baidu and Quark. Two 16 GiB synthetic transfers were written to Android storage with interruption and recovery. Large-file grants for real drive accounts remain untested.
+
 [0.29-test](docs/HNR-0.29-test.md) adds in-app Baidu and Quark sign-in, drive folders, cover previews and verified local writes. Live account access, large remote downloads and phone compatibility are unverified.
 
 [0.28-test](docs/HNR-0.28-test.md) adds an Android document-provider game library with on-demand downloads to a chosen folder, plus embedded Control icons for supported local titles. A live cloud account and physical phone remain untested.
