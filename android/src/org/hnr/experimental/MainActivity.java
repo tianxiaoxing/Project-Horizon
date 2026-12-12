@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
-    private static final int PICK = 1, RETAIL = 2, PICK_UPDATE = 3, PICK_FOLDER = 4, PICK_CLOUD = 5, PICK_REMOTE_FILE = 6;
+    private static final int PICK = 1, RETAIL = 2, PICK_UPDATE = 3, PICK_FOLDER = 4, PICK_CLOUD = 5, PICK_REMOTE_FILE = 6, DRIVES = 7;
     static final int CAPACITY = 12;
     private static final int BYTE_CAPACITY = 33 * 1024 * 1024;
     private final List<String> sampleAssets = new ArrayList<>(Arrays.asList("save42.nro", "save7.nro", "horizon-frame.nro", NativeRuntime.LOADER_SAMPLE, NativeRuntime.GRAPHICS_SAMPLE));
@@ -194,7 +194,7 @@ public final class MainActivity extends Activity {
                 if (operationInProgress) return;
                 if(index<=-2) {
                     GameTitle game=games.get(-2-index);
-                    if(GameFolder.scanned(game)) openFolderGame(game);
+                    if(GameFolder.scanned(game) || RetailLibrary.media(game)) openFolderGame(game);
                     else play(game,null);
                     return;
                 }
@@ -223,7 +223,9 @@ public final class MainActivity extends Activity {
                         desktop();
                     }).show();
             }
-            public void cloud() { if(!operationInProgress) openCloud(); }
+            public void cloud() {
+                if(!operationInProgress) startActivityForResult(new Intent(MainActivity.this,NetDiskActivity.class),DRIVES);
+            }
             public void folder() { if(!operationInProgress) manageFolder(); }
             public void document() { if (!operationInProgress) pickDocument(); }
             public void update(GameTitle game) {
@@ -851,6 +853,26 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if(request==DRIVES) {
+            if(result!=RESULT_OK || data==null) return;
+            if(data.getBooleanExtra("legacy",false)) { openCloud(); return; }
+            if(data.getBooleanExtra("tree",false)) { refreshFolder(GameFolder.current(this)); return; }
+            home.notice("正在读取下载的游戏…");
+            submit(()->{
+                List<GameTitle> saved=new ArrayList<>();
+                RetailLibrary.restore(this,saved);
+                saved.removeIf(g->!RetailLibrary.media(g) || games.stream().anyMatch(old->g.id.equals(old.id)));
+                GameFolder.embeddedCovers(this,saved);
+                runOnUiThread(()->{
+                    if(closed) return;
+                    games.addAll(0,saved);
+                    if(!saved.isEmpty()) home.post(()->{ if(!closed) home.select(0); });
+                    lastOutcome=saved.isEmpty()?"下载完成 · 更新包保存在指定目录":"已下载到游戏目录并加入桌面";
+                    home.cue(HomeFeedback.OK);
+                });
+            });
+            return;
+        }
         if(request==PICK_CLOUD || request==PICK_REMOTE_FILE) {
             if(result!=RESULT_OK || data==null || data.getData()==null) return;
             android.net.Uri uri=data.getData();
@@ -1206,7 +1228,7 @@ public final class MainActivity extends Activity {
                             }
                         });
                 if("EXIT".equals(outcome)) {
-                    if(imported!=null && !GameFolder.scanned(game)) remember(game,main);
+                    if(imported!=null && !GameFolder.scanned(game) && !RetailLibrary.media(game)) remember(game,main);
                     normal=true;
                     publishNativeOutcome(game.title+(puzzle?"  已保存并退出":"  已退出"),
                         eventLine("exited",session,game.format+" arm64-compat:0"));

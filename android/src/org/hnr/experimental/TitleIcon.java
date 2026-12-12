@@ -67,19 +67,60 @@ final class TitleIcon {
         for(int i=0;i<SECTOR;i++) data[i]=(byte)(decoded[i]^masks[i]);
     }
 
-    byte[] read(FileChannel channel,long offset,long length,boolean card) throws IOException,GeneralSecurityException {
-        if(!available() || offset<0 || length<16 || offset>channel.size()-length) return null;
-        channel.position(offset);
-        InputStream stream=new FilterInputStream(Channels.newInputStream(channel)) {
-            @Override public long skip(long n) throws IOException {
-                long pos=channel.position();
-                if(n<0 || pos>offset+length-n) throw new EOFException();
-                channel.position(pos+n);
-                return n;
+    interface Source { byte[] at(long position,int length) throws IOException; }
+
+    static Source segmented(long size,Source fetch) {
+        return new Source() {
+            int remaining=8*1024*1024, requests;
+            byte[] cached;
+            long base;
+            @Override public byte[] at(long position,int length) throws IOException {
+                if(length<=0 || position<0 || position>size-length) throw new EOFException();
+                if(cached==null || position<base || position-base>cached.length-length) {
+                    int read=(int)Math.min(size-position,Math.max(8192,length));
+                    if(++requests>20 || read>remaining) throw new IOException("Thumbnail read limit");
+                    remaining-=read;
+                    cached=fetch.at(position,read);
+                    if(cached.length!=read) throw new EOFException();
+                    base=position;
+                }
+                int off=(int)(position-base);
+                return Arrays.copyOfRange(cached,off,off+length);
             }
         };
+    }
+
+    byte[] read(FileChannel channel,long offset,long length,boolean card) throws IOException,GeneralSecurityException {
+        if(offset<0 || length<16 || offset>channel.size()-length) return null;
+        return read((pos,size)->bytes(channel,offset+pos,size),length,card);
+    }
+
+    // Reuse the exact same bounded parser for a local file and HTTP Range.
+    byte[] read(Source source,long length,boolean card) throws IOException,GeneralSecurityException {
+        if(!available() || length<16) return null;
+        class Cursor extends InputStream {
+            long pos;
+            @Override public int read() throws IOException {
+                if(pos>=length) return -1;
+                return source.at(pos++,1)[0]&255;
+            }
+            @Override public int read(byte[] dst,int off,int len) throws IOException {
+                if(len==0) return 0;
+                if(pos>=length) return -1;
+                int count=(int)Math.min(length-pos,len);
+                System.arraycopy(source.at(pos,count),0,dst,off,count);
+                pos+=count;
+                return count;
+            }
+            @Override public long skip(long n) throws IOException {
+                if(n<0 || pos>length-n) throw new EOFException();
+                pos+=n;
+                return n;
+            }
+        }
+        Cursor stream=new Cursor();
         Map<String,HorizonPackage.Entry> items=HorizonPackage.index(new DataInputStream(stream),length,card,false);
-        long base=channel.position();
+        long base=stream.pos;
         byte[] header=keys.get("header_key");
         Cipher decrypt=aes(Arrays.copyOf(header,16),Cipher.DECRYPT_MODE);
         Cipher tweak=aes(Arrays.copyOfRange(header,16,32),Cipher.ENCRYPT_MODE);
@@ -88,10 +129,10 @@ final class TitleIcon {
             String name=item.getKey().toLowerCase(Locale.ROOT);
             HorizonPackage.Entry entry=item.getValue();
             if(!name.endsWith(".nca") || name.endsWith(".cnmt.nca") || entry.length<3072 ||
-                    entry.length>64L*1024*1024 || entry.offset>offset+length-base-entry.length) continue;
+                    entry.length>64L*1024*1024 || entry.offset>length-base-entry.length) continue;
             if(++examined>128) break;
             long start=base+entry.offset;
-            byte[] h=bytes(channel,start+512,512);
+            byte[] h=source.at(start+512,512);
             sector(h,1,decrypt,tweak);
             ByteBuffer nca=little(h);
             if(nca.getInt(0)!=0x3341434e || h[5]!=2 || nca.getLong(8)!=entry.length ||
@@ -99,7 +140,7 @@ final class TitleIcon {
             int generation=Math.max(0,Math.max(h[6]&255,h[32]&255)-1);
             byte[] key=keys.get(String.format(Locale.ROOT,"key_area_key_%s_%02x",AREA[h[7]],generation));
             if(key==null) continue;
-            byte[] fs=bytes(channel,start+1024,512);
+            byte[] fs=source.at(start+1024,512);
             sector(fs,2,decrypt,tweak);
             long section=Integer.toUnsignedLong(nca.getInt(64))*512;
             long end=Integer.toUnsignedLong(nca.getInt(68))*512;
@@ -113,7 +154,7 @@ final class TitleIcon {
             ByteBuffer.wrap(counter).putLong(8,(section+rom)/16);
             Cipher ctr=Cipher.getInstance("AES/CTR/NoPadding");
             ctr.init(Cipher.DECRYPT_MODE,new SecretKeySpec(content,"AES"),new IvParameterSpec(counter));
-            byte[] data=ctr.doFinal(bytes(channel,start+section+rom,(int)size));
+            byte[] data=ctr.doFinal(source.at(start+section+rom,(int)size));
             byte[] icon=icon(data);
             if(icon!=null) return icon;
         }

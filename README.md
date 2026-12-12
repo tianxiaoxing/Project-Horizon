@@ -1,5 +1,7 @@
 # Horizon Native Runtime
 
+[0.29-test](docs/HNR-0.29-test.md) adds in-app Baidu and Quark sign-in, drive folders, cover previews and verified local writes. Live account access, large remote downloads and phone compatibility are unverified.
+
 [0.28-test](docs/HNR-0.28-test.md) adds an Android document-provider game library with on-demand downloads to a chosen folder, plus embedded Control icons for supported local titles. A live cloud account and physical phone remain untested.
 
 [0.27-test](docs/HNR-0.27-test.md) adds a persistent game folder, user-supplied menu resources, media-volume playback, background Surface pause and frame diagnostics. The Android desktop remains the recovery UI. Physical Adreno 840 graphics verification is pending.

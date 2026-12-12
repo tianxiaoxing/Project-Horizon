@@ -38,6 +38,16 @@ final class RetailLibrary {
         return entry(uri,format+(name.isEmpty()?format:name));
     }
 
+    static boolean media(GameTitle game) {
+        return game.source!=null && "media".equals(game.source.getAuthority());
+    }
+
+    static void downloaded(Context c,Uri uri,String name) throws IOException {
+        GameTitle game=document(uri,name);
+        if(!links(c).edit().putString(uri.toString(),game.format+game.title).commit())
+            throw new CloudLibrary.Problem("下载已完成，但桌面条目保存失败");
+    }
+
     static GameTitle remember(Context c,Uri uri,String filename,List<GameTitle> titles,boolean keep) throws IOException {
         if(!"content".equals(uri.getScheme())) throw new IOException("请选择本机游戏文件");
         SharedPreferences prefs=links(c);
@@ -65,6 +75,7 @@ final class RetailLibrary {
         catch(IOException e) { android.util.Log.w("HNR","Could not discard private game cache",e); }
         if(!links(c).contains(game.source.toString())) return;
         links(c).edit().remove(game.source.toString()).apply();
+        if(media(game)) return;
         try {
             c.getContentResolver().releasePersistableUriPermission(game.source,Intent.FLAG_GRANT_READ_URI_PERMISSION);
         } catch(SecurityException revoked) {

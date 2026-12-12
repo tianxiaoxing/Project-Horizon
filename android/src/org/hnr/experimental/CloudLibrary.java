@@ -55,7 +55,7 @@ final class CloudLibrary {
         }
         if(old!=null && !old.equals(tree)) GameFolder.release(c,old);
     }
-    private static boolean extension(String name) {
+    static boolean extension(String name) {
         String n=name.toLowerCase(Locale.ROOT);
         return n.endsWith(".nsp") || n.endsWith(".xci") || n.endsWith(".nsz");
     }
@@ -81,42 +81,57 @@ final class CloudLibrary {
     static final class Problem extends IOException { Problem(String message) { super(message); } }
 
     static long download(Context c,Item game,Uri root,AtomicBoolean cancel,Progress progress) throws IOException {
-        if(!extension(game.name) || game.name.matches("(?s).*[\\\\/\\p{Cntrl}].*"))
+        try(android.content.res.AssetFileDescriptor asset=c.getContentResolver().openAssetFileDescriptor(game.uri,"r")) {
+            if(asset==null) throw new Problem("无法打开网盘文件");
+            long size=game.length<0?asset.getLength():game.length;
+            if(asset.getLength()>=0 && asset.getLength()!=size) throw new Problem("网盘文件大小有变化，请刷新后重试");
+            try(InputStream in=asset.createInputStream()) {
+                return transfer(c,game.name,size,root,null,in,cancel,progress);
+            }
+        }
+    }
+    static long transfer(Context c,String name,long total,Uri root,String path,InputStream source,
+                         AtomicBoolean cancel,Progress progress) throws IOException {
+        if(!extension(name) || name.matches("(?s).*[\\\\/\\p{Cntrl}].*") || name.startsWith("."))
             throw new Problem("请选择名称完整的 XCI、NSP 或 NSZ 文件");
         ContentResolver resolver=c.getContentResolver();
-        Uri destination=folder(root);
-        for(Item item:list(c,destination))
-            if(item.name.equalsIgnoreCase(game.name)) throw new Problem("目标目录已有同名文件，已保留原文件");
-        long written=0, total=game.length;
+        Uri destination=root==null?null:folder(root);
+        if(root!=null) {
+            for(Item item:list(c,destination))
+                if(item.name.equalsIgnoreCase(name)) throw new Problem("目标目录已有同名文件，已保留原文件");
+        }
+        long written=0;
         Uri temp=null;
-        try(android.content.res.AssetFileDescriptor asset=resolver.openAssetFileDescriptor(game.uri,"r")) {
-            if(asset==null) throw new Problem("无法打开网盘文件");
-            if(total<0) total=asset.getLength();
-            else if(asset.getLength()>=0 && asset.getLength()!=total) throw new Problem("网盘文件大小有变化，请刷新后重试");
-            try(PushbackInputStream input=new PushbackInputStream(asset.createInputStream(),HorizonPackage.PREFIX)) {
-                String format;
-                InputStream stream=input;
-                try {
-                    format=HorizonPackage.identify(input,game.name.toLowerCase(Locale.ROOT));
-                    if("NSP".equals(format)) stream=new HorizonPackage.Pfs(input,total).replay(input);
-                    else if(!"XCI".equals(format)) throw new Problem("文件类型不支持");
-                } catch(IOException bad) { throw new Problem("网盘文件头或索引不完整，未写入游戏目录"); }
-                if(cancel.get()) throw new InterruptedIOException();
-                temp=DocumentsContract.createDocument(resolver,destination,"application/octet-stream",
-                        "HNR-"+UUID.randomUUID()+".part");
-                if(temp==null) throw new Problem("无法在目标目录新建文件，请重新选择本机目录");
-                try(OutputStream out=resolver.openOutputStream(temp,"w")) {
-                    if(out==null) throw new IOException("No output stream");
-                    byte[] buffer=new byte[512*1024];
-                    long previous=0;
-                    for(int n;(n=stream.read(buffer))!=-1;) {
-                        if(cancel.get()) throw new InterruptedIOException();
-                        if(n<=0 || (total>=0 && n>total-written)) throw new Problem("网盘文件长度异常");
-                        out.write(buffer,0,n);
-                        written+=n;
-                        long now=android.os.SystemClock.elapsedRealtime();
-                        if(now-previous>=350) { progress.show(written,total); previous=now; }
-                    }
+        try {
+            PushbackInputStream input=new PushbackInputStream(source,HorizonPackage.PREFIX);
+            InputStream stream=input;
+            String format;
+            boolean update=false;
+            try {
+                format=HorizonPackage.identify(input,name.toLowerCase(Locale.ROOT));
+                if("NSP".equals(format)) {
+                    HorizonPackage.Pfs index=new HorizonPackage.Pfs(input,total);
+                    format=index.format();
+                    update=index.updateOnly;
+                    stream=index.replay(input);
+                } else if(!"XCI".equals(format)) throw new Problem("文件类型不支持");
+            } catch(IOException bad) { throw new Problem("未收到完整游戏文件头，请检查网盘下载权限和文件格式"); }
+            if(cancel.get()) throw new InterruptedIOException();
+            temp=root==null?DriveDestination.pending(c,path,name):
+                    DocumentsContract.createDocument(resolver,destination,"application/octet-stream",
+                            "HNR-"+UUID.randomUUID()+".part");
+            if(temp==null) throw new Problem("无法在目标目录新建文件");
+            try(OutputStream out=resolver.openOutputStream(temp,"w")) {
+                if(out==null) throw new IOException("No output stream");
+                byte[] buffer=new byte[512*1024];
+                long previous=0;
+                for(int n;(n=stream.read(buffer))!=-1;) {
+                    if(cancel.get()) throw new InterruptedIOException();
+                    if(n<=0 || (total>=0 && n>total-written)) throw new Problem("网盘文件长度异常");
+                    out.write(buffer,0,n);
+                    written+=n;
+                    long now=android.os.SystemClock.elapsedRealtime();
+                    if(now-previous>=350) { progress.show(written,total); previous=now; }
                 }
             }
             if(total>=0 && total!=written) throw new Problem("传输提前结束，文件长度不符");
@@ -125,14 +140,22 @@ final class CloudLibrary {
                 if(check==null || check.getLength()!=written) throw new Problem("本机写入长度校验失败");
             }
             if(cancel.get()) throw new InterruptedIOException();
-            Uri completed=DocumentsContract.renameDocument(resolver,temp,game.name);
-            if(completed==null) throw new Problem("本机目录不支持文件改名");
-            temp=null;
+            if(root==null) {
+                DriveDestination.publish(c,temp,name);
+                Uri saved=temp;
+                temp=null;
+                if(!update) RetailLibrary.downloaded(c,saved,HorizonPackage.gameName(name,format));
+            } else {
+                if(DocumentsContract.renameDocument(resolver,temp,name)==null)
+                    throw new Problem("本机目录不支持文件改名");
+                temp=null;
+            }
             return written;
         } finally {
             if(temp!=null) {
                 try {
-                    if(!DocumentsContract.deleteDocument(resolver,temp)) RunReport.event(c,"下载临时文件未清理");
+                    boolean deleted=root==null?resolver.delete(temp,null,null)>0:DocumentsContract.deleteDocument(resolver,temp);
+                    if(!deleted) RunReport.event(c,"下载临时文件未清理");
                 } catch(IOException | RuntimeException e) { RunReport.event(c,"下载临时文件清理失败"); }
             }
         }
