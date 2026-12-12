@@ -1,5 +1,9 @@
 # Project Horizon 游戏库
 
+## 手机横屏
+
+Android 横屏手机上，平台切换和游戏列表优先占用屏幕。按**管理游戏**展开添加、导入、绑定等操作。列表和工具栏一起滚动。进入详情时，启动、返回、收藏位于封面和说明之前。
+
 ## Switch 双运行环境
 
 打开 **Switch → 运行环境**。现有安装默认继续启用内置 nx2Arm，停用时保留已转换游戏、配置与存档。Peanuts Native 使用独立 APK，从同页检查官方版本并交给 Android 安装器确认。两个环境可分别启用或停用。
@@ -13,14 +17,14 @@
 `Project Horizon.apk` 面向 Android 8.0 及以上的 ARM64 设备。系统应用名称为 **Project Horizon**，包名为 `org.projecthorizon.integrated.p3.integration.frontend`。后续更新沿用此包名和现有签名，并递增版本号，以覆盖安装保留应用数据。
 
 - 在**首页**切换全部游戏、Switch、Android、PC，最近游玩、继续游戏和收藏会随所选平台更新。
-- **游戏库**提供全平台搜索和收藏列表。游戏卡片以原名作为主标题，平台副标题显示在全平台游戏库。按平台浏览完整游戏列表时，可以直接打开侧栏对应的平台页。
+- **游戏库**可按全部、Switch、Android、PC 和收藏筛选，再按标题或平台 ID 搜索。游戏卡片以原名作为主标题，平台副标题显示在全平台游戏库。按平台浏览完整游戏列表时，可以直接打开侧栏对应的平台页。
 - **Android** 默认展示游戏。从侧栏进入后，手柄焦点落在**游戏**标签，左右可切换**游戏**和**应用**。**PC** 下可切换**游戏**、**桌面与运行环境**和**游戏商店**。
-- 打开 **PC → 游戏**，第一项**游玩 Steam**直接调用 Steam 的启动流程。旁边的**Steam 页面**可打开原有设置，返回时回到 PC 游戏页。
+- 打开 **PC → 游戏**，第一项**游玩 Steam**直接调用 Steam 的启动流程。**Steam 页面**可打开原有设置，手机上可先展开**管理游戏**，返回时回到 PC 游戏页。
 - 在 Steam 会话中，默认按一次 Android 返回键打开 Horizon 会话菜单。选择右上角的**退出 Steam**并确认，即可结束会话并返回 Horizon。
 - 浏览页通过**搜索**按钮打开输入。选择**确定**应用关键词，按手柄返回键取消本次输入。退出输入会回到搜索按钮，继续用方向键浏览。关键词显示在按钮上，可用旁边的**清除搜索**删除。
 - 在**设置**或**更多**中打开**编辑标签页**，可调整主导航、排序和隐藏选项。应用默认横屏，可在设置中调整方向。
 - 在 **Dev Harness** 选择 **DeepSeek**，安装 OpenCode 后填入 DeepSeek API Key。Dev Harness 与 KDE 终端共用 OpenCode 的安装和认证文件。[DeepSeek OpenCode 接入文档](https://api-docs.deepseek.com/quick_start/agent_integrations/opencode/)
-- **Switch → 运行环境 → 打开游戏库 → 环境设置**可检查内置 nx2Arm v0.4.1-alpha06 的工具链。旧版兼容配置仍可使用。需要新版配置时，请下载并导入 alpha06 发布页上的 ZIP。新旧 ZIP 文件名相同，Horizon 会按 SHA-256 识别，更新配置时保留已转换游戏和存档。[nx2Arm 兼容配置](https://github.com/zFitness/nx2androidX/releases/download/v0.4.1-alpha06/nx2arm-profiles-r1-bf1e4edd.zip)
+- **Switch → 运行环境 → 打开游戏库 → 环境设置**可检查内置 nx2Arm v0.5.0-alpha01 的基础工具链。选择**启用内置配置**，按需导入 219 项官方配置，也可自行导入对应的 [rolling ZIP](https://github.com/zFitness/nx2arm/releases/tag/v0.5.0-alpha01)。启用后可切回上一份。旧游戏无需重新转换，配置条目数不代表可运行的游戏数。
 - **启动 nx2Arm 导出 APK**。先在 Android 中安装已导出的游戏，打开 Horizon 的 **Switch** 分类，进入游戏详情并选择**开始游戏**。退出游戏后通常会回到 Horizon，也可通过 Android 的最近任务切回。
 - **手动归类**。如果游戏未被识别，选择 **绑定已安装 APK → 归入 Switch**，再选对应 APK。可在**编辑信息**中补录 16 位十六进制 Switch Title ID。已有同平台同 Title ID 的游戏时，Horizon 会合并卡片及入口。只有能确认是同一个平台版本时才填写相同 ID。
 - **连接 DroidDeck**。新建游戏时先选择游戏本身的平台。进入详情，选择**绑定 DroidDeck 游戏**并填入游戏启动链接或 Steam App ID。已在 DroidDeck 登记的 ARM64 Linux 游戏可以选 **nx2Arm Linux**。详情中的**打开 DroidDeck**会进入它的主界面，可用于版本较旧或尚未登记游戏的情况。
@@ -37,7 +41,7 @@
 
 使用交接说明中的 JDK 17、SDK API 34、Build Tools 35、NDK r27d、Gradle 8.10.2 和已准备的运行时输入。在现役源码目录运行 `./gradlew -PndkVersion=27.3.13750724 :app:assembleDebug` 构建 Project Horizon。当前 Windows 工作区复用已有的安装签名。其他构建机用 `-PhorizonSigningKeystore` 指向同一把密钥的文件。
 
-使用 `python3 tools/release/stage_nx2arm.py /路径/nx2arm-v0.4.1-alpha06.apk /临时输出/sx` 准备内置 Switch 运行时。脚本校验官方 APK 的 SHA-256。将三个 `.pkg`、`build-id` 和 `profiles.json` 放入 `app/src/debug/assets/horizon/sx-builds/`，将 `libadrenotools.so` 放入 `app/src/debug/jniLibs/arm64-v8a/`，并将 `font/` 放入 `app/src/debug/assets/`。暂停菜单从这个目录读取字体，已转换的游戏也会使用它。[上游源码与下载](https://github.com/zFitness/nx2androidX/releases/tag/v0.4.1-alpha06)
+用 `python3 tools/release/stage_nx2arm.py nx2arm-v0.5.0-alpha01.apk /临时输出/sx --profiles nx2arm-profiles-rolling-r1-cedaee93.zip` 准备内置 Switch 运行时。脚本分别校验 APK、基础配置元数据、rolling ZIP 和目录结构。将三个 `.pkg`、`build-id`、`profiles.json` 和可选的配置 ZIP 放入 `app/src/debug/assets/horizon/sx-builds/`，将 `libadrenotools.so` 放入 `app/src/debug/jniLibs/arm64-v8a/`，并将 `font/` 放入 `app/src/debug/assets/`。用 `python3 tools/release/stage_horizon_ime.py DroidDeck-0.8.0085.apk` 准备 Steam 输入资源和许可。更新运行时资源后按项目流程重新记录和验证 runtime_inputs。
 
 本轮在 Windows 构建 Android 应用和 CMake 原生模块。Rust 商店引擎、MaliBridge 二进制及部分内置运行时资源复用了交接包中签名已核验的 R8 产物。APK 的签名、ARM64 架构、ZIP 对齐及运行时打包校验通过。ELF 检查识别出 7 个沿用 R8 的 4 KiB 对齐库，涉及 PulseAudio 及其依赖和 Proot 加载器。
 

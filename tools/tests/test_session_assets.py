@@ -23,6 +23,11 @@ class SessionAssetsTest(unittest.TestCase):
         self.apk = self.root / 'app.apk'
         self.name = 'assets/linuxfs/usr/local/bin/droiddeck-login1'
 
+    def test_windows_newlines_are_rejected_before_staging_linux_scripts(self):
+        self.helper.write_bytes(b'#!/bin/bash\r\nexit 0\r\n')
+        with self.assertRaisesRegex(ValueError, 'require LF'):
+            assets.stage(self.root/'stage', self.overlay)
+
     def test_missing_required_helper_rejects_cached_bundle(self):
         with ZipFile(self.apk, 'w') as package:
             package.writestr('classes.dex', b'classes')

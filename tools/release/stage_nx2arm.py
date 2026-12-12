@@ -3,13 +3,15 @@ import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import posixpath
+import shutil
 import tarfile
-from zipfile import ZipFile
+from zipfile import ZipFile, ZIP_DEFLATED
 
 
-UPSTREAM_VERSION = 'v0.4.1-alpha06'
-UPSTREAM_SHA256 = '182dc6b315e6798e892fc3b0ece6f8789367bf38d07b2bf5cc5b1efa20153602'
-PROFILES_SHA256 = '5e9cf1ba07fa020b0706d6aec1002c8b9fd3be4ae42607e65d7789a79c289480'
+UPSTREAM_VERSION = 'v0.5.0-alpha01'
+UPSTREAM_SHA256 = '46feb9fa75c5b1c3be6cc5f0dfae3ce75f05d399de93c9ee6f8451848d4964bd'
+# The APK describes the base profile set. The release ZIP is the separate rolling set.
+BASE_PROFILES_SHA256 = '2bc7a58bb8d2d66be3c19f422afcb47d2bc6cea0076975077fc32cd56e37040c'
 
 
 def safe_name(name):
@@ -66,6 +68,22 @@ def stage_overlay_font(apk, output):
         path.write_bytes(apk.read(info))
 
 
+ROLLING_FILE = 'nx2arm-profiles-rolling-r1-cedaee93.zip'
+ROLLING_SHA256 = '1eeafa1a60038dcaebfdd2fc4fef3378dbc4e30cd322a13e31a4cb27244d0f6b'
+
+
+def stage_profiles(profiles, output):
+    with profiles.open('rb') as source:
+        if hashlib.file_digest(source, 'sha256').hexdigest() != ROLLING_SHA256:
+            raise ValueError('Expected the official rolling profile ZIP')
+    with ZipFile(profiles) as archive:
+        data = json.loads(archive.read('manifest.json'))
+        if (not data['commit'].startswith('cedaee93') or len(data['ids']) != data['count']
+                or not all(f'{title}/game.tsv' in archive.namelist() for title in data['ids'])):
+            raise ValueError('Invalid rolling profile manifest')
+    shutil.copyfile(profiles, output / ROLLING_FILE)
+
+
 def stage(apk_path, output):
     verify_apk(apk_path)
     seen = set()
@@ -75,8 +93,8 @@ def stage(apk_path, output):
             raise ValueError('Unexpected nx2Arm payload format')
         payload_stamp = apk.read('assets/payload-stamp').decode('ascii').strip()
         profiles_manifest = apk.read('assets/profiles.json')
-        if json.loads(profiles_manifest)['sha256'] != PROFILES_SHA256:
-            raise ValueError('The APK profile metadata does not match the published profile ZIP')
+        if json.loads(profiles_manifest)['sha256'] != BASE_PROFILES_SHA256:
+            raise ValueError('The APK profile metadata does not match the expected base profile set')
         output.mkdir(parents=True, exist_ok=False)
         (output / 'profiles.json').write_bytes(profiles_manifest)
         (output / 'libadrenotools.so').write_bytes(apk.read('lib/arm64-v8a/libadrenotools.so'))
@@ -100,7 +118,7 @@ def stage(apk_path, output):
                     raise ValueError(f'Unexpected payload tree: {member.name}')
                 seen.add(member.name)
                 tar_member(member, 'tool', src, tools)
-        for name in ('tool/porter/phone_cli.py', 'tool/tools/nx_extract/nx_extract.dll', 'tool/toolchain/clang/bin/clang'):
+        for name in ('tool/porter/phone_cli.py', 'tool/tools/nx_extract/nx_extract.dll', 'tool/tools/dmsh_xlate/dmsh_xlate.dll', 'tool/toolchain/clang/bin/clang'):
             if name not in seen:
                 raise ValueError(f'Missing required tool: {name}')
     identifier = hashlib.sha256(f'horizon-split-tar-v2:{payload_stamp}'.encode()).hexdigest()
@@ -112,5 +130,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=f'Prepare Horizon tools from nx2Arm {UPSTREAM_VERSION}')
     parser.add_argument('apk', type=Path)
     parser.add_argument('output', type=Path, help='New output directory')
+    parser.add_argument('--profiles', type=Path, help='Official rolling ZIP to bundle for optional offline import')
     args = parser.parse_args()
     stage(args.apk, args.output)
+    if args.profiles:
+        stage_profiles(args.profiles, args.output)

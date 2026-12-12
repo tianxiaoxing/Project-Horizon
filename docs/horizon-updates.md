@@ -17,7 +17,11 @@
 **更多 → 更新** 可分别检查 Horizon 本体和官方上游组件。选择手动检查、自动检查并提示，或在空闲时更新兼容的 PC 运行环境。自动策略在启动器前台检查。外部运行环境 APK 保留 Android 安装确认。更新策略沿用已安装 PC 运行环境的空闲检查，首次下载 PC 环境仍使用初始设置流程。
 
 - **Peanuts Native** 从 [官方 Releases](https://github.com/igawa6/peanuts-native/releases) 获取发布元数据。下载时校验来源、大小和 SHA-256，并核对 APK 包名 `dev.nxnative.android.peanuts`、发布签名、安装版本和导出的 `dev.peanuts.launch.LaunchActivity`。Peanuts Native 的游戏准备与存档在它自己的应用内管理。
-- **nx2Arm** [alpha07](https://github.com/zFitness/nx2arm/releases/tag/v0.4.1-alpha07) 提供独立 Android APK、带配置的 ARM64 Linux AppImage 与清单，以及独立 Profile ZIP。alpha07 的 APK 新增 `assets/configs/edge`，内含编译和原生宿主补丁。当前 alpha06 的集成脚本只提取其配套的编译环境和工具，alpha07 的构建包需要一起验证。Horizon 保留 alpha06 的已验证工具链和原生宿主，兼容配置仍可版本化切换和回退。alpha07 的完整安装走官方 APK，内置环境要升级需要重新构建并验证 Horizon。
+- **nx2Arm** 使用 [v0.5.0-alpha01](https://github.com/zFitness/nx2arm/releases/tag/v0.5.0-alpha01) APK 中的基础编译环境、nx_extract 与 dmsh_xlate。对应的独立 rolling 配置 ZIP 已单独校验，可从环境设置选择启用或退回。上游 APK 内的 profiles.json 描述基础配置，与发布的 rolling ZIP 摘要不同。
+### 其他上游功能
+
+- **Steam 中文输入与桌面快捷方式** 取自 [DroidDeck 0.8.0085](https://github.com/Droid-Deck/DroidDeck/releases/tag/0.8.0085)。已有系统 ibus-pinyin 的环境继续使用原有安装。内嵌引擎需要 Linux 环境有 IBus。未能启动引擎时会记录日志并继续启动 Steam。宿主基线和 Gamescope、Vulkan 桥保留现有配套版本。
+- **Peanuts Native 0.2.0** 已核对[官方 APK](https://github.com/igawa6/peanuts-native/releases/tag/v0.2.0-1) 的签名、版本码 200000 和导出入口，仍由系统安装并管理应用数据。
 - **DroidDeck** 运行组件继续由 ComponentsManager 管理。源码功能按当前采用的 **0.7.11** 与官方 Release 比较获取提交，并显示上游 PR。已适配的 [#3484](https://github.com/Droid-Deck/DroidDeck/pull/3484) 可选择加入会话诊断中的固件构建时间。其他提交可进 Dev Harness 请 Agent 判断适配方式。Manifest、原生代码及 Gradle 变更走完整 APK 构建。
 
 ## 选装上游组件

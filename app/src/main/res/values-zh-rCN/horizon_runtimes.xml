@@ -57,4 +57,5 @@
     <string name="horizon_component_build_queued">Lab 构建已排队，可在 Dev Harness 查看进度。</string>
     <string name="horizon_component_build_setup">请在 Dev Harness 准备构建工具及与安装包匹配的 Horizon 源码。</string>
     <string name="horizon_pc_update_found">PC 运行环境有新版，可在 Horizon 更新页查看。</string>
+    <string name="horizon_ime_upstream">已集成 DroidDeck 0.8.0085 的 Steam 拼音引擎与桌面游戏快捷方式修复</string>
 </resources>

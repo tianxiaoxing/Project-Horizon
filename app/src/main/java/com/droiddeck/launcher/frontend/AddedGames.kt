@@ -61,26 +61,29 @@ object AddedGames {
     const val GUEST_DIR = "/root/Games"
 
     fun guestPath(context: Context, host: File): String? {
-        val path = host.absolutePath
+        val path = host.absoluteFile.invariantSeparatorsPath
         for (root in roots(context)) {
-            val dir = root.host.absolutePath
+            val dir = root.host.absoluteFile.invariantSeparatorsPath
             if (path == dir) return root.guest
             if (path.startsWith("$dir/")) return root.guest + "/" + path.removePrefix("$dir/")
         }
-        SessionPrefs.romsDir(context).takeIf { it.isNotEmpty() }?.let { roms ->
+        SessionPrefs.romsDir(context).takeIf { it.isNotEmpty() }?.let { folder ->
+            val roms = File(folder).invariantSeparatorsPath
             if (path.startsWith("$roms/")) return "/root/ROMs/" + path.removePrefix("$roms/")
         }
         StoreInstallRoot.externalGuestPath(context, host)?.let { return it }
         for (lib in SteamLibraries.list(context)) {
-            if (path == lib.path) return lib.guest
-            if (path.startsWith("${lib.path}/")) return lib.guest + "/" + path.removePrefix("${lib.path}/")
+            val base = lib.host.invariantSeparatorsPath
+            if (path == base) return lib.guest
+            if (path.startsWith("$base/")) return lib.guest + "/" + path.removePrefix("$base/")
         }
         GameStorage.effective(context)?.let { lib ->
-            if (path.startsWith("${lib.path}/")) return "$LIBRARY/" + path.removePrefix("${lib.path}/")
+            val base = File(lib.path).invariantSeparatorsPath
+            if (path.startsWith("$base/")) return "$LIBRARY/" + path.removePrefix("$base/")
         }
-        val runtime = LinuxRuntime.rootDir(context).absolutePath
+        val runtime = LinuxRuntime.rootDir(context).absoluteFile.invariantSeparatorsPath
         if (path.startsWith("$runtime/")) return "/" + path.removePrefix("$runtime/")
-        val storage = com.droiddeck.launcher.files.HorizonStorage.workspace(context).absolutePath
+        val storage = com.droiddeck.launcher.files.HorizonStorage.workspace(context).absoluteFile.invariantSeparatorsPath
         if (path.startsWith("$storage/")) return "/root/Storage/" + path.removePrefix("$storage/")
         return null
     }

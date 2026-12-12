@@ -287,7 +287,16 @@ object SessionFiles {
         val wattFiles = if (WattPayload.stage(context, root)) {
             WattPayload.desktopFiles
         } else emptyList()
-        val all = sessionFiles.map { (asset, relative) -> "linuxfs/$asset" to relative } + wattFiles
+        val imeIndex = "usr/local/share/droiddeck/ime-files.json"
+        val imeFiles = if (context.assets.list("linuxfs/usr/local/share/droiddeck")?.contains("ime-files.json") != true)
+            org.json.JSONObject() else context.assets.open("linuxfs/$imeIndex").bufferedReader().use {
+            org.json.JSONObject(it.readText()).getJSONObject("files")
+        }
+        val packagedPinyin = File(root, "usr/lib/ibus/ibus-engine-pinyin").isFile ||
+            File(root, "usr/libexec/ibus-engine-pinyin").isFile || File(root, "var/lib/dpkg/info/ibus-pinyin.list").isFile
+        val imePaths = if (packagedPinyin || imeFiles.length() == 0) emptyList() else imeFiles.keys().asSequence().toList() +
+            listOf(imeIndex, "usr/local/bin/droiddeck-steam-ime")
+        val all = (sessionFiles + imePaths.map { it to it }).map { (asset, relative) -> "linuxfs/$asset" to relative } + wattFiles
         val ledger = StageLedger(File(root, STAGED_LEDGER), apkIdentity(context))
         for ((asset, relative) in all) {
             val target = File(root, relative)
@@ -299,7 +308,10 @@ object SessionFiles {
                 context.assets.open(asset).use { input ->
                     staged.outputStream().use { output -> FileUtils.copy(input, output) }
                 }
-                installed = staged.setExecutable(true, false) && staged.renameTo(target)
+                val mode = imeFiles.optJSONObject(relative)?.optString("mode")
+                val permitted = if (mode == "0644" || relative == imeIndex) staged.setReadable(true, false)
+                    else staged.setExecutable(true, false)
+                installed = permitted && staged.renameTo(target)
             } catch (e: Exception) {
                 Log.w(TAG, "could not stage $relative", e)
             } finally {

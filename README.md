@@ -6,28 +6,39 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 - 在 PC 页游玩 Steam、进入 KDE 桌面或打开游戏商店。「Steam 网页加速」可调用瓦特工具箱处理商店和社区网页。游戏文件使用 Steam 原有的下载线路。
 - 在设备上转译兼容的 Switch 游戏并收入统一游戏库。使用者需自行提供有权使用的游戏及本地授权文件。
 - Dev Harness 提供 Codex、Claude、OpenCode 和 DeepSeek API 入口。构建需要对应源码和本地工具链，各服务按自身方式认证。
-
 - 启动器支持统一尺寸的游戏封面，以及铺满启动器的图片和视频壁纸。启用壁纸时，主要界面面板使用半透明底色；视频支持循环播放、可选声音和跳过首尾黑场。详见 [图片与动态壁纸使用说明](docs/horizon-wallpapers.md)。
 - 更新页支持 GitHub 稳定版和预览版渠道、上游组件选装和回退。详见 [更新与回退](docs/horizon-updates.md)。
 
-## 当前版本与下载
+## Android 下载与更新
 
-当前源码版本为 **3.2.0.26**（Android `versionCode 26`）。日常版和预览版可按需选择。
+**[3.2.0.26 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.26)** 适合日常使用。想体验新功能，请选择 **[3.2.0.27 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.27-preview)**。
 
-| 渠道 | 发布版本 | 说明 |
-| --- | --- | --- |
-| 稳定版 | [v3.2.0.25](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.25) | 推荐日常使用，GitHub 普通发布。 |
-| 预览版 | [v3.2.0.26-preview](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.26-preview) | 新增 Switch 双环境与上游组件中心，修复 Steam 系统按键。 |
+已安装用户从「更多 → 更新」选择稳定版或预览版并检查更新。首次安装可在对应发布页的 Assets 中下载 ARM64 APK。最低 Android 8.0，主要测试设备为骁龙平台。预览版版本号更高，不能直接覆盖降级到正式版，请勿为降级卸载应用。
 
-已安装同签名版本可在「更多 → 更新」里选择渠道，也可从发布页下载 APK 覆盖安装。 3.2.0.26 预览包为 `Project-Horizon-3.2.0.26-arm64.apk`。
+| 版本与下载 | 本版主要变化 |
+| --- | --- |
+| [3.2.0.27 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.27-preview) | 手机横屏布局、游戏详情快捷操作、nx2Arm 基础环境升级、Steam 拼音与快捷方式。 |
+| [3.2.0.26 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.26) | Switch 双运行环境、上游组件中心和 Steam 系统按键修复。与原 3.2.0.26 预览包相同。 |
 
-安装目标为 Android 8.0（API 26）及以上的 ARM64 设备。ARM64 骁龙设备是目前的测试重点，已在 OPPO Pad 3 Pro 上使用。其他设备、游戏和驱动的兼容性仍在验证。
+## 更新记录
 
-## 3.2.0.26 预览更新
+### 3.2.0.27 预览版
 
-- Switch 游戏库新增花生（Peanuts Native）入口。内置 nx2Arm 与花生可以分别启用或停用，同一 Title ID 的入口可以合并。
-- 「更多 → 更新」集中查看运行组件、上游版本和 Lab 构建入口。内置 nx2Arm 保留 alpha06，独立 APK 已验证从 alpha06 更新到 alpha07。
-- 修复 Steam 系统按键组件的安装和中继连接。主页键在将 Horizon 设为默认桌面时可打开 Steam 菜单。
+相较 3.2.0.26，这一版重点改善手机横屏操作和中文输入。
+
+- **手机横屏**。游戏列表和平台切换优先显示，添加、导入、绑定等操作收进「管理游戏」。详情页优先显示启动、返回和收藏，减少小屏滚动。
+- **Switch 转译**。内置 nx2Arm 基础环境更新到 v0.5.0-alpha01，并提供可选的离线兼容配置，保留基础配置切换入口。
+- **Steam 拼音与快捷方式**。接入 DroidDeck 0.8.0085 的拼音引擎和 Linux 环境内的快捷方式修复。中文输入需要运行环境支持 IBus。
+
+### 3.2.0.26 正式版
+
+从 3.2.0.25 升级的用户，这次可以给同一款 Switch 游戏选择不同的运行环境，也能在更新页集中管理组件。
+
+- **Switch 双环境**。内置 nx2Arm 和选装的 Peanuts Native（花生）可分别启用。授权花生的 Frontend 目录后，相同 Title ID 的游戏可以合并到一张卡片，支持选择本次入口或设置常用入口。
+- **组件更新**。「更多 → 更新」集中显示本体、花生、nx2Arm、DroidDeck 组件和 Lab 构建入口。本版内置 nx2Arm 仍为 alpha06，独立应用单独管理。
+- **Steam 系统按键**。修复辅助组件安装和按键中继连接。OPPO Pad 3 Pro 的 Steam 首页已验证 Win 键和 Alt+Tab 送达会话。首次登录时 Alt+Tab 仍可能由 Android 接收。设置为默认主屏幕后，手柄主页键可打开 Steam 菜单。
+
+本次将原 3.2.0.26 预览包转为正式版，APK 逐字节一致。已安装同版本的用户无需重装。
 
 ## 3.2.0.25 更新内容
 
@@ -45,10 +56,10 @@ git clone --recurse-submodules https://github.com/tianxiaoxing/Project-Horizon.g
 cd Project-Horizon
 ```
 
-此版本公开 Android 应用源码、运行时补丁和构建脚本。完整测试 APK 还需要另外准备 Linux、nx2Arm 及可选瓦特运行时构建输入。工具链版本、构建命令和目前的可复现范围见 [构建说明](docs/horizon-source-build.md)。使用入口见 [游戏库说明](docs/horizon-game-library.md)。现有构建说明以 3.2.0.24 源码快照为基准；3.2.0.25 不据此宣称已在空白主机上完整重建。
+此版本公开 Android 应用源码、运行时补丁和构建脚本。完整 APK 还需要另外准备 Linux、nx2Arm 及可选瓦特运行时构建输入。工具链版本、构建命令和目前的可复现范围见 [构建说明](docs/horizon-source-build.md)。使用入口见 [游戏库说明](docs/horizon-game-library.md)。3.2.0.27 和 3.2.0.28 为历史安装包，源码按版本差异整理。
 
 ## 致谢与许可
 
-Horizon 的前端与 Linux/Steam 集成基于 [DroidDeck](https://github.com/Droid-Deck/DroidDeck/tree/4349563fd10a3035810552c846f9348c3fc604ea)，Switch 转译集成了 [nx2Arm v0.4.1-alpha06](https://github.com/zFitness/nx2androidX/tree/v0.4.1-alpha06)，可选网页加速由 [Watt Toolkit 3.3.0](https://github.com/BeyondDimension/SteamTools/tree/3.3.0) 提供。
+Horizon 的前端与 Linux/Steam 集成基于 [DroidDeck](https://github.com/Droid-Deck/DroidDeck/tree/4349563fd10a3035810552c846f9348c3fc604ea)，功能更新参考 [DroidDeck 0.8.0085](https://github.com/Droid-Deck/DroidDeck/releases/tag/0.8.0085)。Switch 转译在 3.2.0.26 使用 [nx2Arm v0.4.1-alpha06](https://github.com/zFitness/nx2androidX/tree/v0.4.1-alpha06)，从 3.2.0.27 起使用 [nx2Arm v0.5.0-alpha01](https://github.com/zFitness/nx2arm/releases/tag/v0.5.0-alpha01)，可选网页加速由 [Watt Toolkit 3.3.0](https://github.com/BeyondDimension/SteamTools/tree/3.3.0) 提供。
 
 仓库许可见 [GPL-3.0](LICENSE)。nx2Arm 保留其 [GPL-3.0-or-later 通知](app/src/debug/assets/horizon/sx/NOTICE.md)和[第三方许可](app/src/debug/assets/horizon/sx/THIRD_PARTY_NOTICES.md)。其他组件保留各自的许可。Steam 与 Nintendo Switch 的商标归各自权利人所有。

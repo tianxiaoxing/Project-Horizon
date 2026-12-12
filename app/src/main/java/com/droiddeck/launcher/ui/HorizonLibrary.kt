@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -115,8 +116,7 @@ internal fun HorizonPlatformHeader(route: String, modifier: Modifier, onSelect: 
         route in setOf("store", "pc-runtime")) "desktop" else route
     val selected = sections.indexOfFirst { it.first == section }.coerceAtLeast(0)
     val enterOnTabs = route in setOf("pc", "switch", HORIZON_ANDROID_GAMES, HORIZON_ANDROID_APPS)
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Title(stringResource(title))
+    LibraryHeading(stringResource(title), modifier) {
         if (sections.size > 1) {
             SheetChips(
                 sections.map { stringResource(it.second) }, selected,
@@ -124,6 +124,22 @@ internal fun HorizonPlatformHeader(route: String, modifier: Modifier, onSelect: 
             ) {
                 onSelect(sections[it].first)
             }
+        }
+    }
+}
+
+@Composable
+private fun LibraryHeading(title: String, modifier: Modifier = Modifier, tabs: @Composable () -> Unit) {
+    if (LocalShortPane.current) {
+        Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!LocalNarrowPane.current) Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+            Box(Modifier.weight(1f)) { tabs() }
+        }
+    } else {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Title(title)
+            tabs()
         }
     }
 }
@@ -144,6 +160,9 @@ internal fun HorizonGamePage(route: String, s: FrontEndState, a: FrontEndActions
     var cardToRestore by rememberSaveable { mutableStateOf<String?>(null) }
     val game = library.games.firstOrNull { it.id == gameId }
     val grid = rememberLazyGridState()
+    val gridScope = rememberCoroutineScope()
+    val compact = LocalShortPane.current || LocalNarrowPane.current
+    var managing by rememberSaveable { mutableStateOf(false) }
     val homeScroll = rememberScrollState()
     val focus = LocalFrontFocus.current
     val keyboardMode = LocalInputModeManager.current.inputMode != InputMode.Touch
@@ -176,61 +195,86 @@ internal fun HorizonGamePage(route: String, s: FrontEndState, a: FrontEndActions
         }
     } else if (route == HORIZON_HOME) {
         Column(content.verticalScroll(homeScroll), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Title(stringResource(R.string.horizon_game_home))
             val platforms = LibraryFilter.entries.filter { it != LibraryFilter.FAVORITES }
-            SheetChips(platforms.map { stringResource(it.label) }, platforms.indexOf(filter).coerceAtLeast(0)) { filter = platforms[it] }
+            LibraryHeading(stringResource(R.string.horizon_game_home)) {
+                SheetChips(platforms.map { stringResource(it.label) }, platforms.indexOf(filter).coerceAtLeast(0),
+                    selectedModifier = Modifier.paneEntry()) { filter = platforms[it] }
+            }
             val games = library.games.filter { filter.platform == null || it.platform == filter.platform }
             val recent = games.filter { it.lastPlayed > 0 }.sortedByDescending { it.lastPlayed }.take(6)
-            val quick = recent.firstOrNull { row -> library.default(row)?.let { library.status(it) == EntryStatus.READY } == true }
+            val quick = recent.firstOrNull { library.playable(it).isNotEmpty() }
             LibraryMessage(library)
             HomeGames(R.string.horizon_game_recent, "recent", recent, library, open) {
                 if (quick != null) SecondaryButton(stringResource(R.string.horizon_game_continue, quick.title)) {
-                    library.default(quick)?.let { library.launch(quick, it, a.onSteamGame) }
+                    val entry = library.default(quick)
+                    if (entry != null) library.launch(quick, entry, a.onSteamGame)
+                    else open(quick, "tile:recent:${quick.id}")
                 }
             }
             HomeGames(R.string.horizon_game_favorites, "favorites", games.filter(library::favorite).take(8), library, open)
         }
     } else {
-        val shownFilter = fixedFilter ?: if (filter == LibraryFilter.FAVORITES) filter else LibraryFilter.ALL
+        val shownFilter = fixedFilter ?: filter
         val games = library.games.filter { row ->
             (shownFilter.platform == null || row.platform == shownFilter.platform) &&
                 (shownFilter != LibraryFilter.FAVORITES || library.favorite(row)) &&
                 (query.isBlank() || row.title.contains(query.trim(), true) || row.platformId?.contains(query.trim(), true) == true)
         }
-        Column(content, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(content, verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp)) {
             if (fixedFilter == null) {
-                Title(stringResource(R.string.horizon_game_library))
-                val views = listOf(LibraryFilter.ALL, LibraryFilter.FAVORITES)
-                SheetChips(views.map { stringResource(it.label) }, views.indexOf(shownFilter)) { filter = views[it] }
-            }
-            Actions {
-                if (fixedFilter == LibraryFilter.PC) {
-                    PrimaryButton(
-                        stringResource(R.string.games_play_steam), enabled = !s.busy,
-                        icon = Icons.Filled.PlayArrow,
-                        modifier = Modifier.testTag("pc-play-steam").controllerConfirm(!s.busy, a.onPlay),
-                        onClick = a.onPlay,
-                    )
-                }
-                SearchFilterButton(query, { query = it }, stringResource(R.string.horizon_game_search))
-                SecondaryButton(stringResource(R.string.horizon_game_add), modifier = Modifier.paneItem("horizon:add")) { dialog = GameDialog.GAME }
-                if (fixedFilter != LibraryFilter.PC) SecondaryButton(stringResource(R.string.horizon_game_bind_apk)) { dialog = GameDialog.APK }
-                if (fixedFilter == LibraryFilter.PC) {
-                    SecondaryButton(stringResource(R.string.horizon_pc_steam_page)) { onSelect("steam") }
-                    PcGameImportActions(s, a)
-                    SecondaryButton(stringResource(R.string.horizon_pc_manage_games)) { onSelect("games") }
-                    if (library.discovery?.droidDeck != null) SecondaryButton(stringResource(R.string.horizon_game_open_droiddeck), onClick = library::openDroidDeck)
+                LibraryHeading(stringResource(R.string.horizon_game_library)) {
+                    val views = LibraryFilter.entries
+                    SheetChips(views.map { stringResource(it.label) }, views.indexOf(shownFilter),
+                        selectedModifier = Modifier.paneEntry()) {
+                        filter = views[it]
+                        gridScope.launch { grid.scrollToItem(0) }
+                    }
                 }
             }
-            LibraryMessage(library)
-            if (games.isEmpty()) Text(stringResource(when {
-                library.discovery == null && !library.scanFailed -> R.string.horizon_game_scanning
-                query.isNotBlank() -> R.string.horizon_game_no_results
-                else -> R.string.horizon_game_empty
-            }), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            LazyVerticalGrid(GridCells.Adaptive(140.dp), state = grid, modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(games, key = Game::id) { row ->
+            val pc = fixedFilter == LibraryFilter.PC
+            val gap = if (compact) 8.dp else 12.dp
+            LazyVerticalGrid(GridCells.Adaptive(if (compact) 110.dp else 140.dp), state = grid,
+                modifier = Modifier.weight(1f).testTag("horizon-games"),
+                verticalArrangement = Arrangement.spacedBy(gap), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                item(key = "toolbar", span = { GridItemSpan(maxLineSpan) }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                        Actions {
+                            if (pc) {
+                                PrimaryButton(
+                                    stringResource(R.string.games_play_steam), enabled = !s.busy, compact = compact,
+                                    icon = Icons.Filled.PlayArrow,
+                                    modifier = Modifier.testTag("pc-play-steam").controllerConfirm(!s.busy, a.onPlay),
+                                    onClick = a.onPlay,
+                                )
+                            }
+                            SearchFilterButton(query, {
+                                query = it
+                                gridScope.launch { grid.scrollToItem(0) }
+                            }, stringResource(R.string.horizon_game_search))
+                            if (compact) {
+                                SecondaryButton(stringResource(if (managing) R.string.horizon_hide_tools else R.string.horizon_manage),
+                                    compact = true, modifier = Modifier.testTag("horizon-manage")) { managing = !managing }
+                            }
+                            if (!compact || managing || pc && s.pcFolderImporting) {
+                                SecondaryButton(stringResource(R.string.horizon_game_add), compact = compact,
+                                    modifier = Modifier.paneItem("horizon:add")) { dialog = GameDialog.GAME }
+                                if (pc) {
+                                    SecondaryButton(stringResource(R.string.horizon_pc_steam_page), compact = compact) { onSelect("steam") }
+                                    PcGameImportActions(s, a)
+                                    SecondaryButton(stringResource(R.string.horizon_pc_manage_games), compact = compact) { onSelect("games") }
+                                    if (library.discovery?.droidDeck != null) SecondaryButton(stringResource(R.string.horizon_game_open_droiddeck), onClick = library::openDroidDeck)
+                                } else SecondaryButton(stringResource(R.string.horizon_game_bind_apk), compact = compact) { dialog = GameDialog.APK }
+                            }
+                        }
+                        LibraryMessage(library)
+                        if (games.isEmpty()) Text(stringResource(when {
+                            library.discovery == null && !library.scanFailed -> R.string.horizon_game_scanning
+                            query.isNotBlank() -> R.string.horizon_game_no_results
+                            else -> R.string.horizon_game_empty
+                        }), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                items(games, key = { "game:${it.id}" }) { row ->
                     GameCard(row, library, showPlatform = fixedFilter == null) { open(row, "horizon:grid:${row.id}") }
                 }
             }
@@ -245,7 +289,7 @@ internal fun HorizonGamePage(route: String, s: FrontEndState, a: FrontEndActions
     }
     when (dialog) {
         GameDialog.GAME -> MetadataDialog(game, fixedFilter?.platform ?: filter.platform, library, { dialog = null }, ::setGame)
-        GameDialog.APK -> ApkBindingDialog(game, fixedFilter == LibraryFilter.SWITCH, library, { dialog = null }, ::setGame)
+        GameDialog.APK -> ApkBindingDialog(game, (fixedFilter ?: filter) == LibraryFilter.SWITCH, library, { dialog = null }, ::setGame)
         GameDialog.DROIDDECK -> if (game != null) DroidDeckBindingDialog(game, library, { dialog = null }, ::setGame)
         GameDialog.REMOVE -> if (game != null) LibraryDialog(
             stringResource(R.string.horizon_game_remove), { dialog = null },
@@ -338,7 +382,7 @@ private fun HorizonGameDetail(game: Game, library: GameLibrary, a: FrontEndActio
         onDismissRequest = { pickRuntime = false },
         title = { Text(stringResource(R.string.horizon_switch_pick)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 available.forEach { entry ->
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         SecondaryButton(launchEntryLabel(game, entry)) {
@@ -360,6 +404,15 @@ private fun HorizonGameDetail(game: Game, library: GameLibrary, a: FrontEndActio
     Box(modifier) {
         game.background?.let { CoverImage(it, Modifier.fillMaxSize().alpha(0.16f)) }
         HorizonWorkspace(game.title, Modifier.fillMaxSize(), stringResource(game.platform.label())) {
+            Actions {
+                PrimaryButton(stringResource(R.string.horizon_game_play), enabled = playable, main = true,
+                    modifier = Modifier.testTag("horizon-play").then(if (playable) requestPlayFocus else Modifier)) {
+                    if (askRuntime) pickRuntime = true else chosen?.let { library.launch(game, it, a.onSteamGame) }
+                }
+                SecondaryButton(stringResource(R.string.horizon_game_back), modifier = if (!playable) requestPlayFocus else Modifier, onClick = back)
+                SecondaryButton(stringResource(if (library.favorite(game)) R.string.horizon_game_unfavorite else R.string.horizon_game_favorite)) { library.toggleFavorite(game) }
+                SecondaryButton(stringResource(R.string.horizon_game_edit)) { open(GameDialog.GAME) }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 GameArtwork(game.cover, null, game.title, Modifier.size(96.dp), game.icon(library))
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -378,15 +431,6 @@ private fun HorizonGameDetail(game: Game, library: GameLibrary, a: FrontEndActio
             }
             if (game.description.isNotBlank()) Text(game.description, color = colors.onBackground)
             LibraryMessage(library)
-            Actions {
-                PrimaryButton(stringResource(R.string.horizon_game_play), enabled = playable, main = true,
-                    modifier = Modifier.testTag("horizon-play").then(if (playable) requestPlayFocus else Modifier)) {
-                    if (askRuntime) pickRuntime = true else chosen?.let { library.launch(game, it, a.onSteamGame) }
-                }
-                SecondaryButton(stringResource(R.string.horizon_game_back), modifier = if (!playable) requestPlayFocus else Modifier, onClick = back)
-                SecondaryButton(stringResource(if (library.favorite(game)) R.string.horizon_game_unfavorite else R.string.horizon_game_favorite)) { library.toggleFavorite(game) }
-                SecondaryButton(stringResource(R.string.horizon_game_edit)) { open(GameDialog.GAME) }
-            }
             HorizonWorkspaceSection(stringResource(R.string.horizon_game_entries)) {
                 if (game.entries.isEmpty()) Text(stringResource(R.string.horizon_game_no_entries))
                 for (entry in game.entries) {

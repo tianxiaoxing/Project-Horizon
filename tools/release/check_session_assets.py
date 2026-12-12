@@ -38,7 +38,10 @@ def source_assets(overlay=OVERLAY):
 def stage(target=OVERLAY.parents[2] / 'app/src/main', overlay=OVERLAY):
     for source, asset in source_assets(overlay).items():
         path = target / asset
-        if not path.is_file() or path.read_bytes() != source.read_bytes():
+        data = source.read_bytes()
+        if data.startswith(b'#!') and b'\r\n' in data:
+            raise ValueError(f'Linux session scripts require LF endings: {source}')
+        if not path.is_file() or path.read_bytes() != data:
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, path)
 

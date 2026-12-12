@@ -86,4 +86,6 @@
     <string name="horizon_runtime_droiddeck">DroidDeck</string>
     <string name="horizon_runtime_hnr">Horizon Native Runtime</string>
     <string name="horizon_runtime_anywhere">Project Anywhere</string>
+    <string name="horizon_manage">管理游戏</string>
+    <string name="horizon_hide_tools">收起管理</string>
 </resources>

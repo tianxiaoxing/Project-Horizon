@@ -134,6 +134,7 @@ internal fun HorizonUpstreamUpdates(s: FrontEndState, a: FrontEndActions) {
     }
     HorizonWorkspaceSection(stringResource(R.string.horizon_component_labs)) {
         Text(stringResource(R.string.horizon_component_installed, "DroidDeck ${HorizonComponents.DECK_BASE}"))
+        Text(stringResource(R.string.horizon_ime_upstream), style = MaterialTheme.typography.bodySmall)
         ComponentRelease(catalog[HorizonComponents.DECK])
         Text(stringResource(R.string.horizon_upstream_source_hint), style = MaterialTheme.typography.bodySmall)
         if (HorizonComponents.featureError) Text(stringResource(R.string.horizon_component_catalog_error))

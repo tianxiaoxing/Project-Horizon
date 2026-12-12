@@ -417,16 +417,19 @@ stop_steam_ibus() {
 start_steam_ibus() {
   [ -z "${DD_DESKTOP:-}" ] && [ "${DD_STEAM_UI:-}" != desktop ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || return 0
   command -v ibus-daemon >/dev/null 2>&1 || return 0
-  [ "$(dpkg-query -W -f='${db:Status-Status}' ibus-pinyin 2>/dev/null)" = installed ] || return 0
-
   local address attempt
+  local engine=(ibus-daemon --panel=disable --emoji-extension=disable)
+  if [ "$(dpkg-query -W -f='${db:Status-Status}' ibus-pinyin 2>/dev/null)" != installed ]; then
+    [ -x /usr/local/bin/droiddeck-steam-ime ] && [ -x /usr/local/lib/droiddeck-ime/ibus-engine-pinyin ] || return 0
+    engine=(/usr/local/bin/droiddeck-steam-ime)
+  fi
   steam_ibus_dir=$(mktemp -d "${XDG_RUNTIME_DIR:-/run/droiddeck}/ib.XXXXXX") || return 0
   address=unix:path=$steam_ibus_dir/b
-  IBUS_ADDRESS="$address" ibus-daemon --address="$address" --panel=disable --emoji-extension=disable &
+  IBUS_ADDRESS="$address" "${engine[@]}" --address="$address" &
   steam_ibus_pid=$!
   for ((attempt = 0; attempt < 30; attempt++)); do
     kill -0 "$steam_ibus_pid" 2>/dev/null || break
-    if [ -S "$steam_ibus_dir/b" ]; then
+    if [ -S "$steam_ibus_dir/b" ] && IBUS_ADDRESS="$address" timeout 1 ibus list-engine --name-only 2>/dev/null | grep -qx pinyin; then
       export IBUS_ADDRESS="$address"
       echo "== steam: IBus ready for the Pinyin keyboard"
       return 0

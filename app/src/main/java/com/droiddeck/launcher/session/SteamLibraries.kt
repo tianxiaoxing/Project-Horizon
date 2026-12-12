@@ -169,7 +169,11 @@ object SteamLibraries {
 
     internal fun overlaps(a: String, b: String): Boolean = a == b || a.startsWith("$b/") || b.startsWith("$a/")
 
-    internal fun canonical(file: File): String = UsbLink.storagePath(runCatching { file.canonicalPath }.getOrDefault(file.absolutePath))
+    internal fun canonical(file: File): String {
+        val path = runCatching { file.canonicalFile }.getOrDefault(file.absoluteFile).invariantSeparatorsPath
+        val volume = path.substringBefore('/', "")
+        return volume + UsbLink.storagePath(path.removePrefix(volume))
+    }
 
     private const val SCAN_DEPTH = 2
     private const val SCAN_LIMIT = 4000

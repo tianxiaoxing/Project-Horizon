@@ -57,4 +57,5 @@
     <string name="horizon_component_build_queued">Lab build queued. Follow progress in Dev Harness.</string>
     <string name="horizon_component_build_setup">Set up the build tools and matching Horizon checkout in Dev Harness.</string>
     <string name="horizon_pc_update_found">PC runtime update available in Horizon Updates.</string>
+    <string name="horizon_ime_upstream">Integrated from DroidDeck 0.8.0085 · Steam Pinyin engine and desktop game shortcut fix</string>
 </resources>

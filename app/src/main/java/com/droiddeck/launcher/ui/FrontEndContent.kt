@@ -110,7 +110,10 @@ internal fun Pane(
     onOpenDeveloperOptions: () -> Unit, onRequestWirelessAdb: (Boolean) -> Unit, onPairWirelessDebugging: () -> Unit,
 ) {
     BoxWithConstraints(modifier = modifier) {
-      CompositionLocalProvider(LocalNarrowPane provides (maxWidth < NarrowPaneWidth)) {
+      CompositionLocalProvider(
+          LocalNarrowPane provides (maxWidth < NarrowPaneWidth),
+          LocalShortPane provides (maxHeight < 460.dp),
+      ) {
         if (!LocalLauncherWallpaperVisible.current) {
             val backdropArt: File? = when {
                 s.pageKey != null && page != null -> null
@@ -153,7 +156,7 @@ internal fun Pane(
         if (s.pageKey == null && !s.shortcutPicker && topLevelPage(selected) in setOf(HORIZON_ANDROID_GAMES, "switch", "pc")) {
             val narrow = LocalNarrowPane.current
             HorizonPlatformHeader(selected, Modifier.fillMaxWidth().padding(horizontal = if (narrow) 16.dp else 22.dp)
-                .padding(top = if (narrow) 12.dp else 18.dp), onSelect)
+                .padding(top = if (LocalShortPane.current) 6.dp else if (narrow) 12.dp else 18.dp), onSelect)
         }
         AnimatedContent(
             targetState = target,
@@ -253,7 +256,7 @@ private fun Content(
     val narrow = LocalNarrowPane.current
     val density = androidx.compose.ui.platform.LocalDensity.current.density
     val padH = if (narrow) 16.dp else 22.dp
-    val padV = if (narrow) 12.dp else 18.dp
+    val padV = if (LocalShortPane.current) 6.dp else if (narrow) 12.dp else 18.dp
     if (selected == "setup") {
         Column(modifier = modifier.padding(horizontal = padH).padding(top = padV)) {
             SetupPanel(s, a, onOpenDeveloperOptions, onRequestWirelessAdb, onPairWirelessDebugging)

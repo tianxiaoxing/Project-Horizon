@@ -19,7 +19,7 @@ internal object HorizonComponents {
     const val DECK = "Droid-Deck/DroidDeck"
     const val PC = "Droid-Deck/DroidDeck-Components"
     const val DECK_BASE = "0.7.11"
-    const val NX_BASE = "v0.4.1-alpha06"
+    const val NX_BASE = "v0.5.0-alpha01"
     private const val PEANUTS_MIN_BUILD = 101100
     private const val DAY = 86_400_000L
     const val FIRMWARE_PR = 3484

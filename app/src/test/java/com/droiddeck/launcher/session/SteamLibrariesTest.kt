@@ -19,13 +19,21 @@ class SteamLibrariesTest {
     private val app get() = RuntimeEnvironment.getApplication()
     @get:Rule val tmp = TemporaryFolder()
 
+    private fun folder(name: String): File = File(app.cacheDir, name).apply { check(mkdirs()) }
+
+    @Test fun refusesFoldersOutsideHorizonStorage() {
+        val outside = tmp.newFolder("unowned")
+        assertTrue(SteamLibraries.add(app, outside.path) is SteamLibraries.AddResult.Refused)
+        assertFalse(File(outside, "steamapps").exists())
+    }
+
     private fun added(path: String, label: String = File(path).name): SteamLibraries.Entry =
         (SteamLibraries.add(app, path, label) as SteamLibraries.AddResult.Added).entry
 
     @Test fun addedLibrariesGetStableMountsThatSurviveRenameAndRemoval() {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
-        val docs = added(tmp.newFolder("Documents").path, "Docs")
-        val usb = added(tmp.newFolder("USB").path)
+        val docs = added(folder("Documents").path, "Docs")
+        val usb = added(folder("USB").path)
         assertEquals(listOf("/mnt/droiddeck-lib/1", "/mnt/droiddeck-lib/2"), SteamLibraries.list(app).map { it.guest })
         assertTrue(File(docs.path, "steamapps").isDirectory)
 
@@ -36,21 +44,21 @@ class SteamLibrariesTest {
         SteamLibraries.remove(app, docs.id)
         assertEquals(listOf(usb.id), SteamLibraries.list(app).map { it.id })
         assertTrue(File(docs.path, "steamapps").isDirectory)
-        assertEquals("3", added(tmp.newFolder("Again").path).id)
+        assertEquals("3", added(folder("Again").path).id)
     }
 
     @Test fun overlappingFoldersAndAFifthLibraryAreRefused() {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
-        val games = tmp.newFolder("Games")
+        val games = folder("Games")
         added(games.path)
         assertTrue(SteamLibraries.add(app, games.path) is SteamLibraries.AddResult.Refused)
         assertTrue(SteamLibraries.add(app, File(games, "inner").apply { mkdirs() }.path) is SteamLibraries.AddResult.Refused)
-        repeat(SteamLibraries.MAX - 1) { added(tmp.newFolder("L$it").path) }
-        assertTrue(SteamLibraries.add(app, tmp.newFolder("Full").path) is SteamLibraries.AddResult.Refused)
+        repeat(SteamLibraries.MAX - 1) { added(folder("L$it").path) }
+        assertTrue(SteamLibraries.add(app, folder("Full").path) is SteamLibraries.AddResult.Refused)
     }
 
     @Test fun addedLibrariesAreListedMappedAndKeepGamesFoldersFromDoubling() {
-        val pc = tmp.newFolder("PC")
+        val pc = folder("PC")
         File(pc, "steamapps").mkdirs()
         File(pc, "steamapps/appmanifest_220.acf").writeText("x")
         SessionPrefs.setAddedGamesDirs(app, listOf(pc.path))
@@ -59,7 +67,7 @@ class SteamLibrariesTest {
         assertEquals(1, Library.steamLibraries(app, "arm64").count { it.first == pc })
         assertTrue(Library.steamLibraries(app, "x86_64").any { it.first == File(pc, GameStorage.X64_CARD_DIR) })
         assertEquals(File(pc, "steamapps/common"), AddedGames.hostPath(app, "${lib.guest}/steamapps/common"))
-        val docs = added(tmp.newFolder("Documents").path)
+        val docs = added(folder("Documents").path)
         assertEquals("${docs.guest}/steamapps", AddedGames.guestPath(app, File(docs.path, "steamapps")))
         val nested = File(pc, "Other").apply { mkdirs() }
         SteamLibraries.remove(app, lib.id)
@@ -76,31 +84,31 @@ class SteamLibrariesTest {
     }
 
     @Test fun aGamesFolderRemainsDiscoverableBesideChosenGameStorage() {
-        val card = tmp.newFolder("card")
-        val games = File(card, "GameNative").path
+        val card = folder("card")
+        val games = SteamLibraries.canonical(File(card, "GameNative"))
         val selected = File(card, "Selected").apply { mkdirs() }
         SessionPrefs.setGameStorage(app, selected.path, "Selected")
         val effective = GameStorage.effective(app)!!
-        assertTrue(SteamLibraries.offered(listOf(effective.path), listOf(games), games))
+        assertTrue(SteamLibraries.offered(listOf(SteamLibraries.canonical(File(effective.path))), listOf(games), games))
         SessionPrefs.setGameStorage(app, card.path, "Card")
-        assertFalse(SteamLibraries.offered(listOf(GameStorage.effective(app)!!.path), listOf(games), games))
+        assertFalse(SteamLibraries.offered(listOf(SteamLibraries.canonical(File(GameStorage.effective(app)!!.path))), listOf(games), games))
     }
 
     private fun library(dir: File): File = dir.apply { File(this, "steamapps").mkdirs(); File(this, "steamapps/appmanifest_220.acf").writeText("x") }
 
     @Test fun pickingTheFolderAboveALibraryAddsTheLibraryInside() {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
-        val app2 = tmp.newFolder("OtherApp")
+        val app2 = folder("OtherApp")
         library(File(app2, "Steam"))
         val entry = (SteamLibraries.add(app, app2.path) as SteamLibraries.AddResult.Added).entry
         assertEquals(File(app2, "Steam").path, entry.path)
         assertEquals("OtherApp", entry.label)
-        val empty = tmp.newFolder("Empty")
+        val empty = folder("Empty")
         assertEquals(empty.path, (SteamLibraries.add(app, empty.path) as SteamLibraries.AddResult.Added).entry.path)
     }
 
     @Test fun scanLooksTwoLevelsDownAndSkipsHiddenAndAppFolders() {
-        val volume = tmp.newFolder("volume")
+        val volume = folder("volume")
         val shallow = library(File(volume, "SteamLibrary"))
         val deep = library(File(volume, "Some App/Steam"))
         library(File(volume, "Android/data/x"))
@@ -118,7 +126,7 @@ class SteamLibrariesTest {
     }
 
     @Test fun finishedDownloadsWithoutManifestsCountAsGames() {
-        val steam = File(tmp.newFolder("card"), "Other/Steam")
+        val steam = File(folder("card"), "Other/Steam")
         val common = File(steam, "steamapps/common").apply { mkdirs() }
         assertEquals(0, SteamLibraries.gameCount(steam))
         val done = depotInstall(common, "Done")
@@ -137,7 +145,7 @@ class SteamLibrariesTest {
 
     @Test fun addedLibrariesImportFinishedDownloadsWithoutManifests() {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
-        val steam = tmp.newFolder("Steam")
+        val steam = folder("Steam")
         val game = depotInstall(File(steam, "steamapps/common"), "Game")
         val lib = added(steam.path)
         val scanned = AddedGames.scan(app).single()

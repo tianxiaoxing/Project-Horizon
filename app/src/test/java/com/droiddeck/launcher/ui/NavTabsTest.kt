@@ -279,6 +279,29 @@ class NavTabsTest {
         }
     }
 
+    @Test fun shortPcPaneKeepsGamesVisibleAndManagementAccessible() {
+        val host = org.robolectric.Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).create().get()
+        val pc = Library.SteamGame(12, "Local game", null, "steam")
+        val library = GameLibrary(host, { listOf(pc) }, { true }, {})
+        library.scanned(GameDiscovery(emptyList(), emptyList(), null, org.projecthorizon.library.PeanutsRuntime.Scan(), false, false))
+        compose.setContent {
+            DroidDeckTheme {
+                CompositionLocalProvider(LocalGameLibrary provides library, LocalShortPane provides true) {
+                    Box(Modifier.width(480.dp).height(204.dp)) {
+                        HorizonGamePage("pc", state(), actions(), Modifier.fillMaxSize()) {}
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("pc-play-steam").assertIsDisplayed()
+        compose.onNode(hasText("Local game") and hasClickAction()).assertIsDisplayed()
+        val manage = compose.onNodeWithTag("horizon-manage")
+        manage.assertIsDisplayed().performClick()
+        compose.onNodeWithText(ctx.getString(R.string.horizon_pc_steam_page)).assertIsDisplayed()
+        manage.performClick()
+        compose.onNode(hasText("Local game") and hasClickAction()).assertIsDisplayed()
+    }
+
     @Test fun libraryCardsAlignAcrossAndroidIconsPcCoversAndSwitchPlaceholders() {
         val host = org.robolectric.Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).create().get()
         val cover = File(host.cacheDir, "pc-cover.png")
