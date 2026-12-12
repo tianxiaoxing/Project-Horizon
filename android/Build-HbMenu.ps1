@@ -46,3 +46,17 @@ if (Test-Path -LiteralPath $oldMenu) { Remove-Item -LiteralPath $oldMenu }
 if ($LASTEXITCODE) { throw 'Maze compile failed' }
 & "$bin/ld.lld.exe" -static --gc-sections --no-undefined -T "$root/samples/display-journal/image.ld" --oformat=binary "$BuildDir/pocket-maze.o" "$BuildDir/journal-memory.o" -o "$BuildDir/assets/pocket-maze.nro"
 if ($LASTEXITCODE) { throw 'Maze link failed' }
+
+# Locally rebuilt, unsigned homebrew package. See android/tests/package_games.py.
+$checksums=@{
+    'Orbit Pong.xci'='223d9380b7a7ee519bfb1da58cce039cd1d542e0fdb3fb172897fdc8091a583a'
+    '2048.nsp'='8a9a5adc2194d8018cfd3fbff7ee2bf71d3ed73694c6ba92ad28852d96a337c7'
+    '2048.jpg'='8911b2abf93f7929199b16d5f0e6fcbf43b012e61f1355a69c041dd4c7bba3df'
+    '2048-LICENSE.txt'='0be31ab7d370ec84e0228ea77bc8222764e2ae7ce3d7dc4b5c2ee66411b089d8'
+}
+foreach($file in $checksums.Keys) {
+    if ((Get-FileHash -LiteralPath "$root/work/020/$file").Hash -ne $checksums[$file]) {
+        throw "Unexpected $file. Rebuild the local homebrew test package per android/tests/package_games.py"
+    }
+    Copy-Item -LiteralPath "$root/work/020/$file" -Destination "$BuildDir/assets/"
+}

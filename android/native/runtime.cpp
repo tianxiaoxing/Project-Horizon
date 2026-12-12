@@ -863,7 +863,14 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
     if (portable) return Fault::instruction;
 #endif
     Fault fault = Fault::none;
-    if (menu && menu->system_entry) {
+    if (menu && menu->game()) {
+        const size_t ro=menu->ro_start, data=menu->data_start;
+        if (!portable || !image || menu->loader || menu->system_entry || size>kMaxImage ||
+            ((ro | data) & (kGuestPage-1)) || ro>=data || data>=size ||
+            menu->bss_size>kMaxImage-size) return Fault::image;
+        // NSO is entered at the beginning of text, with a process thread handle.
+        layout={0,ro,ro,data,data,size+menu->bss_size,0,size};
+    } else if (menu && menu->system_entry) {
         // ExeFS NSO entry uses the process ABI. HorizonPackage verifies the three
         // LZ4 sections and the exact nx-hbloader build before this call.
         if (!portable || size!=0x12000 || word(image,0)!=0x14000020 ||
@@ -883,7 +890,7 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
     auto& registers = cpu.regs;
     registers[0] = kGuestConfig;
     registers[1] = UINT64_MAX;
-    if (menu && menu->system_entry) {
+    if (menu && (menu->system_entry || menu->game())) {
         registers[0]=0;
         registers[1]=kMainThreadHandle;
     }
@@ -1023,6 +1030,12 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
                 exited = true;
                 return finish();
             case Svc::output_debug_string:
+                if (menu && menu->game() && (debug_calls>=kDebugCallLimit ||
+                        registers[1]>kDebugLimit-output.size())) {
+                    // Diagnostic capacity must not end a long-running game.
+                    registers[0]=kernel_result(125);
+                    break;
+                }
                 if (++debug_calls > kDebugCallLimit) return Fault::debug_quota;
                 fault = output_debug(memory, registers, output);
                 if (fault != Fault::none) return fault;
@@ -1032,6 +1045,10 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
                 break;
             case Svc::send_with_tls:
                 registers[0] = ipc.send(registers[0], memory.write(kGuestTls, kTlsMessageSize), kTlsMessageSize, ipc_port);
+                if (menu && menu->self_exit) {
+                    exited=true;
+                    return finish();
+                }
                 break;
             case Svc::send_with_user_buffer:
                 send_request(memory, ipc, ipc_port, registers);

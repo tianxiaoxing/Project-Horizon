@@ -712,6 +712,7 @@ uint32_t IpcSession::send_vi(Entry& entry, uint8_t* page, size_t size, IpcPort& 
                 std::copy_n("dispdrv", 8, parcel + 40);
                 return send(0, display.producer, 16, 48);
             }
+            case 2021: // CloseLayer
             case 2031:
                 if (arguments != 8) return kInvalidUserBuffer;
                 if (!display.producer || read64(arg, 0) != display.producer) return send(invalid_object);
@@ -842,7 +843,7 @@ uint32_t IpcSession::send_menu(Entry& entry, uint8_t* page, size_t size, IpcPort
     if (ep==Endpoint::offline_ssl) return send(r.domain_close ? 0 : kNotImplemented);
     if (domain) {
         if (r.domain_close) return send(0);
-        if (r.object == 1 && cmd == 300 && r.copy_process && r.send_pid) return send(0,0,0,2);
+        if (r.object == 1 && (cmd == 300 || (menu_->game() && cmd == 0)) && r.copy_process && r.send_pid) return send(0,0,0,2);
         if (r.object == 2 && (cmd <= 4 || cmd == 11 || cmd == 20 || cmd == 1000))
             return send(0,0,0,10+cmd);
         if (r.object == 10) {
@@ -851,8 +852,20 @@ uint32_t IpcSession::send_menu(Entry& entry, uint8_t* page, size_t size, IpcPort
             if (cmd == 5 || cmd == 6 || cmd == 9) return send(0, cmd == 9, 4);
         }
         if (r.object == 11 && (cmd == 1 || cmd == 2 || (cmd >= 10 && cmd <= 12))) return send(0);
+        if (menu_->game()) {
+            // One visible application owns the only foreground window.
+            if (r.object==12 && cmd==10) return send(0);
+            if (r.object==11 && cmd==0) { // ISelfController::Exit ends the process.
+                menu_->self_exit=true;
+                return send(0);
+            }
+            if (r.object==11 && (cmd==13 || cmd==16)) return send(0);
+            if (r.object==30 && cmd==40) return send(0,1,1);
+        }
         if (r.object == 12 && cmd == 1) return send(0,0,8);
     }
+    if (ep==Endpoint::apm && cmd==0) return handle(Endpoint::apm_session,ReplyHandle::move);
+    if (ep==Endpoint::apm && cmd==1) return send(0,0,4); // Handheld mode
     if (ep==Endpoint::power && cmd==0 && menu_->battery>=0 && menu_->battery<=100)
         return send(0,menu_->battery,4);
     if(ep==Endpoint::account || ep==Endpoint::profile || ep==Endpoint::applications) {
@@ -986,7 +999,8 @@ uint32_t IpcSession::send(uint64_t handle, uint8_t* page, size_t size, IpcPort& 
         }
         uint32_t result = kernel_result(125);
         if (entry->initialized) {
-            if (menu_ && name == 0x454174656c707061) result = open(Endpoint::applet, out_handle);
+            if (menu_ && (name == 0x454174656c707061 || (menu_->game() && name==0x454f74656c707061))) result = open(Endpoint::applet, out_handle);
+            else if (menu_ && menu_->game() && name==0x6d7061) result = open(Endpoint::apm, out_handle);
             else if (menu_ && name == 0x646968) result = open(Endpoint::hid, out_handle);
             else if (menu_ && name == 0x7379733a746573) result = open(Endpoint::settings, out_handle);
             else if (menu_ && name == 0x753a6c70) result = open(Endpoint::pl, out_handle);

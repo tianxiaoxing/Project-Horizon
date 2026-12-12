@@ -10,12 +10,26 @@ import java.util.*;
 // Sequential reads work with Android document providers. Never copy a whole game into RAM.
 final class HorizonPackage {
     private static final String LOADER = "ce3aa25b3c4e4d96dd262a31cc7a126d7782d38038d95cdacd22d9c0aa3119a4";
+    private static final int MAX_NSO=16*1024*1024, MAX_EXEFS=34*1024*1024;
     private static final class Entry {
         final long offset, length;
-        Entry(long offset,long length) { this.offset=offset; this.length=length; }
+        final int hashed;
+        final byte[] hash;
+        Entry(long offset,long length,int hashed,byte[] hash) {
+            this.offset=offset; this.length=length; this.hashed=hashed; this.hash=hash;
+        }
     }
     private static void require(boolean ok) throws IOException {
         if (!ok) throw new IOException("文件结构不完整或格式不受支持");
+    }
+    private static MessageDigest sha256() {
+        try { return MessageDigest.getInstance("SHA-256"); }
+        catch(NoSuchAlgorithmException unavailable) { throw new AssertionError(unavailable); }
+    }
+    private static void verify(MessageDigest sha,byte[] data,int off,int size,byte[] expected,int pos) throws IOException {
+        sha.update(data,off,size);
+        if(!MessageDigest.isEqual(sha.digest(),Arrays.copyOfRange(expected,pos,pos+32)))
+            throw new IOException("游戏包 SHA-256 校验失败，文件可能已损坏");
     }
     private static ByteBuffer read(DataInputStream in,int size) throws IOException {
         byte[] bytes=new byte[size];
@@ -24,13 +38,22 @@ final class HorizonPackage {
     }
     private static void skip(DataInputStream in,long bytes) throws IOException {
         require(bytes>=0);
+        byte[] discard=null;
         while(bytes>0) {
             long count=in.skip(bytes);
-            if (count<=0) { in.readByte(); count=1; }
+            if(count<=0) {
+                // Some document providers expose only sequential reads.
+                if(discard==null) discard=new byte[32*1024];
+                count=Math.min(bytes,discard.length);
+                in.readFully(discard,0,(int)count);
+            }
             bytes-=count;
         }
     }
-    private static Map<String,Entry> entries(DataInputStream in,boolean card,long length) throws IOException {
+
+    // Offsets in both PFS0 and HFS0 are relative to the end of their name table.
+    private static Map<String,Entry> entries(DataInputStream in,boolean card,long length,Entry parent) throws IOException {
+        require(length>=16);
         ByteBuffer header=read(in,16);
         require(header.getInt()==(card?0x30534648:0x30534650));
         int count=header.getInt(), names=header.getInt(), stride=card?64:24;
@@ -38,6 +61,12 @@ final class HorizonPackage {
         int size=count*stride+names;
         require(length>=16+size);
         ByteBuffer table=read(in,size);
+        if(parent!=null) {
+            require(parent.hashed>=Math.min(512,16+size) && parent.hashed<=16+size);
+            MessageDigest sha=sha256();
+            sha.update(header.array());
+            verify(sha,table.array(),0,parent.hashed-16,parent.hash,0);
+        }
         Map<String,Entry> result=new HashMap<>();
         for (int i=0;i<count;i++) {
             int pos=i*stride;
@@ -49,70 +78,177 @@ final class HorizonPackage {
             while(end<size && table.get(end)!=0 && end-begin<256) end++;
             require(end<size && end>begin && table.get(end)==0);
             String item=new String(table.array(),begin,end-begin,StandardCharsets.UTF_8);
-            require(result.put(item,new Entry(start,bytes))==null);
+            int hashed=card?table.getInt(pos+20):0;
+            if(card) require(hashed>=0 && hashed<=bytes && table.getLong(pos+24)==0);
+            byte[] hash=card?Arrays.copyOfRange(table.array(),pos+32,pos+64):null;
+            require(result.put(item,new Entry(start,bytes,hashed,hash))==null);
+        }
+        List<Entry> physical=new ArrayList<>(result.values());
+        physical.sort(Comparator.comparingLong(e->e.offset));
+        long end=0;
+        for(Entry entry:physical) {
+            if(entry.length==0) continue;
+            require(entry.offset>=end);
+            end=entry.offset+entry.length;
         }
         return result;
     }
+
+    private static Map<String,Entry> index(DataInputStream in,long length,boolean card,boolean verifyCard) throws IOException {
+        if (length<0) length=Long.MAX_VALUE;
+        if (!card) return entries(in,false,length,null);
+        ByteBuffer head=read(in,0x200);
+        require(head.getInt(0x100)==0x44414548);
+        long root=head.getLong(0x130),size=head.getLong(0x138);
+        require(root>=512 && root<=length && root<=32*1024*1024);
+        require(size>=0 && size<=length-root && size<=Integer.MAX_VALUE);
+        skip(in,root-512);
+        Entry partition=new Entry(root,length-root,(int)size,Arrays.copyOfRange(head.array(),0x140,0x160));
+        Entry secure=entries(in,true,length-root,verifyCard?partition:null).get("secure");
+        if(secure==null) throw new IOException("XCI 缺少 secure 分区");
+        skip(in,secure.offset);
+        return entries(in,true,secure.length,verifyCard?secure:null);
+    }
+
+    // The launcher accepts a standalone ExeFS or an unencrypted Program NCA3.
+    // Return the original NSO0 bytes. Only the caller decides how to execute them.
+    static byte[] game(InputStream source,long length,boolean card) throws IOException {
+        DataInputStream in=new DataInputStream(source);
+        try {
+            Map<String,Entry> files=index(in,length,card,true);
+            List<Entry> archives=new ArrayList<>();
+            for(Map.Entry<String,Entry> file:files.entrySet())
+                if(file.getKey().endsWith(".nca")) archives.add(file.getValue());
+            if(archives.isEmpty() && !card) return executable(in,files);
+            if(files.containsKey("main")) throw new IOException("不支持混合 ExeFS 与 NCA 的游戏包");
+            archives.sort(Comparator.comparingLong(e->e.offset));
+            long cursor=0;
+            for(Entry e:archives) {
+                require(e.length>=0xc00);
+                skip(in,e.offset-cursor);
+                ByteBuffer header=read(in,0xc00);
+                cursor=e.offset+0xc00;
+                if(card) {
+                    require(e.hashed>=512 && e.hashed<=header.capacity());
+                    verify(sha256(),header.array(),0,e.hashed,e.hash,0);
+                }
+                if(header.getInt(0x200)!=0x3341434e)
+                    throw new IOException("NCA 头已加密或格式不受支持，当前只支持明文 NCA3");
+                require(header.getLong(0x208)==e.length);
+                if(header.get(0x205)==0) return program(in,header,e.length);
+            }
+            throw new IOException("未找到 Program NCA，更新包和附加内容不能单独运行");
+        } catch(EOFException truncated) {
+            throw new IOException("游戏包已截断",truncated);
+        }
+    }
+
+    // Section zero in a Program NCA is its code partition. Check the FS
+    // header and hash table, then every PFS0 block (including the short tail).
+    private static byte[] program(DataInputStream in,ByteBuffer header,long length) throws IOException {
+        long start=Integer.toUnsignedLong(header.getInt(0x240))*512;
+        long end=Integer.toUnsignedLong(header.getInt(0x244))*512;
+        require(start>=0xc00 && end>start && end<=length);
+        MessageDigest sha=sha256();
+        verify(sha,header.array(),0x400,0x200,header.array(),0x280);
+        if(header.get(0x404)!=1) throw new IOException("不支持加密的 NCA 程序分区");
+        if(header.getShort(0x400)!=2 || header.get(0x402)!=1 || header.get(0x403)!=2 ||
+                header.get(0x405)!=0 || header.getInt(0x42c)!=2)
+            throw new IOException("当前只支持两层 SHA-256 校验的 ExeFS 分区");
+        int block=header.getInt(0x428);
+        long hashOffset=header.getLong(0x430), hashLength=header.getLong(0x438);
+        long dataOffset=header.getLong(0x440), dataLength=header.getLong(0x448);
+        if(dataLength>MAX_EXEFS) throw new IOException("ExeFS 超出 34 MiB 运行范围");
+        require(dataLength>=16 && dataOffset>=0 && dataOffset<=end-start-dataLength);
+        require(block>=512 && (block&(block-1))==0);
+        require(hashLength==((dataLength+block-1)/block)*32 && hashOffset>=0 && hashOffset<=dataOffset-hashLength);
+        skip(in,start-0xc00+hashOffset);
+        byte[] hashes=read(in,(int)hashLength).array();
+        verify(sha,hashes,0,hashes.length,header.array(),0x408);
+        skip(in,dataOffset-hashOffset-hashLength);
+        byte[] pfs=read(in,(int)dataLength).array();
+        for(int off=0;off<pfs.length;off+=block)
+            verify(sha,pfs,off,Math.min(block,pfs.length-off),hashes,(off/block)*32);
+        DataInputStream exefs=new DataInputStream(new ByteArrayInputStream(pfs));
+        return executable(exefs,entries(exefs,false,dataLength,null));
+    }
+
+    private static byte[] executable(DataInputStream in,Map<String,Entry> files) throws IOException {
+        Entry main=files.get("main"),meta=files.get("main.npdm");
+        if(main==null || meta==null) throw new IOException("未找到可执行的 ExeFS 主程序");
+        for(String name:files.keySet())
+            if(name.equals("rtld") || name.equals("sdk") || name.startsWith("subsdk"))
+                throw new IOException("游戏依赖多个 NSO 模块，当前只支持独立 main");
+        if(main.length>MAX_NSO) throw new IOException("主程序超出 16 MiB 运行范围");
+        require(main.length>=0x100 && meta.length>=0x80 && meta.length<=1024*1024);
+        long cursor=0;
+        if(meta.offset<main.offset) {
+            skip(in,meta.offset);
+            checkMeta(in,meta);
+            cursor=meta.offset+meta.length;
+        }
+        skip(in,main.offset-cursor);
+        ByteBuffer nso=read(in,(int)main.length);
+        require(nso.getInt(0)==0x304f534e);
+        if(meta.offset>=main.offset) {
+            skip(in,meta.offset-main.offset-main.length);
+            checkMeta(in,meta);
+        }
+        return nso.array();
+    }
+    private static void checkMeta(DataInputStream in,Entry meta) throws IOException {
+        ByteBuffer npdm=read(in,(int)meta.length);
+        require(npdm.getInt(0)==0x4154454d);
+        if((npdm.get(12)&1)==0) throw new IOException("当前只支持 64 位 ARM 程序");
+    }
     static byte[] load(InputStream source,long length,boolean card) throws IOException {
         DataInputStream in=new DataInputStream(source);
-        if (length<0) length=Long.MAX_VALUE;
-        if (card) {
-            ByteBuffer head=read(in,0x200);
-            require(head.getInt(0x100)==0x44414548);
-            long root=head.getLong(0x130);
-            require(root>=512 && root<=length && root<=32*1024*1024);
-            skip(in,root-512);
-            Entry secure=entries(in,true,length-root).get("secure");
-            require(secure!=null);
-            skip(in,secure.offset);
-            length=secure.length;
-        }
-        Map<String,Entry> files=entries(in,card,length);
+        Map<String,Entry> files=index(in,length,card,false);
         int content=0;
         for(String name:files.keySet()) if(name.endsWith(".nca")) content++;
-        if(content!=0) throw new IOException((card?"XCI":"NSP")+" 内含 "+content+" 个 NCA，当前版本没有对应的游戏执行支持");
-        Entry main=files.get("main");
-        if (main==null || !files.containsKey("main.npdm")) throw new IOException("未找到可执行的 ExeFS 主程序");
-        if (main.length!=39834) throw new IOException("此 ExeFS 程序尚未适配");
-        skip(in,main.offset);
-        ByteBuffer nso=read(in,(int)main.length);
-        try {
-            MessageDigest sha=MessageDigest.getInstance("SHA-256");
-            StringBuilder hex=new StringBuilder();
-            for(byte b:sha.digest(nso.array())) hex.append(String.format(Locale.ROOT,"%02x",b&255));
-            if(!LOADER.contentEquals(hex)) throw new IOException("当前只支持已验证的 nx-hbloader 2.4.5");
-            require(nso.getInt(0)==0x304f534e && nso.getInt(12)==0x3f);
-            byte[] ram=new byte[0x12000];
-            for(int i=0;i<3;i++) {
-                int p=16+i*16, src=nso.getInt(p), dst=nso.getInt(p+4), size=nso.getInt(p+8);
-                int packed=nso.getInt(0x60+i*4);
-                inflate(nso.array(),src,packed,ram,dst,size);
-                sha.update(ram,dst,size);
-                require(Arrays.equals(sha.digest(),Arrays.copyOfRange(nso.array(),0xa0+32*i,0xc0+32*i)));
-            }
-            return ram;
-        } catch(NoSuchAlgorithmException unavailable) { throw new AssertionError(unavailable); }
+        if(content!=0) throw new IOException((card?"XCI":"NSP")+" 内含 "+content+" 个 NCA，不能作为 hbmenu 引导器");
+        return loader(executable(in,files));
+    }
+    static boolean isLoader(byte[] nso) {
+        if(nso.length!=39834) return false;
+        StringBuilder hex=new StringBuilder();
+        for(byte b:sha256().digest(nso)) hex.append(String.format(Locale.ROOT,"%02x",b&255));
+        return LOADER.contentEquals(hex);
+    }
+    static byte[] loader(byte[] image) throws IOException {
+        if(!isLoader(image)) throw new IOException("当前只支持已验证的 nx-hbloader 2.4.5");
+        ByteBuffer nso=ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN);
+        require(nso.getInt(0)==0x304f534e && nso.getInt(12)==0x3f);
+        byte[] ram=new byte[0x12000];
+        MessageDigest sha=sha256();
+        for(int i=0;i<3;i++) {
+            int p=16+i*16, src=nso.getInt(p), dst=nso.getInt(p+4), size=nso.getInt(p+8);
+            int packed=nso.getInt(0x60+i*4);
+            inflate(image,src,packed,ram,dst,size);
+            verify(sha,ram,dst,size,image,0xa0+32*i);
+        }
+        return ram;
     }
 
     // LZ4 raw block, including overlapping matches.
-    private static void inflate(byte[] src,int i,int packed,byte[] dst,int o,int size) throws IOException {
+    static void inflate(byte[] src,int i,int packed,byte[] dst,int o,int size) throws IOException {
         require(i>=0 && packed>0 && i<=src.length-packed && o>=0 && size>0 && o<=dst.length-size);
         int end=i+packed, base=o, limit=o+size;
         while(i<end) {
             int token=src[i++]&255, n=token>>>4;
-            if(n==15) { int x; do { require(i<end); x=src[i++]&255; n+=x; } while(x==255); }
+            if(n==15) { int x; do { require(i<end); x=src[i++]&255; require(x<=limit-o-n); n+=x; } while(x==255); }
             require(n<=end-i && n<=limit-o);
             System.arraycopy(src,i,dst,o,n);
             i+=n; o+=n;
             if(i==end) break;
-            require(i+2<=end);
+            require(end-i>=2);
             int distance=(src[i]&255)|((src[i+1]&255)<<8);
             i+=2;
             require(distance>0 && distance<=o-base);
-            n=token&15;
-            if(n==15) { int x; do { require(i<end); x=src[i++]&255; n+=x; } while(x==255); }
-            require(n+4<=limit-o);
-            for(int j=0;j<n+4;j++,o++) dst[o]=dst[o-distance];
+            n=(token&15)+4;
+            if(n==19) { int x; do { require(i<end); x=src[i++]&255; require(x<=limit-o-n); n+=x; } while(x==255); }
+            require(n<=limit-o);
+            for(int j=0;j<n;j++,o++) dst[o]=dst[o-distance];
         }
         require(o==limit);
     }

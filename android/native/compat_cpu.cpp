@@ -2,6 +2,8 @@
 #include "compat_cpu.hpp"
 #include "menu_session.hpp"
 #include <map>
+#include <cstring>
+#include <algorithm>
 #include <unicorn/unicorn.h>
 #include <unicorn/arm64.h>
 #include <new>
@@ -25,6 +27,8 @@ private:
     size_t mapped_heap_ = 0;
     std::map<uint64_t, size_t> shared_;
     uint64_t library_call_ = 0;
+    enum FbApi { Create, Linear, Close, Begin, End, FbCount };
+    std::array<uint64_t,FbCount> fb_{};
     uint64_t buttons_ = 0;
     struct Context {
         uc_context* ptr = nullptr;
@@ -395,6 +399,7 @@ Fault Cpu::worker_return(uint64_t& pc) {
 Fault Cpu::menu_call(uint64_t& pc) {
     auto& menu = *exec_.menu;
     const uint64_t offset = library_call_ - (exec_.entry - 0x80);
+    const auto call = library_call_;
     library_call_ = 0;
     uint64_t x0 = 0, x1 = 0;
     if (failed(uc_reg_read(cpu_, UC_ARM64_REG_X0, &x0)) ||
@@ -403,29 +408,31 @@ Fault Cpu::menu_call(uint64_t& pc) {
     // EdiZon draws directly into the linear RGBA buffer returned by libnx.
     // Enter and leave only at the pinned framebuffer ABI boundaries.
     if (!menu.loader) {
-        auto delta = static_cast<int>(offset)-static_cast<int>(menu.fb_create);
+        const auto api=std::find(fb_.begin(),fb_.end(),call)-fb_.begin();
         auto reg = [&](int i) {
             uint64_t v=0;
             uc_reg_read(cpu_,UC_ARM64_REG_X0+i,&v);
             return static_cast<unsigned>(v);
         };
-        switch(delta) {
-            case 0:
+        switch(api) {
+            case Create:
                 if (reg(2)!=1280 || reg(3)!=720 || reg(4)!=1) return Fault::map;
                 menu.graphics=true;
                 x0=0; break;
-            case -0xf0: x0=0; break;
-            case -0x60: menu.graphics=false; x0=0; break;
-            case 0x290: {
+            case Linear: x0=0; break;
+            case Close: menu.graphics=false; x0=0; break;
+            case Begin: {
+                if(!menu.graphics) return Fault::map;
                 const uint32_t stride=1280*4;
                 if (x1 && failed(uc_mem_write(cpu_,x1,&stride,4))) return Fault::map;
                 x0=MenuSession::surface;
                 break;
             }
-            case 0x310: {
+            case End: {
+                if(!menu.graphics) return Fault::map;
                 ++menu.frames;
                 waits_=0;
-                if (buttons_) {
+                if (buttons_ && !menu.continuous) {
                     buttons_=0;
                     menu.input(0);
                     if (!tasks_.empty()) switching_=true;
@@ -534,9 +541,49 @@ Fault Cpu::run(const std::vector<CpuRegion>& regions) {
     if (failed(uc_hook_add(cpu_, &interrupt_hook, UC_HOOK_INTR, reinterpret_cast<void*>(on_interrupt), this, 1, 0)) ||
         (!exec_.menu && failed(uc_hook_add(cpu_, &block_hook, UC_HOOK_BLOCK, reinterpret_cast<void*>(on_block), this, 1, 0)))) return Fault::map;
     if (exec_.menu && !exec_.menu->loader) {
-        for (int delta : {0,-0xf0,-0x60,0x290,0x310}) {
+        if (exec_.menu->game()) {
+            // Resolve all five libnx linear framebuffer entry points together.
+            // Match the compiled library, independent of its position in .text.
+            constexpr uint32_t variants[][FbCount][6]={{
+                {0xa9a47bfd,0x910003fd,0xa90573fb,0xb4000500,0xa90153f3,0xaa0003f3},
+                {0xb40003e0,0xa9be7bfd,0x910003fd,0xa90153f3,0xaa0003f3,0x39413001},
+                {0xb40003e0,0xa9be7bfd,0x910003fd,0xa90153f3,0xaa0003f3,0x39413000},
+                {0xa9bd7bfd,0x910003fd,0xa90153f3,0xaa0003f3,0x39413000,0x360002e0},
+                {0xa9bc7bfd,0x910003fd,0xa90153f3,0xaa0003f3,0x39413000,0x360004a0}
+            },{
+                {0xb40011e0,0xa9a47bfd,0x910003fd,0xa90153f3,0xaa0003f3,0xaa0103e0},
+                {0xb40003e0,0x39413002,0xaa0003e1,0x52822b20,0x36000082,0xf9401822},
+                {0xb4000400,0x39413001,0x360003c1,0xa9be7bfd,0xaa0003e1,0x910003fd},
+                {0xaa0103e4,0x39413001,0x36000321,0xaa0003e3,0xa9bd7bfd,0xd2800002},
+                {0xa9bc7bfd,0x910003fd,0xa90153f3,0xaa0003f3,0x39413000,0x36000aa0}
+            }};
+            const auto& text=regions.front();
+            if (!text.initial || text.address!=exec_.entry || text.size!=exec_.menu->ro_start) return Fault::map;
+            for(const auto& entry:variants) {
+                std::array<uint64_t,FbCount> symbols{};
+                for (size_t i=0;i+sizeof(entry[0])<=text.size;i+=4) {
+                    for (unsigned j=0;j<FbCount;j++) {
+                        if (!std::memcmp(text.initial+i,entry[j],sizeof(entry[j]))) {
+                            if(symbols[j]) return Fault::image;
+                            symbols[j]=text.address+i;
+                        }
+                    }
+                }
+                if (std::find(symbols.begin(),symbols.end(),0)==symbols.end()) {
+                    fb_=symbols;
+                    break;
+                }
+            }
+            if (!fb_[Create]) {
+                exec_.diagnostic="Unsupported display library";
+                return Fault::image;
+            }
+        } else {
+            const auto address=exec_.entry-0x80+exec_.menu->fb_create;
+            fb_={address,address-0xf0,address-0x60,address+0x290,address+0x310};
+        }
+        for (auto address : fb_) {
             uc_hook hook{};
-            auto address=exec_.entry-0x80+exec_.menu->fb_create+delta;
             if (failed(uc_hook_add(cpu_, &hook, UC_HOOK_CODE, reinterpret_cast<void*>(on_library),this,address,address))) return Fault::map;
         }
     }

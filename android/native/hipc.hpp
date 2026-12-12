@@ -25,6 +25,7 @@ class IpcSession {
 public:
     explicit IpcSession(bool trace = false, MenuSession* menu = nullptr) : trace_(trace), menu_(menu) {}
     bool mount_menu(const uint8_t* image, size_t size,VolumeStore& store) {
+        if (menu_->game()) return !volume_.mount(store);
         if (!menu_->loader) return !volume_.mount_application(store,image,size);
         if (menu_->system_entry) {
             const auto& hb=menu_->programs.at("hbmenu.nro");
@@ -46,7 +47,7 @@ public:
 private:
     enum class Endpoint { closed, sm, set, audio_manager, audio_out, audio_event, fs,
                           time, system_clock, steady_clock, timezone, vi_root, vi_app, vi_relay,
-                          applet, applet_event, hid, hid_resource, hid_memory, settings, pl, font_memory, applications, account, profile, offline_ssl, power };
+                          applet, applet_event, hid, hid_resource, hid_memory, settings, pl, font_memory, applications, account, profile, offline_ssl, power, apm, apm_session };
     struct AudioBuffer { uint64_t tag = 0; uint64_t end_frame = 0; };
     struct AudioStream {
         bool started = false;

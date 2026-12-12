@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$Adb,[string]$Serial='emulator-5676',
-      [int]$Port=15039,[string]$Evidence,[switch]$ThirdParty)
+      [int]$Port=15039,[string]$Evidence,[switch]$ThirdParty,[switch]$Game)
 $ErrorActionPreference='Stop'
 if ($Serial -notmatch '^emulator-[0-9]+$') { throw 'This smoke test runs on an Android emulator' }
 function Device([string[]]$arguments) {
@@ -60,11 +60,70 @@ function CheckReturn([string]$message,[string]$program) {
 }
 Device @('shell','am','force-stop','org.hnr.experimental') | Out-Null
 Device @('shell','am','start','-W','-n','org.hnr.experimental/.MainActivity') | Out-Null
+if ($Game) {
+    function ConfirmGame([string]$format,[string]$shot) {
+        $null=WaitNode $surface
+        $header=WaitNode "//*[contains(@text,'2048   ·   $format')]"
+        $header.text
+        Capture $shot
+    }
+    function ConfirmHome([string]$shot) {
+        $result=WaitNode "//*[contains(@text,'已保存并退出')]"
+        $result.text
+        $null=WaitNode "//*[@content-desc='2048']"
+        Capture $shot
+    }
+    function OpenGuest([string]$suffix) {
+        $package=(Resolve-Path "$PSScriptRoot/../../work/020/2048.$suffix").Path
+        $path="/sdcard/Download/2048.$suffix"
+        Device @('push',$package,$path) | Out-Null
+        Device @('shell','am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d',"file://$path") | Out-Null
+        Tap "//*[contains(@text,'导入')]"
+        Tap "//*[@text='2048.$suffix']"
+    }
+    $null=WaitNode "//*[@content-desc='2048']"
+    Capture '00-home'
+    OpenGuest 'nsp'
+    ConfirmGame 'NSP' '01-nsp'
+    # Touch left then swipe up over the actual board.
+    Tap "//*[@text='◀']"
+    $node=WaitNode $surface
+    if ($node.bounds -notmatch '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') { throw 'Invalid surface bounds' }
+    $x=([int]$Matches[1]+[int]$Matches[3]) -shr 1
+    $y=([int]$Matches[2]+[int]$Matches[4]) -shr 1
+    Device @('shell','input','swipe',"$x","$($y+110)","$x","$($y-100)",'225')
+    Start-Sleep -Seconds 2
+    Capture '02-swipe'
+    foreach($key in @(22,20,21,19,22,20,21,19)) { Key $key }
+    Start-Sleep -Seconds 2
+    Capture '03-gamepad'
+    Key 108
+    ConfirmHome '04-return'
+    OpenGuest 'xci'
+    ConfirmGame 'XCI' '05-xci'
+    Tap "//*[@text='▼']"
+    Key 22
+    Start-Sleep -Seconds 2
+    Capture '06-xci-play'
+    Tap "//*[@text='保存并退出']"
+    ConfirmHome '07-return'
+    Device @('shell','am','force-stop','org.hnr.experimental')
+    Device @('shell','am','start','-W','-n','org.hnr.experimental/.MainActivity') | Out-Null
+    $null=WaitNode "//*[@content-desc='2048']"
+    Capture '08-restart'
+    Key 96
+    ConfirmGame 'XCI' '09-restore'
+    Key 4
+    ConfirmHome '10-home'
+    'PASS Android DocumentsUI NSP / XCI, touch, swipe, D-pad, Start, restart from desktop, Android back'
+    return
+}
 if ($ThirdParty) {
     $null=WaitNode "//*[@content-desc='Homebrew Menu']"
     Capture '00-home'
 }
 Tap "//*[@content-desc='Homebrew Menu']"
+Tap "//*[@text='启动']"
 if ($ThirdParty) {
     SelectProgram 'EdiZon SE'
     Capture '01-original-menu'
@@ -136,5 +195,6 @@ if ($counts[1] -ne $counts[0]+1) { throw 'Visit counter did not persist' }
 Device @('shell','am','force-stop','org.hnr.experimental') | Out-Null
 Device @('shell','am','start','-W','-n','org.hnr.experimental/.MainActivity') | Out-Null
 Tap "//*[@content-desc='Homebrew Menu']"
+Tap "//*[@text='启动']"
 if ((Focus) -ne 'hbmenu 程序库 · 显示与存档手记') { throw 'Focus lost on application restart' }
 'PASS hbmenu touch, D-pad, idle guest resume, maze completion, guest exit, Android back, save and focus restoration'

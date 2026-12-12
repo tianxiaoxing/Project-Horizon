@@ -40,6 +40,7 @@ if ($CompatibilityApk) {
         throw 'Upstream fixture checksum mismatch'
     }
     Copy-Item -LiteralPath $hbmenu -Destination "$assets/hbmenu.nro"
+    Copy-Item -LiteralPath "$root/work/020/2048.xci" -Destination "$assets/2048.xci"
     $link += @('-A',$assets)
 }
 Run "$bt/aapt2.exe" $link

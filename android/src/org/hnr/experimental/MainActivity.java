@@ -51,13 +51,19 @@ public final class MainActivity extends Activity {
     private TextView libraryStatus, sessionTitle;
     private HbMenuView menu;
     private HorizonHome home;
+    private final List<GameTitle> games=new ArrayList<>();
+    private GameTitle playing, pendingGame;
+    private byte[] pendingMain;
     private boolean onHome;
     private int quickLaunch=-1;
     private byte[] originalMenu, bootstrap;
     private boolean inSession, toolsOpen;
     private String lastOutcome = "";
     private int hatDirection;
-    private final List<View> extendedKeys = new ArrayList<>();
+    private final Map<Integer,Button> controlsByMask=new LinkedHashMap<>();
+    private Button leave;
+    private float swipeX,swipeY;
+    private boolean swiping;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -170,6 +176,7 @@ public final class MainActivity extends Activity {
         home=new HorizonHome(this,new HorizonHome.Actions() {
             public void open(int index) {
                 if (operationInProgress) return;
+                if(index<=-2) { play(games.get(-2-index),null); return; }
                 quickLaunch=index;
                 lastOutcome="";
                 showPage(libraryPage);
@@ -196,18 +203,11 @@ public final class MainActivity extends Activity {
                 if (operationInProgress || toolsOpen || inSession || index >= choices.size()) return;
                 selection.setSelection(index);
                 getSharedPreferences("menu",MODE_PRIVATE).edit().putString("focus",choices.get(index).id).apply();
-                inSession = true;
                 lastOutcome = "";
                 String title=labels.getItem(index);
                 boolean editor=HbMenuView.EDIZON.equals(choices.get(index).id);
-                sessionTitle.setText(editor ? "EdiZon SE     L  配置      B  返回" :
-                    "口袋迷宫".equals(title) ? "口袋迷宫    方向键移动蓝块，抵达金色出口通关。B 返回程序库" : title);
-                for (View key:extendedKeys) key.setVisibility(editor ? View.VISIBLE : View.GONE);
-                if (display.getParent() == toolsColumn) {
-                    toolsColumn.removeView(display);
-                    sessionPage.addView(display,1,new LinearLayout.LayoutParams(-1,0,1));
-                }
-                showPage(sessionPage);
+                enterSession(editor ? "EdiZon SE     L  配置      B  返回" :
+                    "口袋迷宫".equals(title) ? "口袋迷宫    方向键移动蓝块，抵达金色出口通关。B 返回程序库" : title,editor);
                 runSelected();
             }
             public void error(String detail) { libraryStatus.setText("菜单运行失败 · " + detail); }
@@ -253,7 +253,7 @@ public final class MainActivity extends Activity {
         for (int i=0;i<masks.length;i++) {
             int mask=masks[i];
             Button key=menuButton(controls,captions[i],v -> buttonEvents.offer(mask));
-            if(mask>=64) extendedKeys.add(key);
+            controlsByMask.put(mask,key);
             key.setOnTouchListener((v,event) -> {
                 int action=event.getActionMasked();
                 if (action==MotionEvent.ACTION_DOWN) { touchInput |= mask; key.setPressed(true); }
@@ -265,7 +265,28 @@ public final class MainActivity extends Activity {
                 return true;
             });
         }
-        menuButton(controls,"退出",v -> { if (stop!=null) stop.set(true); });
+        leave=menuButton(controls,"退出",v -> exitSession());
+        display.setOnTouchListener((view,event)->{
+            if(playing==null || !GameTitle.BUNDLED.equals(playing.id)) return false;
+            switch(event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    swipeX=event.getX();
+                    swipeY=event.getY();
+                    swiping=true;
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                case MotionEvent.ACTION_CANCEL:
+                    swiping=false;
+                    break;
+                case MotionEvent.ACTION_UP:
+                    float dx=event.getX()-swipeX,dy=event.getY()-swipeY;
+                    if(swiping && Math.max(Math.abs(dx),Math.abs(dy))>=dp(22))
+                        buttonEvents.offer(Math.abs(dx)>Math.abs(dy)?(dx<0?LEFT:RIGHT):(dy<0?UP:DOWN));
+                    swiping=false;
+                    break;
+            }
+            return true;
+        });
         pages.addView(libraryPage);
         pages.addView(sessionPage);
         if (Build.VERSION.SDK_INT >= 30) pages.setOnApplyWindowInsetsListener((view,insets) -> {
@@ -285,7 +306,7 @@ public final class MainActivity extends Activity {
         quickLaunch=-1;
         lastOutcome="";
         showPage(home);
-        home.populate(choices,labels,sampleLabels.keySet());
+        home.populate(choices,labels,sampleLabels.keySet(),games);
     }
 
     private Button menuButton(LinearLayout bar,String text,View.OnClickListener listener) {
@@ -324,6 +345,35 @@ public final class MainActivity extends Activity {
         else if (visible==libraryPage) menu.requestFocus();
     }
 
+    private void enterSession(String title,boolean extended) {
+        inSession=true;
+        sessionTitle.setText(title);
+        boolean puzzle=playing!=null && GameTitle.BUNDLED.equals(playing.id);
+        boolean pong=playing!=null && GameTitle.PONG.equals(playing.id);
+        for(Map.Entry<Integer,Button> item:controlsByMask.entrySet()) {
+            int mask=item.getKey();
+            boolean visible=puzzle ? (mask<=8 || mask==32) :
+                pong ? (mask==UP || mask==DOWN || mask==16 || mask==32) : (extended || mask<64);
+            item.getValue().setVisibility(visible?View.VISIBLE:View.GONE);
+        }
+        controlsByMask.get(32).setText(puzzle?"B  新局":pong?"B  重置":"B");
+        controlsByMask.get(16).setText(pong?"A  发球":"A");
+        leave.setText(puzzle?"保存并退出":"退出");
+        if(display.getParent()==toolsColumn) {
+            toolsColumn.removeView(display);
+            sessionPage.addView(display,1,new LinearLayout.LayoutParams(-1,0,1));
+        }
+        showPage(sessionPage);
+    }
+
+    private void exitSession() {
+        if(stop==null) return;
+        if(playing!=null && (GameTitle.BUNDLED.equals(playing.id) || GameTitle.PONG.equals(playing.id))) {
+            buttonEvents.clear();
+            buttonEvents.offer(1024); // let the game write its own state before SelfExit
+        } else stop.set(true);
+    }
+
     private void returnToLibrary() {
         if (display.getParent()==sessionPage) {
             sessionPage.removeView(display);
@@ -332,6 +382,15 @@ public final class MainActivity extends Activity {
                 (int)(208*getResources().getDisplayMetrics().density)));
         }
         inSession=toolsOpen=false;
+        if(playing!=null) {
+            int i=games.indexOf(playing);
+            playing=null;
+            String result=lastOutcome;
+            desktop();
+            if(i>=0) home.select(i);
+            home.notice(result);
+            return;
+        }
         showPage(libraryPage);
         refreshLibrary();
     }
@@ -352,7 +411,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (inSession) { if (stop!=null) stop.set(true); return; }
+        if (inSession) { exitSession(); return; }
         if (toolsOpen) { if (!operationInProgress) returnToLibrary(); return; }
         if (menu!=null && !onHome) { if(!operationInProgress) desktop(); return; }
         super.onBackPressed();
@@ -387,9 +446,15 @@ public final class MainActivity extends Activity {
         write.setEnabled(selected);
         stopButton.setEnabled(active && stop != null);
         if (!active && menu!=null && !toolsOpen) {
-            if (inSession) returnToLibrary();
+            if (pendingGame!=null) {
+                GameTitle game=pendingGame;
+                byte[] nso=pendingMain;
+                pendingGame=null;
+                pendingMain=null;
+                play(game,nso);
+            } else if (inSession) returnToLibrary();
             else if(onHome) {
-                home.populate(choices,labels,sampleLabels.keySet());
+                home.populate(choices,labels,sampleLabels.keySet(),games);
                 if (!lastOutcome.isEmpty()) home.notice(lastOutcome);
             } else refreshLibrary();
         }
@@ -466,6 +531,7 @@ public final class MainActivity extends Activity {
     }
 
     private void restore() throws IOException {
+        if(menu!=null) GameTitle.restore(this,games);
         List<String> assets=Arrays.asList(getAssets().list(""));
         if (assets.contains("display-journal.nro")) sampleAssets.add("display-journal.nro");
         if (assets.contains("EdiZon.nro")) sampleAssets.add("EdiZon.nro");
@@ -535,13 +601,22 @@ public final class MainActivity extends Activity {
                     try(android.content.res.AssetFileDescriptor file=getContentResolver().openAssetFileDescriptor(uri,"r")) {
                         if(file==null) throw new IOException("无法读取文件");
                         try(InputStream source=file.createInputStream()) {
-                            byte[] loaded=HorizonPackage.load(source,file.getLength(),name.endsWith(".xci"));
-                            runOnUiThread(()->{
-                                bootstrap=loaded;
-                                toolsOpen=false;
-                                lastOutcome="已载入 nx-hbloader 2.4.5";
-                                showPage(libraryPage);
-                            });
+                            byte[] main=HorizonPackage.game(source,file.getLength(),name.endsWith(".xci"));
+                            if (HorizonPackage.isLoader(main)) {
+                                byte[] loaded=HorizonPackage.loader(main);
+                                runOnUiThread(()->{
+                                    bootstrap=loaded;
+                                    toolsOpen=false;
+                                    lastOutcome="已载入 nx-hbloader 2.4.5";
+                                    showPage(libraryPage);
+                                });
+                            } else {
+                                GameTitle item=GameTitle.imported(filename,main);
+                                runOnUiThread(()->{
+                                    pendingGame=item;
+                                    pendingMain=main;
+                                });
+                            }
                         }
                     } catch(IOException error) {
                         String message=error instanceof EOFException ? "文件已截断" : error.getMessage();
@@ -607,6 +682,84 @@ public final class MainActivity extends Activity {
     }
 
     private String selected() { return choices.get(selection.getSelectedItemPosition()).id; }
+
+    private byte[] readMain(GameTitle game) throws IOException {
+        if(game.builtIn) {
+            boolean card=game.format.equals("XCI");
+            try(InputStream in=getAssets().open(game.title+(card?".xci":".nsp"))) {
+                return HorizonPackage.game(in,-1,card);
+            }
+        }
+        try(InputStream in=new AtomicFile(path("games",game.id+".nso")).openRead()) {
+            return RuntimeCore.readImage(in);
+        }
+    }
+
+    private void remember(GameTitle game,byte[] main) throws IOException {
+        if(games.size()>=CAPACITY && games.stream().noneMatch(g -> g.id.equals(game.id)))
+            throw new IOException("游戏库已满");
+        writeAtomic(path("games",game.id+".nso"),out->out.write(main));
+        if(!getSharedPreferences("game-library",MODE_PRIVATE).edit()
+                .putString(game.id,game.format+game.title).commit()) throw new IOException("无法保存游戏标题");
+        runOnUiThread(()->{
+            games.removeIf(g->g.id.equals(game.id));
+            games.add(0,game);
+        });
+    }
+
+    private void play(GameTitle game,byte[] imported) {
+        menu.cancel();
+        resetInput();
+        toolsOpen=graphicsPreview=false;
+        mediaPreview=true;
+        lastOutcome="";
+        playing=game;
+        AtomicBoolean cancel=new AtomicBoolean();
+        stop=cancel;
+        display.clearFrame();
+        boolean puzzle=GameTitle.BUNDLED.equals(game.id);
+        enterSession(game.title+"   ·   "+game.format+
+            (puzzle?"       滑动棋盘或按方向键移动      +  保存并退出":
+                GameTitle.PONG.equals(game.id)?"       长按上下移动球拍      先得 5 分获胜":""),true);
+        String session=UUID.randomUUID().toString();
+        submit(()->{
+            try {
+                byte[] main=imported!=null ? imported : readMain(game);
+                if(!game.id.equals(RuntimeCore.imageId(main))) throw new IOException("程序校验失败");
+                NsoImage nso=NsoImage.decode(main);
+                event("running",session,game.format+" "+game.id);
+                String outcome=HbMenuView.runLinear(this,nso.image,null,game.id,nso,cancel,volumeRoot(),buttonEvents,
+                        ()->graphicsInput,image->{
+                            // The worker reuses its bitmap only after SurfaceView has drawn it.
+                            CountDownLatch drawn=new CountDownLatch(1);
+                            runOnUiThread(()->{
+                                try { if(!closed && stop==cancel) display.showFrame(image); }
+                                finally { drawn.countDown(); }
+                            });
+                            try {
+                                if(!drawn.await(4,TimeUnit.SECONDS)) cancel.set(true);
+                            } catch(InterruptedException e) {
+                                cancel.set(true);
+                                Thread.currentThread().interrupt();
+                            }
+                        });
+                if("EXIT".equals(outcome)) {
+                    if(imported!=null) remember(game,main);
+                    publishNativeOutcome(game.title+(puzzle?"  已保存并退出":"  已退出"),
+                        eventLine("exited",session,game.format+" arm64-compat:0"));
+                } else if("STOPPED".equals(outcome)) {
+                    publishNativeOutcome("运行已中止",eventLine("stopped",session,"STOPPED"));
+                } else {
+                    String reason=outcome==null?"加载失败":outcome;
+                    if(reason.contains("Unsupported display library")) reason="尚不支持此游戏使用的图形库";
+                    throw new IOException(reason);
+                }
+            } catch(IOException error) {
+                String reason=String.valueOf(error.getMessage());
+                publishNativeOutcome("无法运行 · "+reason,eventLine("fault",session,reason));
+            }
+        });
+    }
 
     private void runSelected() {
         graphicsPreview = false;
@@ -863,7 +1016,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         resetInput();
-        if (operationInProgress && stop != null) stop.set(true);
+        if (operationInProgress && stop != null) exitSession();
         super.onPause();
     }
 

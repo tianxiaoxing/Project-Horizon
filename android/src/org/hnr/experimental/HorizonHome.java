@@ -27,6 +27,7 @@ final class HorizonHome extends LinearLayout {
     private final List<Integer> ids=new ArrayList<>();
     private final int gap,side;
     private int current;
+    private List<GameTitle> games;
     private final int ink=0xff263645, aqua=0xff00847c, neutral=0xff607182;
     private int dp(int value) { return Math.round(value*getResources().getDisplayMetrics().density); }
 
@@ -141,9 +142,14 @@ final class HorizonHome extends LinearLayout {
         });
     }
 
-    void populate(List<CatalogProgram> programs,ArrayAdapter<String> labels,Set<String> bundled) {
+    void populate(List<CatalogProgram> programs,ArrayAdapter<String> labels,Set<String> bundled,List<GameTitle> games) {
         row.removeAllViews();
         names.clear(); ids.clear(); tiles.clear();
+        this.games=games;
+        for (int i=0;i<games.size();i++) {
+            GameTitle game=games.get(i);
+            addTile(-2-i,game.title,game.cover(getContext()));
+        }
         addTile(-1,"Homebrew Menu",HbMenuView.icon("hbmenu"));
         for(boolean priority:new boolean[]{true,false}) for(int i=0;i<programs.size();i++) {
             CatalogProgram program=programs.get(i);
@@ -180,7 +186,11 @@ final class HorizonHome extends LinearLayout {
         if(tiles.isEmpty())return;
         current=Math.max(0,Math.min(tiles.size()-1,index));
         title.setText(names.get(current));
-        detail.setText(current==0?"hbl.nsp   /   hbmenu 3.6.1":"由原版 hbmenu 启动");
+        int id=ids.get(current);
+        if (id<=-2) {
+            GameTitle game=games.get(-2-id);
+            detail.setText(game.format+(game.builtIn?"   /   内置游戏":"   /   本机游戏"));
+        } else detail.setText(id==-1?"hbl.nsp   /   hbmenu 3.6.1":"由原版 hbmenu 启动");
         for(int i=0;i<tiles.size();i++) {
             ImageView v=tiles.get(i);
             boolean focus=i==current;

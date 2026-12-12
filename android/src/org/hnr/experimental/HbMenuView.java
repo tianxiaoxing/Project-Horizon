@@ -32,37 +32,56 @@ final class HbMenuView extends View {
     private static native String boot(byte[] executable,byte[] menu,Screen screen);
     private static native String runOriginal(byte[] guest, String[] names, byte[][] images, byte[] keys, Screen screen);
 
-    private static native String runApplication(byte[] image, byte[] font, Object signals, int battery, Screen screen);
+    private static native String runApplication(byte[] image, byte[] font, Object signals, int battery, Screen screen,
+                                                int ro, int data, int bss, boolean continuous);
 
     static String runEdiZon(Context context, byte[] image, java.util.concurrent.atomic.AtomicBoolean stop,
                             java.io.File root, BlockingQueue<Integer> events,
                             java.util.function.Consumer<Bitmap> show) throws IOException {
         if (!EDIZON.equals(RuntimeCore.imageId(image))) throw new IOException("EdiZon SE 文件校验失败");
         try (InputStream font=context.getAssets().open("hnr-ui.ttf")) {
-            Object signals=NativeRuntime.applicationSignals(stop,root,EDIZON);
-            int charge=context.getSystemService(android.os.BatteryManager.class)
-                .getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
-            return runApplication(image,RuntimeCore.readImage(font),signals,charge,(pixels,path,number,unused) -> {
-                if (stop.get()) return CANCEL;
-                Bitmap frame=Bitmap.createBitmap(WIDTH,HEIGHT,Bitmap.Config.ARGB_8888);
-                frame.copyPixelsFromBuffer(pixels);
-                show.accept(frame);
-                if (number==1) return 0; // splash screen
-                try {
-                    while (!stop.get()) {
-                        Integer input=events.poll(60,TimeUnit.MILLISECONDS);
-                        if (input==null) continue;
-                        int keys=(input & 0xf0) >>> 4 | (input & 0x300) >>> 2 | (input & 0xc00);
-                        if ((input&1)!=0) keys|=LEFT;
-                        if ((input&2)!=0) keys|=RIGHT;
-                        if ((input&4)!=0) keys|=1<<13;
-                        if ((input&8)!=0) keys|=1<<15;
-                        if (keys!=0) return keys;
-                    }
-                } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
-                return CANCEL;
-            });
+            return runLinear(context,image,RuntimeCore.readImage(font),EDIZON,null,stop,root,events,()->0,show);
         }
+    }
+
+    static String runLinear(Context context, byte[] image, byte[] font, String id, NsoImage game,
+                            java.util.concurrent.atomic.AtomicBoolean stop, java.io.File root,
+                            BlockingQueue<Integer> events, java.util.function.IntSupplier held,
+                            java.util.function.Consumer<Bitmap> show) {
+        Object signals=NativeRuntime.applicationSignals(stop,root,id);
+        int charge=context.getSystemService(android.os.BatteryManager.class)
+            .getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        boolean continuous=game!=null && !GameTitle.BUNDLED.equals(id);
+        Bitmap shared=game!=null?Bitmap.createBitmap(WIDTH,HEIGHT,Bitmap.Config.ARGB_8888):null;
+        long[] deadline={System.nanoTime()};
+        return runApplication(image,font,signals,charge,(pixels,path,number,unused) -> {
+            if (stop.get()) return CANCEL;
+            Bitmap frame=shared!=null?shared:Bitmap.createBitmap(WIDTH,HEIGHT,Bitmap.Config.ARGB_8888);
+            frame.copyPixelsFromBuffer(pixels);
+            show.accept(frame);
+            if (game==null && number==1) return 0; // splash screen
+            try {
+                while (!stop.get()) {
+                    Integer input;
+                    if(continuous) {
+                        long now=System.nanoTime();
+                        deadline[0]=Math.max(now,deadline[0]+16666667L);
+                        input=events.poll(deadline[0]-now,TimeUnit.NANOSECONDS);
+                        input=(input==null?0:input)|held.getAsInt();
+                    } else {
+                        input=events.poll(60,TimeUnit.MILLISECONDS);
+                        if(input==null) continue;
+                    }
+                    int keys=(input & 0xf0) >>> 4 | (input & 0x300) >>> 2 | (input & 0xc00);
+                    if ((input&1)!=0) keys|=LEFT;
+                    if ((input&2)!=0) keys|=RIGHT;
+                    if ((input&4)!=0) keys|=1<<13;
+                    if ((input&8)!=0) keys|=1<<15;
+                    if (continuous || keys!=0) return keys;
+                }
+            } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            return CANCEL;
+        },game==null?0:game.roStart,game==null?0:game.dataStart,game==null?0:game.bssSize,continuous);
     }
 
     static String execute(Context context, byte[] guest, String[] names, byte[][] images, Screen screen) throws IOException {

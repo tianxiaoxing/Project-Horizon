@@ -21,8 +21,12 @@ struct MenuSession {
     unsigned frames = 0;
     int battery = -1;
     bool loader = true;
+    // Page boundaries of a standalone, single-module NSO process.
+    uint32_t ro_start=0, data_start=0, bss_size=0;
+    bool game() const { return ro_start!=0; }
     bool system_entry = false, handoff = false;
     static constexpr unsigned fb_create = 0x276330; // libnx framebufferCreate in EdiZon SE 3.8.37
+    bool self_exit = false, continuous = false;
     bool activated = false;
     bool graphics = false;
     virtual ~MenuSession() = default;

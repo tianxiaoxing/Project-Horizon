@@ -1,5 +1,7 @@
 # Horizon Native Runtime
 
+0.20 launches [two open-source games](docs/HNR-0.20.md) directly from the Android desktop. The local APK bundles 2048 as an unsigned plaintext NSP and Orbit Pong as an unsigned plaintext XCI. Both use the original ARM64 segments of upstream homebrew releases. This build has no retail game support. Run `python android/tests/package_games.py` with the inputs documented in the script before building.
+
 0.19 adds the Android [Horizon desktop](docs/HNR-0.19.md), a verified ARM64 boot path through the supplied atmosphere/hbl.nsp and an EdiZon SE 3.8.37 configuration and About flow. Set HNR_PACK to the original integration ZIP before building the local compatibility APK. Retail XCI/NSP games are unsupported.
 
 0.18 boots the unmodified Switchbrew nx-hbmenu 3.6.1 release as an ARM64 guest. The menu reads Npad input, draws its own frames and passes the selected NRO back through NextLoadPath. HNR restarts the original menu after the program exits. Build with `android/Build.ps1 -Compatibility`. See the [menu implementation](samples/hbmenu/README.md) and the [Android round-trip test](android/tests/HbMenu-RoundTrip.ps1).

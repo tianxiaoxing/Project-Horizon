@@ -36,7 +36,7 @@ public final class NativeIntegration extends Instrumentation {
                 String repeated = checkUpstream();
                 if (!upstream.equals(repeated)) throw new AssertionError("Upstream did not restart consistently");
                 upstream += " / repeated after cleanup\nPASS hbl.nsp: LZ4 NSO sections verified and ARM64 handoff to original hbmenu";
-                upstream += "\n" + checkEdiZon();
+                upstream += "\n" + checkEdiZon() + "\n" + checkGame() + "\n" + checkPong();
             }
             String graphics = checkGraphics(output);
             String media = checkMedia();
@@ -231,6 +231,73 @@ public final class NativeIntegration extends Instrumentation {
         if (frames[0]!=2 || !"sdmc:/switch/PocketMaze.nro".equals(next))
             throw new AssertionError("Guest NextLoadPath mismatch " + next);
         return "PASS original hbmenu 3.6.1: 1280x720, Npad Right and A, NextLoadPath " + next;
+    }
+
+    private String checkPong() throws Exception {
+        File dir=new File(getTargetContext().getCacheDir(),"hnr-pong-"+UUID.randomUUID());
+        byte[] main;
+        try(InputStream input=getTargetContext().getAssets().open("Orbit Pong.xci")) {
+            main=HorizonPackage.game(input,-1,true);
+        }
+        String id=RuntimeCore.imageId(main);
+        if(!GameTitle.PONG.equals(id)) throw new AssertionError("Wrong Orbit Pong NSO");
+        NsoImage game=NsoImage.decode(main);
+        AtomicBoolean stop=new AtomicBoolean();
+        java.util.concurrent.BlockingQueue<Integer> keys=new java.util.concurrent.LinkedBlockingQueue<>();
+        int[] frames={0},paddle={-1,-1},ball={-1,-1};
+        String exit=HbMenuView.runLinear(getTargetContext(),game.image,null,id,game,stop,dir,keys,
+                ()->frames[0]>=2 && frames[0]<10 ? 4 : 0,frame->{
+            int n=++frames[0];
+            if(n==1) keys.add(16);
+            if(n==2 || n==12) {
+                int i=n==2?0:1;
+                // Find the player's mint paddle and the white ball in guest pixels.
+                for(int y=190;y<620;y++) if(frame.getPixel(96,y)==0xffa2ecd5) {
+                    paddle[i]=y; break;
+                }
+                for(int x=630;x<770;x++) for(int y=345;y<410;y++)
+                    if(frame.getPixel(x,y)==0xffe9e9e9) ball[i]=x;
+            }
+            if(n==32) keys.add(1024);
+            if(n>35) stop.set(true);
+        });
+        if(!"EXIT".equals(exit) || frames[0]!=32 || paddle[1]<=0 || paddle[1]>=paddle[0] ||
+                ball[0]<=0 || ball[1]<=ball[0]) throw new AssertionError("Pong: "+exit+" frames "+frames[0]+
+                " paddle "+java.util.Arrays.toString(paddle)+" ball "+java.util.Arrays.toString(ball));
+        return "PASS Orbit Pong: XCI, 32 guest frames, serve, ball x "+ball[0]+" to "+ball[1]+
+                ", held Up, paddle y "+paddle[0]+" to "+paddle[1]+", exit";
+    }
+
+    private String checkGame() throws Exception {
+        File dir=new File(getTargetContext().getCacheDir(),"hnr-game-"+UUID.randomUUID());
+        Integer previous=null;
+        for(boolean card:new boolean[]{false,true}) {
+            byte[] main;
+            try(InputStream input=card ? getContext().getAssets().open("2048.xci")
+                                       : getTargetContext().getAssets().open("2048.nsp")) {
+                main=HorizonPackage.game(input,-1,card);
+            }
+            String digest=RuntimeCore.imageId(main);
+            if(!GameTitle.BUNDLED.equals(digest)) throw new AssertionError("Unexpected NSO");
+            NsoImage game=NsoImage.decode(main);
+            AtomicBoolean stop=new AtomicBoolean();
+            java.util.concurrent.BlockingQueue<Integer> keys=new java.util.concurrent.LinkedBlockingQueue<>();
+            // From any initial board at least one of these movements changes the grid.
+            java.util.Collections.addAll(keys,1,4,2,8,1,4,1024);
+            java.util.List<Integer> board=new java.util.ArrayList<>();
+            String exit=HbMenuView.runLinear(getTargetContext(),game.image,null,digest,game,stop,dir,keys,()->0,frame->{
+                int[] pixels=new int[450*450];
+                frame.getPixels(pixels,0,450,415,132,450,450);
+                board.add(java.util.Arrays.hashCode(pixels));
+                if(keys.isEmpty()) stop.set(true);
+            });
+            if(!"EXIT".equals(exit) || board.size()!=7 || new java.util.HashSet<>(board).size()<2)
+                throw new AssertionError("Game input or exit failed: "+exit+" "+board);
+            if(previous!=null && !previous.equals(board.get(0)))
+                throw new AssertionError("Game board not restored: "+previous+" "+board);
+            previous=board.get(board.size()-1);
+        }
+        return "PASS 2048: local NSP and XCI, guest moves, SelfExit, matching board after cross-package reload";
     }
 
     private String checkEdiZon() throws Exception {

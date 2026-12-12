@@ -306,7 +306,8 @@ Java_org_hnr_experimental_HbMenuView_runOriginal(JNIEnv* env, jclass, jbyteArray
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_hnr_experimental_HbMenuView_runApplication(JNIEnv* env, jclass, jbyteArray guest, jbyteArray font,
-                                                   jobject signals, jint battery, jobject sink) {
+                                                   jobject signals, jint battery, jobject sink,
+                                                  jint ro, jint data, jint bss, jboolean continuous) {
 #if defined(HNR_ENABLE_COMPAT_CPU)
     try {
         AndroidMenu app(env,sink);
@@ -315,17 +316,25 @@ Java_org_hnr_experimental_HbMenuView_runApplication(JNIEnv* env, jclass, jbyteAr
         JniSession session(env,signals,false,true);
         if (!session.valid()) return nullptr;
         std::vector<uint8_t> bytes;
-        if (read_image(env,guest,bytes)!=hnr::Fault::none || bytes.size()!=14826066) return nullptr;
-        auto length=env->GetArrayLength(font);
-        if (length<=0 || static_cast<size_t>(length)>app.keys_offset) return nullptr;
-        env->GetByteArrayRegion(font,0,length,reinterpret_cast<jbyte*>(app.fonts.data()));
-        if(env->ExceptionCheck()) return nullptr;
-        app.font_size=length;
+        if (read_image(env,guest,bytes)!=hnr::Fault::none) return nullptr;
+        if (ro>0) {
+            app.continuous=continuous;
+            app.ro_start=ro;
+            app.data_start=data;
+            app.bss_size=bss;
+        } else {
+            if (bytes.size()!=14826066 || !font) return nullptr;
+            auto length=env->GetArrayLength(font);
+            if (length<=0 || static_cast<size_t>(length)>app.keys_offset) return nullptr;
+            env->GetByteArrayRegion(font,0,length,reinterpret_cast<jbyte*>(app.fonts.data()));
+            if(env->ExceptionCheck()) return nullptr;
+            app.font_size=length;
+        }
         hnr::SessionResult result;
         auto rc=hnr::run_nro(bytes.data(),bytes.size(),hnr::Engine::compatibility,result,0,&session,&app);
         if(env->ExceptionCheck()) return nullptr;
         if(rc==hnr::Fault::stopped) return env->NewStringUTF("STOPPED");
-        if(rc!=hnr::Fault::none || result.exit_value || !app.activated || app.frames<2) {
+        if(rc!=hnr::Fault::none || result.exit_value || !app.activated || app.frames<(app.game()?1u:2u)) {
             auto detail=std::string(hnr::fault_name(rc))+" / "+std::to_string(result.exit_value)+" / "+result.diagnostic;
             return env->NewStringUTF(detail.c_str());
         }
@@ -334,7 +343,7 @@ Java_org_hnr_experimental_HbMenuView_runApplication(JNIEnv* env, jclass, jbyteAr
         return env->NewStringUTF("NATIVE_MAP");
     }
 #else
-    (void)env; (void)guest; (void)font; (void)signals; (void)battery; (void)sink;
+    (void)env; (void)continuous; (void)ro; (void)data; (void)bss; (void)guest; (void)font; (void)signals; (void)battery; (void)sink;
     return nullptr;
 #endif
 }
