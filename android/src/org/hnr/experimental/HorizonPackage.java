@@ -116,6 +116,17 @@ final class HorizonPackage {
         return entries(in,true,secure.length,verifyCard?secure:null);
     }
 
+    // Never seek through an unknown-length XCI supplied by a pipe. The
+    // complete original is opened again by the game process on selection.
+    static byte[] document(InputStream source,long length,boolean card) throws IOException {
+        if(card && length<0) {
+            ByteBuffer header=read(new DataInputStream(source),0x104);
+            require(header.getInt(0x100)==0x44414548);
+            throw new FullPackage("完整卡带镜像");
+        }
+        return game(source,length,card);
+    }
+
     // The launcher accepts a standalone ExeFS or an unencrypted Program NCA3.
     // Return the original NSO0 bytes. Only the caller decides how to execute them.
     static byte[] game(InputStream source,long length,boolean card) throws IOException {

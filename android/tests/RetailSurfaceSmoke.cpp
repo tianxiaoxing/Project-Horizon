@@ -4,7 +4,7 @@
 // No game, emulator core or private console data is used.
 // After preparing the app's NDK and libretro.h, run from the repository root:
 // $clang = 'work/native-toolchain/android-ndk-r28c/toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe'
-// & $clang --target=x86_64-linux-android26 -std=c++17 -O2 -Wall -Wextra -Werror -Iwork/021 -static-libstdc++ android/tests/RetailSurfaceSmoke.cpp android/native/graphics_vulkan.cpp -landroid -lmediandk -lvulkan -ldl -o work/021/smoke
+// & $clang --target=x86_64-linux-android26 -std=c++17 -O2 -Wall -Wextra -Werror -Iwork/021 -static-libstdc++ android/tests/RetailSurfaceSmoke.cpp android/native/graphics_vulkan.cpp -landroid -lmediandk -lvulkan -llog -ldl -o work/021/smoke
 // $adb = 'work/android-tools/platform-tools/adb.exe'
 // & $adb -s $serial push work/021/smoke /data/local/tmp/hnr-retail-check
 // & $adb -s $serial shell chmod 700 /data/local/tmp/hnr-retail-check
@@ -102,8 +102,12 @@ void test_input() {
 // Exercise the Vulkan driver and presentation together. This frame comes
 // from the existing HNR Vulkan renderer, not from a console title.
 void test_vulkan(AImageReader* reader) {
-    const char* issue = vulkan_issue();
-    std::printf("Full core Vulkan prerequisites: %s\n", issue ? issue : "present");
+    CHECK(check_capabilities(VK_API_VERSION_1_0, nullptr, 0).blocker);
+    DriverCheck limited = check_capabilities(VK_API_VERSION_1_1, nullptr, 0);
+    CHECK(!limited.blocker && limited.warning);
+    const DriverCheck& gpu = driver_check();
+    std::printf("GPU blocker: %s, advisory: %s\n", gpu.blocker ? gpu.blocker : "none",
+                gpu.warning ? gpu.warning : "none");
     for (unsigned key : {0u, 1u << RETRO_DEVICE_ID_JOYPAD_RIGHT}) {
         Java_org_hnr_experimental_RetailActivity_controls(nullptr, nullptr, key, 0, 0, 0, 0);
         poll();
@@ -112,7 +116,7 @@ void test_vulkan(AImageReader* reader) {
         std::vector<uint32_t> pixels;
         // The simpler HNR render pass can work without the core extensions.
         if (!hnr::render_vulkan(frame, pixels)) {
-            CHECK(issue && key == 0);
+            CHECK(gpu.blocker && key == 0);
             std::puts("SKIP Vulkan presentation: no usable render target");
             return;
         }
@@ -159,8 +163,10 @@ int main() {
     std::puts("PASS repeated, black, solid and alpha-only frames excluded from first frame");
 
     check_frame(reader, W, H, 0, true);
+    CHECK(state.presented == 1);
     check_frame(reader, 951, H, 0, true);
     check_frame(reader, W, 531, 0, true);
+    CHECK(state.presented == 3);
     video(nullptr, W, H, 0);
     expect_empty(reader);
     std::puts("PASS Android Surface 1280x720 RGBA readback, padded XRGB rows, side and top bars");

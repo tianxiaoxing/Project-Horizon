@@ -3,6 +3,10 @@
 // The activity owns one session per dedicated process. All core entry points
 // run on its worker thread. UI calls only update the pad and cancellation flag.
 #include <android/native_window_jni.h>
+#include <android/log.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 #include <dlfcn.h>
 #include <string>
 #include <unistd.h>
@@ -61,6 +65,7 @@ struct Session {
     bool visible = false;
     bool shutdown = false;
     const char* error = nullptr;
+    uint64_t presented = 0;
 };
 
 // With host audio and Vulkan readback the environment, input and video
@@ -122,9 +127,8 @@ bool draw(const uint8_t* source, unsigned width, unsigned height, size_t pitch,
         (target.format != WINDOW_FORMAT_RGBA_8888 && target.format != WINDOW_FORMAT_RGBX_8888) ||
         target.width < int(width) + left || target.height < int(height) + top) return false;
     auto* line = static_cast<uint32_t*>(target.bits);
-    uint32_t first;
-    std::memcpy(&first, source, sizeof(first));
-    uint32_t variation = 0;
+    uint32_t first = 0;
+    if (!has_content) std::memcpy(&first, source, sizeof(first));
     for (int y = 0; y < target.height; ++y, line += target.stride) {
         if (y < top || y >= top + int(height)) {
             std::fill_n(line, target.width, 0xff000000u);
@@ -133,17 +137,30 @@ bool draw(const uint8_t* source, unsigned width, unsigned height, size_t pitch,
         std::fill_n(line, left, 0xff000000u);
         std::fill(line + left + width, line + target.width, 0xff000000u);
         const auto* row = source + (y - top) * pitch;
-        for (unsigned x = 0; x < width; ++x) {
+        unsigned x = 0;
+        // Once a non-uniform row has been seen, the remaining rows and
+        // subsequent frames only need the BGRA to opaque RGBA conversion.
+#if defined(__aarch64__)
+        if (has_content) {
+            for (; x + 16 <= width; x += 16) {
+                const auto bgra = vld4q_u8(row + x * 4);
+                const uint8x16x4_t rgba = {{bgra.val[2], bgra.val[1], bgra.val[0], vdupq_n_u8(255)}};
+                vst4q_u8(reinterpret_cast<uint8_t*>(line + left + x), rgba);
+            }
+        }
+#endif
+        uint32_t variation = 0;
+        for (; x < width; ++x) {
             uint32_t pixel;
             std::memcpy(&pixel, row + 4 * x, 4);
-            variation |= pixel ^ first;
+            if (!has_content) variation |= pixel ^ first;
             // Native little-endian XRGB8888 is B,G,R,X in memory.
             line[left + x] = 0xff000000u | ((pixel & 0xffu) << 16) |
                              (pixel & 0xff00u) | ((pixel >> 16) & 0xffu);
         }
+        // Exclude the placeholder black frame, clears and alpha-only changes.
+        has_content |= (variation & 0x00ffffffu) != 0;
     }
-    // Exclude the fallback black frame, solid clears, and alpha-only changes.
-    has_content = (variation & 0x00ffffffu) != 0;
     return true;
 }
 
@@ -174,11 +191,14 @@ void video(const void* frame, unsigned width, unsigned height, size_t pitch) {
         s.error = "游戏显示窗口已失效";
         return;
     }
-    bool has_content = false;
+    bool has_content = s.visible;
     const bool ok = draw(static_cast<const uint8_t*>(frame), width, height, pitch, buffer,
                          (w - int(width)) / 2, (h - int(height)) / 2, has_content);
     if (ANativeWindow_unlockAndPost(s.window) != 0 || !ok) s.error = "游戏画面提交失败";
-    else if (has_content) s.visible = true;
+    else if (has_content) {
+        s.visible = true;
+        ++s.presented;
+    }
 }
 
 class UtfPath {
@@ -191,61 +211,78 @@ public:
     ~UtfPath() { if (bytes) env->ReleaseStringUTFChars(text, bytes); }
 };
 
-// Check the Android driver separately from the core. An installed Vulkan
-// loader can create an instance even if there is no GPU behind it.
-const char* check_driver(VkPhysicalDevice device) {
-    VkPhysicalDeviceProperties properties{};
-    vkGetPhysicalDeviceProperties(device, &properties);
-    if (properties.apiVersion < VK_API_VERSION_1_1) return "游戏核心需要 Vulkan 1.1 或更高版本";
-    uint32_t count = 0;
-    if (vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr) != VK_SUCCESS)
-        return "读取 Vulkan 扩展失败";
-    std::vector<VkExtensionProperties> extensions(count);
-    if (vkEnumerateDeviceExtensionProperties(device, nullptr, &count, extensions.data()) != VK_SUCCESS)
-        return "读取 Vulkan 扩展失败";
-    // Mandatory in the bundled core's vulkan_device.h. The core still
-    // decides whether the remaining driver features meet its requirements.
-    struct Required { const char* name; const char* error; };
-    constexpr Required required[] = {
-        {"VK_EXT_vertex_attribute_divisor", "驱动缺少 VK_EXT_vertex_attribute_divisor"},
-        {"VK_KHR_driver_properties", "驱动缺少 VK_KHR_driver_properties"},
-        {"VK_KHR_sampler_mirror_clamp_to_edge", "驱动缺少 VK_KHR_sampler_mirror_clamp_to_edge"},
-        {"VK_KHR_shader_float_controls", "驱动缺少 VK_KHR_shader_float_controls"},
+// Match the packaged headless renderer. It requests the loader's available
+// API, requires at least 1.1 and uses GPU 0. Its extension checks are advisory.
+struct DriverCheck {
+    const char* blocker = nullptr;
+    const char* warning = nullptr;
+};
+
+DriverCheck check_capabilities(uint32_t api, const VkExtensionProperties* extensions, size_t count) {
+    if (api < VK_API_VERSION_1_1) return {"游戏核心需要 Vulkan 1.1 或更高版本"};
+    constexpr const char* optional[] = {
+        "VK_EXT_vertex_attribute_divisor", "VK_KHR_driver_properties",
+        "VK_KHR_sampler_mirror_clamp_to_edge", "VK_KHR_shader_float_controls"
     };
-    for (const auto& entry : required) {
-        if (std::none_of(extensions.begin(), extensions.end(), [&](const auto& ext) {
-            return std::strcmp(entry.name, ext.extensionName) == 0;
-        })) return entry.error;
+    for (const char* name : optional) {
+        size_t i = 0;
+        while (i < count && std::strcmp(name, extensions[i].extensionName) != 0) ++i;
+        if (i == count) return {nullptr, name};
     }
-    return nullptr;
+    return {};
 }
 
-const char* vulkan_issue() {
+DriverCheck check_driver(VkPhysicalDevice device) {
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(device, &properties);
+    __android_log_print(ANDROID_LOG_INFO, "HNR.Retail", "GPU0 %s Vulkan %u.%u driver %u",
+        properties.deviceName, VK_VERSION_MAJOR(properties.apiVersion),
+        VK_VERSION_MINOR(properties.apiVersion), properties.driverVersion);
+    if (properties.apiVersion < VK_API_VERSION_1_1)
+        return check_capabilities(properties.apiVersion, nullptr, 0);
+    uint32_t count = 0;
+    if (vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr) != VK_SUCCESS)
+        return {nullptr, "extension enumeration unavailable"};
+    std::vector<VkExtensionProperties> extensions(count);
+    if (vkEnumerateDeviceExtensionProperties(device, nullptr, &count, extensions.data()) != VK_SUCCESS)
+        return {nullptr, "extension enumeration incomplete"};
+    return check_capabilities(properties.apiVersion, extensions.data(), count);
+}
+
+DriverCheck probe_driver() {
+    const auto version = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
+        vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkEnumerateInstanceVersion"));
+    uint32_t api = VK_API_VERSION_1_0;
+    if (!version || version(&api) != VK_SUCCESS || api < VK_API_VERSION_1_1)
+        return {"此设备的 Vulkan 加载器不支持 1.1"};
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.pApplicationName = "Horizon Native Runtime";
-    app.apiVersion = VK_API_VERSION_1_0;
+    app.apiVersion = api;
     VkInstanceCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     info.pApplicationInfo = &app;
     VkInstance instance{};
-    if (vkCreateInstance(&info, nullptr, &instance) != VK_SUCCESS) return "无法初始化 Vulkan";
-    uint32_t count = 0;
-    const char* issue = "未检测到可用的 Vulkan 图形设备";
-    if (vkEnumeratePhysicalDevices(instance, &count, nullptr) == VK_SUCCESS && count) {
-        std::vector<VkPhysicalDevice> devices(count);
-        if (vkEnumeratePhysicalDevices(instance, &count, devices.data()) == VK_SUCCESS) {
-            for (uint32_t i = 0; i < count; ++i) {
-                issue = check_driver(devices[i]);
-                if (!issue) break;
-            }
-        }
-    }
+    if (vkCreateInstance(&info, nullptr, &instance) != VK_SUCCESS) return {"无法初始化 Vulkan"};
+    VkPhysicalDevice first = VK_NULL_HANDLE;
+    uint32_t count = 1;
+    const auto status = vkEnumeratePhysicalDevices(instance, &count, &first);
+    DriverCheck report{"未检测到可用的 Vulkan 图形设备"};
+    if ((status == VK_SUCCESS || status == VK_INCOMPLETE) && count && first)
+        report = check_driver(first);
     vkDestroyInstance(instance, nullptr);
-    return issue;
+    if (report.warning)
+        __android_log_print(ANDROID_LOG_WARN, "HNR.Retail", "Advisory %s, letting core decide", report.warning);
+    return report;
 }
 
-const char* run(JNIEnv* env, jclass activity, jmethodID first_frame, const char* path) {
+// One session per child process. Reuse the check done before a large SAF copy.
+const DriverCheck& driver_check() {
+    static const DriverCheck report = probe_driver();
+    return report;
+}
+
+const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_frame, const char* path) {
     // Resolve only the exact library packaged in the app. Keep it mapped
     // until the session process exits, including C++ thread-local teardown.
     void* library = dlopen("libhnr_suyu.so", RTLD_NOW | RTLD_LOCAL);
@@ -287,7 +324,11 @@ const char* run(JNIEnv* env, jclass activity, jmethodID first_frame, const char*
     for (unsigned i = 1; i < 4; ++i) set_controller_port_device(i, RETRO_DEVICE_NONE);
 
     const bool configured = access((std::string(session->system) + "/suyu/keys/prod.keys").c_str(), R_OK) == 0;
-    const char* driver_error = vulkan_issue();
+    const char* driver_error = driver_check().blocker;
+    if (stop.load()) {
+        deinit();
+        return nullptr;
+    }
     if (configured && driver_error) {
         deinit();
         return driver_error;
@@ -302,36 +343,45 @@ const char* run(JNIEnv* env, jclass activity, jmethodID first_frame, const char*
                                              : "缺少本机运行资料，未能打开游戏包";
         return "核心未能启动游戏，请检查游戏本体、运行资料与设备的 Vulkan 支持";
     }
+    __android_log_write(ANDROID_LOG_INFO, "HNR.Retail", "retro_load_game succeeded");
+    if (!stop.load()) env->CallStaticVoidMethod(activity, loaded);
     bool notified = false;
     auto next = Clock::now();
-    const auto deadline = next + std::chrono::seconds(120);
-    while (!stop.load() && !session->shutdown) {
+    while (!stop.load() && !session->shutdown && !env->ExceptionCheck()) {
         run();
         if (stop.load() || session->error) break;
         if (!notified && session->visible) {
+            __android_log_print(ANDROID_LOG_INFO, "HNR.Retail", "First frame %dx%d",
+                                session->buffer_width, session->buffer_height);
             env->CallStaticVoidMethod(activity, first_frame);
             if (env->ExceptionCheck()) break;
             notified = true;
-        }
-        if (!notified && Clock::now() >= deadline) {
-            session->error = "游戏启动超时，未收到可显示的画面";
-            break;
         }
         next = std::max(next + std::chrono::nanoseconds(16666667), Clock::now());
         std::this_thread::sleep_until(next);
     }
     unload_game();
     deinit();
-    if (stop.load()) return nullptr;
+    __android_log_print(ANDROID_LOG_INFO, "HNR.Retail", "Core unloaded, posted frames %llu",
+                        static_cast<unsigned long long>(session->presented));
     if (session->error) return session->error;
+    if (stop.load()) return nullptr;
     return notified ? nullptr : "游戏在显示画面前退出";
 }
 } // namespace
 
 extern "C" JNIEXPORT jstring JNICALL
+Java_org_hnr_experimental_RetailContent_driverBlocker(JNIEnv* env, jclass) {
+    const char* error = driver_check().blocker;
+    return error ? env->NewStringUTF(error) : nullptr;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
 Java_org_hnr_experimental_RetailActivity_runCore(JNIEnv* env, jclass activity, jstring path,
                                                 jstring system_dir, jstring save_dir, jobject surface) {
     if (started.test_and_set()) return env->NewStringUTF("当前游戏进程已使用，请从桌面重新启动");
+    auto loaded = env->GetStaticMethodID(activity, "gameLoaded", "()V");
+    if (!loaded) return nullptr;
     auto first = env->GetStaticMethodID(activity, "firstFrame", "()V");
     if (!first) return nullptr;
     UtfPath file(env, path), system(env, system_dir), saves(env, save_dir);
@@ -347,7 +397,7 @@ Java_org_hnr_experimental_RetailActivity_runCore(JNIEnv* env, jclass activity, j
     if (state.view_width <= 0 || state.view_height <= 0)
         return env->NewStringUTF("游戏窗口尺寸无效");
     session = &state;
-    const char* error = run(env, activity, first, file.bytes);
+    const char* error = run(env, activity, loaded, first, file.bytes);
     session = nullptr;
     return error && !env->ExceptionCheck() ? env->NewStringUTF(error) : nullptr;
 }

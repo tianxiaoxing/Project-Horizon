@@ -31,7 +31,7 @@ final class RetailLibrary {
         }
     }
 
-    static GameTitle remember(Context c,Uri uri,String filename,List<GameTitle> titles) throws IOException {
+    static GameTitle remember(Context c,Uri uri,String filename,List<GameTitle> titles,boolean keep) throws IOException {
         if(!"content".equals(uri.getScheme())) throw new IOException("请选择本机游戏文件");
         SharedPreferences prefs=links(c);
         if(!prefs.contains(uri.toString()) && titles.size()>=MainActivity.CAPACITY)
@@ -42,6 +42,7 @@ final class RetailLibrary {
         GameTitle game=entry(uri,format+(name.isEmpty()?format:name));
         // Re-selecting a document explicitly refreshes even a coarse timestamp.
         RetailContent.discard(c,game.id);
+        if(!keep) return game;
         try {
             c.getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
         } catch(SecurityException e) {
@@ -57,6 +58,7 @@ final class RetailLibrary {
     static void forget(Context c,GameTitle game) {
         try { RetailContent.discard(c,game.id); }
         catch(IOException e) { android.util.Log.w("HNR","Could not discard private game cache",e); }
+        if(!links(c).contains(game.source.toString())) return;
         links(c).edit().remove(game.source.toString()).apply();
         try {
             c.getContentResolver().releasePersistableUriPermission(game.source,Intent.FLAG_GRANT_READ_URI_PERMISSION);

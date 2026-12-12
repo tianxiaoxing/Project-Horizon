@@ -1,5 +1,7 @@
 # Horizon Native Runtime
 
+[0.22-dev](docs/HNR-0.22-dev.md) changes Android document loading, Vulkan startup, ARM64 presentation and session shutdown. No commercial title has been verified on physical Android hardware.
+
 [0.21-dev](docs/HNR-0.21-dev.md) embeds an experimental ARM64 full-image loader in the same app. Commercial gameplay remains unverified. 0.20 remains the last tested homebrew release.
 
 0.20 launches [two open-source games](docs/HNR-0.20.md) directly from the Android desktop. The local APK bundles 2048 as an unsigned plaintext NSP and Orbit Pong as an unsigned plaintext XCI. Both use the original ARM64 segments of upstream homebrew releases. This build has no retail game support. Run `python android/tests/package_games.py` with the inputs documented in the script before building.

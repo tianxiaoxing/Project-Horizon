@@ -42,29 +42,59 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     private static volatile RetailActivity current;
     private final Handler main=new Handler(Looper.getMainLooper());
     private volatile boolean receivedFrame, stopping;
-    private boolean resumed, started, finished, visible=true;
+    private boolean resumed, started, loaded, finished, userExit, visible=true;
+    private final Runnable firstFrameTimeout=()->{
+        if(!receivedFrame) stopSession("等待游戏首帧超时");
+    };
     private String stopMessage;
     private Surface surface;
     private TextView status;
     private FrameLayout overlay;
     private int keys, touch, axes, hardwareLx, hardwareLy, hardwareRx, hardwareRy;
+    private int keyDevice=-1, stickDevice=-1;
     private Stick left, right;
 
     // RETRO_DEVICE_ID_JOYPAD_* positions (X/Y analog axes point right/down).
     private static final int B=1, Y=2, MINUS=4, PLUS=8, UP=16, DOWN=32, LEFT=64, RIGHT=128,
             A=256, X=512, L=1024, R=2048, ZL=4096, ZR=8192, LS=16384, RS=32768;
 
+    // Both callbacks run on the core thread. Opening a large image and
+    // retro_load_game itself can take much longer than 120 seconds.
+    private static void gameLoaded() {
+        RetailActivity activity=current;
+        if(activity==null) return;
+        activity.main.post(()->{
+            if(activity.finished || activity.stopping || activity.loaded) return;
+            activity.loaded=true;
+            if(!activity.receivedFrame) {
+                activity.status.setText("游戏已载入，正在等待画面…");
+                activity.main.postDelayed(activity.firstFrameTimeout,120_000);
+            }
+        });
+    }
+
     private static void firstFrame() {
         RetailActivity activity=current;
-        if(activity==null || activity.receivedFrame) return;
+        if(activity==null || activity.stopping || activity.receivedFrame) return;
         activity.receivedFrame=true;
         activity.main.post(()->{
+            activity.main.removeCallbacks(activity.firstFrameTimeout);
             if(!activity.stopping && !activity.finished) activity.status.setVisibility(View.GONE);
         });
     }
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        // Native state cannot be reconstructed from an Activity bundle.
+        // Never replay a launch after the system killed a running session.
+        if(saved!=null && saved.getBoolean("gameStarted")) {
+            report("游戏进程已中断，请重新启动游戏");
+            return;
+        }
+        if(current!=null) {
+            report("上个游戏进程尚未退出，请稍后重试");
+            return;
+        }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         FrameLayout root=new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
@@ -91,8 +121,13 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         immersive();
         current=this;
         if(Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,()->stopSession("已退出游戏"));
+            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::exitGame);
         getSystemService(InputManager.class).registerInputDeviceListener(this,main);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        state.putBoolean("gameStarted",started);
+        super.onSaveInstanceState(state);
     }
 
     private void immersive() {
@@ -118,7 +153,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     }
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
         surface=null;
-        if(started) stopSession("游戏画面已关闭");
+        if(started) stopSession("游戏显示窗口已关闭");
     }
     @Override protected void onResume() {
         super.onResume();
@@ -127,7 +162,9 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     }
     @Override protected void onPause() {
         resumed=false;
-        if(started) stopSession("已退出游戏");
+        // A transient dialog or split-screen focus change need not destroy
+        // the surface. Keep the session until it actually becomes unavailable.
+        clearInput();
         super.onPause();
     }
     @Override public void onWindowFocusChanged(boolean active) {
@@ -135,7 +172,13 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         if(active) immersive();
         else clearInput();
     }
-    @Override public void onBackPressed() { stopSession("已退出游戏"); }
+    @Override public void onBackPressed() { exitGame(); }
+
+    private void exitGame() {
+        if(stopping || finished) return;
+        userExit=receivedFrame;
+        stopSession(userExit ? "已退出游戏" : "已取消载入");
+    }
 
     private void startWhenReady() {
         if(!resumed || started || stopping || finished || surface==null || !surface.isValid()) return;
@@ -151,16 +194,13 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             String error;
             try(RetailContent file=RetailContent.open(this,getIntent(),percent->{
                 if(stopping) throw new IOException("已取消读取游戏");
-                if(percent>=0) main.post(()->{
-                    if(!stopping) status.setText("正在缓存原文件   "+percent+"%");
+                if(percent!=-1) main.post(()->{
+                    if(!stopping && !finished) status.setText(percent<0?"正在缓存原文件…":"正在缓存原文件   "+percent+"%");
                 });
             })) {
                 main.post(()->{
-                    if(!stopping) status.setText("正在启动游戏…");
+                    if(!stopping && !finished) status.setText("正在启动游戏…");
                 });
-                main.postDelayed(()->{
-                    if(!receivedFrame) stopSession("等待游戏首帧超时");
-                },120_000);
                 String system=directory(RetailContent.system(this));
                 String save=directory(new File(getFilesDir(),"switch/save"));
                 error=stopping ? null : runCore(file.path,system,save,target);
@@ -169,10 +209,12 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             } catch(RuntimeException | LinkageError e) {
                 error="运行核心异常 · "+e.getClass().getSimpleName();
             }
+            // Only a return from runCore (unload + deinit) and file.close()
+            // may complete a normal exit. A timeout must never use this path.
             final String outcome=error;
             main.post(()->{
                 if(outcome!=null) report(outcome,false);
-                else if(stopping) report(receivedFrame ? stopMessage : "游戏未显示画面 · "+stopMessage,receivedFrame);
+                else if(stopping) report(stopMessage,userExit && receivedFrame);
                 else report(receivedFrame ? "游戏已结束" : "游戏已结束，未显示画面",receivedFrame);
             });
         },"HNR-Game").start();
@@ -191,11 +233,12 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         }
         clearInput();
         stopping=true;
+        main.removeCallbacks(firstFrameTimeout);
         stopMessage=message;
         status.setText("正在退出游戏…");
         status.setVisibility(View.VISIBLE);
         requestStop();
-        main.postDelayed(()->report("核心未响应，已中断游戏"),10_000);
+        main.postDelayed(()->report("核心未响应，已中断游戏"),loaded ? 30_000 : 10_000);
     }
 
     private void report(String message) { report(message,false); }
@@ -204,6 +247,10 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         if(finished) return;
         finished=true;
         main.removeCallbacksAndMessages(null);
+        if(isDestroyed()) {
+            releaseProcess();
+            return;
+        }
         setResult(RESULT_OK,new Intent().putExtra("outcome",message).putExtra("frame",receivedFrame)
             .putExtra("cleanExit",cleanExit));
         finish();
@@ -220,17 +267,21 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     }
 
     @Override protected void onDestroy() {
-        getSystemService(InputManager.class).unregisterInputDeviceListener(this);
-        if(current==this) current=null;
-        if(started && !finished && !stopping) {
-            stopping=true;
-            requestStop();
+        if(current==this) {
+            getSystemService(InputManager.class).unregisterInputDeviceListener(this);
+            // On recreation keep the watchdog alive until the worker returns.
+            if(started && !finished) stopSession("游戏窗口已关闭");
+            else releaseProcess();
         }
-        main.removeCallbacksAndMessages(null);
         super.onDestroy();
+    }
+
+    private void releaseProcess() {
+        if(current!=this) return;
+        current=null;
         // A fresh process avoids inheriting the core's graphics/driver globals.
         // Never end the application hosting the launcher.
-        if(started && isFinishing() && inGameProcess()) main.post(()->{
+        if(started && inGameProcess()) main.post(()->{
             if(current==null) android.os.Process.killProcess(android.os.Process.myPid());
         });
     }
@@ -242,14 +293,25 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
                 r?right.x:hardwareRx,r?right.y:hardwareRy);
     }
     private void clearInput() {
-        keys=touch=axes=hardwareLx=hardwareLy=hardwareRx=hardwareRy=0;
+        keys=touch=0;
+        keyDevice=-1;
+        resetAxes();
         if(left!=null) left.release();
         if(right!=null) right.release();
         sendInput();
     }
+    private void resetAxes() {
+        stickDevice=-1;
+        axes=hardwareLx=hardwareLy=hardwareRx=hardwareRy=0;
+    }
     @Override public void onInputDeviceAdded(int id) { }
-    @Override public void onInputDeviceChanged(int id) { clearInput(); }
-    @Override public void onInputDeviceRemoved(int id) { clearInput(); }
+    @Override public void onInputDeviceChanged(int id) {
+        if(id!=keyDevice && id!=stickDevice) return;
+        if(id==keyDevice) { keys=0; keyDevice=-1; }
+        if(id==stickDevice) resetAxes();
+        sendInput();
+    }
+    @Override public void onInputDeviceRemoved(int id) { onInputDeviceChanged(id); }
 
     private static int button(int code) {
         switch(code) {
@@ -278,8 +340,11 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         int mask=button(e.getKeyCode());
         if(mask==0) return super.dispatchKeyEvent(e);
-        if(e.getAction()==KeyEvent.ACTION_DOWN) keys|=mask;
-        else if(e.getAction()==KeyEvent.ACTION_UP) keys&=~mask;
+        if(e.getAction()==KeyEvent.ACTION_DOWN) {
+            if(keyDevice!=e.getDeviceId()) keys=0;
+            keyDevice=e.getDeviceId();
+            keys|=mask;
+        } else if(e.getAction()==KeyEvent.ACTION_UP && keyDevice==e.getDeviceId()) keys&=~mask;
         sendInput();
         return true;
     }
@@ -288,9 +353,20 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         return Math.round(32767*Math.max(-1f,Math.min(1f,value)));
     }
 
+    private static boolean centered(InputDevice pad,int axis) {
+        InputDevice.MotionRange range=pad.getMotionRange(axis,InputDevice.SOURCE_JOYSTICK);
+        return range!=null && range.getMin()<0 && range.getMax()>0;
+    }
+
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
-        if(!e.isFromSource(InputDevice.SOURCE_JOYSTICK) || e.getActionMasked()!=MotionEvent.ACTION_MOVE)
-            return super.dispatchGenericMotionEvent(e);
+        if(!e.isFromSource(InputDevice.SOURCE_JOYSTICK)) return super.dispatchGenericMotionEvent(e);
+        if(e.getActionMasked()==MotionEvent.ACTION_CANCEL && stickDevice==e.getDeviceId()) {
+            resetAxes();
+            sendInput();
+            return true;
+        }
+        if(e.getActionMasked()!=MotionEvent.ACTION_MOVE) return super.dispatchGenericMotionEvent(e);
+        stickDevice=e.getDeviceId();
         float horizontal=e.getAxisValue(MotionEvent.AXIS_HAT_X);
         float vertical=e.getAxisValue(MotionEvent.AXIS_HAT_Y);
         axes=(horizontal<-.5f?LEFT:horizontal>.5f?RIGHT:0) | (vertical<-.5f?UP:vertical>.5f?DOWN:0);
@@ -299,9 +375,12 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         hardwareLx=analog(e.getAxisValue(MotionEvent.AXIS_X));
         hardwareLy=analog(e.getAxisValue(MotionEvent.AXIS_Y));
         InputDevice pad=e.getDevice();
-        boolean useZ=pad!=null && pad.getMotionRange(MotionEvent.AXIS_Z)!=null;
-        hardwareRx=analog(e.getAxisValue(useZ?MotionEvent.AXIS_Z:MotionEvent.AXIS_RX));
-        hardwareRy=analog(e.getAxisValue(useZ?MotionEvent.AXIS_RZ:MotionEvent.AXIS_RY));
+        // Some controllers expose Z as a one-sided trigger and RX/RY as
+        // the right stick. A Z axis alone does not identify a stick pair.
+        boolean useRx=pad!=null && centered(pad,MotionEvent.AXIS_RX) && centered(pad,MotionEvent.AXIS_RY)
+                && !(centered(pad,MotionEvent.AXIS_Z) && centered(pad,MotionEvent.AXIS_RZ));
+        hardwareRx=analog(e.getAxisValue(useRx?MotionEvent.AXIS_RX:MotionEvent.AXIS_Z));
+        hardwareRy=analog(e.getAxisValue(useRx?MotionEvent.AXIS_RY:MotionEvent.AXIS_RZ));
         sendInput();
         return true;
     }
@@ -346,7 +425,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
                 return true;
             });
         } else if("退出".equals(text)) {
-            button.setOnClickListener(v->stopSession("已退出游戏"));
+            button.setOnClickListener(v->exitGame());
         } else {
             button.setOnClickListener(v->{visible=!visible; arrange();});
         }

@@ -639,13 +639,15 @@ public final class MainActivity extends Activity {
                         try(InputStream source=file.createInputStream()) {
                             byte[] main;
                             try {
-                                main=HorizonPackage.game(source,file.getLength(),name.endsWith(".xci"));
+                                main=HorizonPackage.document(source,file.getLength(),name.endsWith(".xci"));
                             } catch(HorizonPackage.FullPackage full) {
-                                GameTitle game=RetailLibrary.remember(this,uri,filename,games);
+                                boolean keep=(data.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)!=0;
+                                GameTitle game=RetailLibrary.remember(this,uri,filename,games,keep);
                                 runOnUiThread(()->{
                                     if(closed) return;
                                     games.removeIf(g->g.id.equals(game.id));
                                     games.add(0,game);
+                                    if(!keep) Toast.makeText(this,"提供方只允许本次打开，重启后需重新选择",Toast.LENGTH_LONG).show();
                                     toolsOpen=false;
                                     pendingGame=game;
                                 });
@@ -770,6 +772,7 @@ public final class MainActivity extends Activity {
     }
 
     private void launchRetail(GameTitle game) {
+        if(retailId!=null) return;
         retailId=game.id;
         Intent request=new Intent(this,RetailActivity.class).setData(game.source)
                 .putExtra("format",game.format).putExtra("title",game.title);

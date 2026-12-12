@@ -197,7 +197,7 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
-HNR 0.21 development build, private testing only
+HNR 0.22 development build, private testing only
 
 The compatibility build requests INTERNET because the unmodified input
 subsystem opens a loopback UDP controller on startup. Online play is off.
