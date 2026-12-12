@@ -10,13 +10,15 @@ import java.util.*;
 import javax.crypto.Cipher;
 import javax.crypto.spec.*;
 
-/** Random-access Control NCA metadata only. No executable or game data is extracted. */
+/** Read-only NCA access for control icons. Header and CTR primitives are shared with NvnProgram. */
 final class TitleIcon {
     private final Map<String,byte[]> keys=new HashMap<>();
     private static final int SECTOR=512;
     private static final String[] AREA={"application","ocean","system"};
 
-    TitleIcon(File config) throws IOException {
+    TitleIcon(File config) throws IOException { this(config,false); }
+
+    TitleIcon(File config,boolean program) throws IOException {
         if(!config.isFile()) return;
         try(BufferedReader in=new BufferedReader(new InputStreamReader(
                 new FileInputStream(config),StandardCharsets.UTF_8))) {
@@ -24,7 +26,7 @@ final class TitleIcon {
                 int sep=line.indexOf('=');
                 if(sep<=0) continue;
                 String name=line.substring(0,sep).trim().toLowerCase(Locale.ROOT);
-                if(!name.equals("header_key") && !name.startsWith("key_area_key_")) continue;
+                if(!name.equals("header_key") && !name.startsWith("key_area_key_") && !(program && name.startsWith("titlekek_"))) continue;
                 String hex=line.substring(sep+1).split("#",2)[0].trim();
                 if(hex.length()!=(name.equals("header_key")?64:32) || !hex.matches("[0-9a-fA-F]+")) continue;
                 byte[] data=new byte[hex.length()/2];
@@ -36,7 +38,7 @@ final class TitleIcon {
 
     boolean available() { return keys.containsKey("header_key"); }
 
-    private static byte[] bytes(FileChannel ch,long pos,int size) throws IOException {
+    static byte[] bytes(FileChannel ch,long pos,int size) throws IOException {
         ByteBuffer block=ByteBuffer.allocate(size);
         while(block.hasRemaining()) if(ch.read(block,pos+block.position())<=0) throw new EOFException();
         return block.array();
@@ -65,6 +67,46 @@ final class TitleIcon {
         for(int i=0;i<SECTOR;i++) data[i]^=masks[i];
         byte[] decoded=block.doFinal(data);
         for(int i=0;i<SECTOR;i++) data[i]=(byte)(decoded[i]^masks[i]);
+    }
+
+    byte[] headerSector(FileChannel channel,long start,int number) throws IOException,GeneralSecurityException {
+        byte[] root=keys.get("header_key");
+        if(root==null) throw new IOException("NCA 配置不可用");
+        byte[] block=bytes(channel,start+SECTOR*(long)number,SECTOR);
+        sector(block,number,aes(Arrays.copyOf(root,16),Cipher.DECRYPT_MODE),
+                aes(Arrays.copyOfRange(root,16,32),Cipher.ENCRYPT_MODE));
+        return block;
+    }
+
+    Cipher sectionCipher(byte[] h,byte[] fs,long offset,byte[] ticket) throws GeneralSecurityException,IOException {
+        if(ticket!=null) {
+            // Only a matching, common ticket supplied inside this package.
+            if(ticket.length!=0x2c0 || little(ticket).getInt(0)!=0x10004 || ticket[0x281]!=0 ||
+                    !MessageDigest.isEqual(Arrays.copyOfRange(h,48,64),Arrays.copyOfRange(ticket,0x2a0,0x2b0)))
+                throw new IOException("程序和票据不匹配");
+            int gen=Math.max(0,(ticket[0x285]&255)-1);
+            byte[] local=keys.get(String.format(Locale.ROOT,"titlekek_%02x",gen));
+            if(local==null) throw new IOException("本机配置与程序版本不匹配");
+            return counterCipher(aes(local,Cipher.DECRYPT_MODE).doFinal(ticket,0x180,16),fs,offset);
+        }
+        int generation=Math.max(0,Math.max(h[6]&255,h[32]&255)-1);
+        if((h[7]&255)>=AREA.length || (offset&15)!=0) throw new IOException("NCA 区域参数不支持");
+        byte[] key=keys.get(String.format(Locale.ROOT,"key_area_key_%s_%02x",AREA[h[7]],generation));
+        if(key==null) throw new IOException("本机配置与程序区域不匹配");
+        return ctr(key,h,fs,offset);
+    }
+
+    private static Cipher ctr(byte[] key,byte[] h,byte[] fs,long offset) throws GeneralSecurityException {
+        return counterCipher(aes(key,Cipher.DECRYPT_MODE).doFinal(h,288,16),fs,offset);
+    }
+
+    private static Cipher counterCipher(byte[] content,byte[] fs,long offset) throws GeneralSecurityException {
+        byte[] counter=new byte[16];
+        for(int i=0;i<8;i++) counter[i]=fs[327-i];
+        ByteBuffer.wrap(counter).putLong(8,offset/16);
+        Cipher ctr=Cipher.getInstance("AES/CTR/NoPadding");
+        ctr.init(Cipher.DECRYPT_MODE,new SecretKeySpec(content,"AES"),new IvParameterSpec(counter));
+        return ctr;
     }
 
     interface Source { byte[] at(long position,int length) throws IOException; }
@@ -148,12 +190,7 @@ final class TitleIcon {
                     section<3072 || end>entry.length || end-section<80) continue;
             long rom=little(fs).getLong(144), size=little(fs).getLong(152);
             if(rom<0 || size<80 || size>end-section || rom>end-section-size || size>16*1024*1024) continue;
-            byte[] content=aes(key,Cipher.DECRYPT_MODE).doFinal(h,288,16);
-            byte[] counter=new byte[16];
-            for(int i=0;i<8;i++) counter[i]=fs[327-i];
-            ByteBuffer.wrap(counter).putLong(8,(section+rom)/16);
-            Cipher ctr=Cipher.getInstance("AES/CTR/NoPadding");
-            ctr.init(Cipher.DECRYPT_MODE,new SecretKeySpec(content,"AES"),new IvParameterSpec(counter));
+            Cipher ctr=ctr(key,h,fs,section+rom);
             byte[] data=ctr.doFinal(source.at(start+section+rom,(int)size));
             byte[] icon=icon(data);
             if(icon!=null) return icon;

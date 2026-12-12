@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "graphics.hpp"
+#include "nvn.hpp"
 #include <vulkan/vulkan.h>
 #include <vector>
 #include <cstring>
@@ -17,7 +18,7 @@ VkClearValue color(uint32_t argb) {
     return value;
 }
 
-class VulkanEngine final : public SurfaceDecoder {
+class VulkanEngine final : public SurfaceDecoder, public NvnTarget {
 public:
     explicit VulkanEngine(VkFormat requested) : format(requested) {}
     ~VulkanEngine() override {
@@ -32,9 +33,11 @@ public:
             if (set_layout) vkDestroyDescriptorSetLayout(device, set_layout, nullptr);
             if (framebuffer) vkDestroyFramebuffer(device, framebuffer, nullptr);
             if (pass) vkDestroyRenderPass(device, pass, nullptr);
-            if (view) vkDestroyImageView(device, view, nullptr);
-            if (image) vkDestroyImage(device, image, nullptr);
-            if (image_memory) vkFreeMemory(device, image_memory, nullptr);
+            for (const auto* target : {&rgba, &zs}) {
+                if (target->view) vkDestroyImageView(device, target->view, nullptr);
+                if (target->image) vkDestroyImage(device, target->image, nullptr);
+                if (target->memory) vkFreeMemory(device, target->memory, nullptr);
+            }
             if (buffer) vkDestroyBuffer(device, buffer, nullptr);
             if (buffer_memory) vkFreeMemory(device, buffer_memory, nullptr);
             vkDestroyDevice(device, nullptr);
@@ -43,9 +46,23 @@ public:
     }
 
     bool run(const GraphicsFrame& frame, std::vector<uint32_t>& result) {
-        if (!open_device() || !create_image(frame) || !create_readback(frame) || !create_pass(frame) ||
-            !record_and_submit(frame)) return false;
-        return read(frame, result);
+        return open_device() && create_image(frame, rgba, format, false) &&
+               create_readback(frame) && create_pass(frame) && record_and_submit(frame, nullptr) &&
+               read(frame, result, nullptr);
+    }
+
+    bool prepare_target(uint32_t width, uint32_t height) {
+        target_frame = GraphicsFrame{width, height, 0, {}};
+        return open_device() && create_image(target_frame, rgba, format, false) &&
+               create_depth_stencil(target_frame) && create_readback(target_frame) && create_pass(target_frame);
+    }
+
+    bool submit_batch(const NvnBatch& list, NvnReadback& result) override {
+        if (!zs.image || list.width != target_frame.width || list.height != target_frame.height ||
+            list.clears.empty() || submitted) return false;
+        result.depth.resize(size_t(list.width)*list.height);
+        result.stencil.resize(result.depth.size());
+        return record_and_submit(target_frame, &list) && read(target_frame, result.argb, &result);
     }
 
     const uint8_t* decode(const uint8_t* tiled) override {
@@ -132,14 +149,18 @@ public:
 
 private:
     const VkFormat format;
+    GraphicsFrame target_frame{};
     VkInstance instance{};
     VkPhysicalDevice physical{};
     VkDevice device{};
     VkQueue queue{};
     uint32_t family = 0;
-    VkImage image{};
-    VkDeviceMemory image_memory{};
-    VkImageView view{};
+    struct Attachment {
+        VkImage image{};
+        VkDeviceMemory memory{};
+        VkImageView view{};
+    } rgba, zs;
+    VkFormat zs_format = VK_FORMAT_UNDEFINED;
     VkRenderPass pass{};
     VkFramebuffer framebuffer{};
     VkBuffer buffer{};
@@ -233,38 +254,54 @@ private:
         return vkAllocateMemory(device, &alloc, nullptr, &out) == VK_SUCCESS;
     }
 
-    bool create_image(const GraphicsFrame& frame) {
+    bool create_depth_stencil(const GraphicsFrame& frame) {
+        constexpr auto usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        for (auto candidate : {VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT}) {
+            VkImageFormatProperties props{};
+            if (vkGetPhysicalDeviceImageFormatProperties(physical, candidate, VK_IMAGE_TYPE_2D,
+                    VK_IMAGE_TILING_OPTIMAL, usage, 0, &props) != VK_SUCCESS ||
+                props.maxExtent.width < frame.width || props.maxExtent.height < frame.height) continue;
+            zs_format = candidate;
+            return create_image(frame, zs, candidate, true);
+        }
+        return false;
+    }
+
+    bool create_image(const GraphicsFrame& frame, Attachment& target, VkFormat type, bool depth) {
         VkImageCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         info.imageType = VK_IMAGE_TYPE_2D;
-        info.format = format;
+        info.format = type;
         info.extent = {frame.width, frame.height, 1};
         info.mipLevels = 1;
         info.arrayLayers = 1;
         info.samples = VK_SAMPLE_COUNT_1_BIT;
         info.tiling = VK_IMAGE_TILING_OPTIMAL;
-        info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        info.usage = (depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
+                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        if (vkCreateImage(device, &info, nullptr, &image) != VK_SUCCESS) return false;
+        if (vkCreateImage(device, &info, nullptr, &target.image) != VK_SUCCESS) return false;
         VkMemoryRequirements req{};
-        vkGetImageMemoryRequirements(device, image, &req);
-        if (!allocate(req, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, image_memory) ||
-            vkBindImageMemory(device, image, image_memory, 0) != VK_SUCCESS) return false;
+        vkGetImageMemoryRequirements(device, target.image, &req);
+        if (!allocate(req, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, target.memory) ||
+            vkBindImageMemory(device, target.image, target.memory, 0) != VK_SUCCESS) return false;
 
         VkImageViewCreateInfo v{};
         v.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        v.image = image;
+        v.image = target.image;
         v.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        v.format = format;
+        v.format = type;
         v.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        return vkCreateImageView(device, &v, nullptr, &view) == VK_SUCCESS;
+        if (depth) v.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+        return vkCreateImageView(device, &v, nullptr, &target.view) == VK_SUCCESS;
     }
 
     bool create_readback(const GraphicsFrame& frame) {
         VkBufferCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        info.size = VkDeviceSize(frame.width) * frame.height * 4;
+        // Three tightly packed planes, RGBA8, depth (D24 in 32 bits or D32F), S8.
+        info.size = VkDeviceSize(frame.width) * frame.height * (zs.image ? 9 : 4);
         info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         if (vkCreateBuffer(device, &info, nullptr, &buffer) != VK_SUCCESS) return false;
@@ -276,7 +313,8 @@ private:
     }
 
     bool create_pass(const GraphicsFrame& frame) {
-        VkAttachmentDescription attachment{};
+        VkAttachmentDescription attachments[2]{};
+        auto& attachment = attachments[0];
         attachment.format = format;
         attachment.samples = VK_SAMPLE_COUNT_1_BIT;
         attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
@@ -286,6 +324,7 @@ private:
         attachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         attachment.finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         VkAttachmentReference ref{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        VkAttachmentReference depth_ref{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
         VkSubpassDescription sub{};
         sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
         sub.colorAttachmentCount = 1;
@@ -297,10 +336,19 @@ private:
         dependency.dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT;
         dependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         dependency.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        if (zs.image) {
+            attachments[1] = attachment;
+            attachments[1].format = zs_format;
+            attachments[1].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            attachments[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
+            sub.pDepthStencilAttachment = &depth_ref;
+            dependency.srcStageMask |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+            dependency.srcAccessMask |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        }
         VkRenderPassCreateInfo rp{};
         rp.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-        rp.attachmentCount = 1;
-        rp.pAttachments = &attachment;
+        rp.attachmentCount = zs.image ? 2 : 1;
+        rp.pAttachments = attachments;
         rp.subpassCount = 1;
         rp.pSubpasses = &sub;
         rp.dependencyCount = 1;
@@ -310,15 +358,16 @@ private:
         VkFramebufferCreateInfo fb{};
         fb.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
         fb.renderPass = pass;
-        fb.attachmentCount = 1;
-        fb.pAttachments = &view;
+        VkImageView views[]{rgba.view, zs.view};
+        fb.attachmentCount = rp.attachmentCount;
+        fb.pAttachments = views;
         fb.width = frame.width;
         fb.height = frame.height;
         fb.layers = 1;
         return vkCreateFramebuffer(device, &fb, nullptr, &framebuffer) == VK_SUCCESS;
     }
 
-    bool begin_commands() {
+    bool allocate_commands() {
         VkCommandPoolCreateInfo pi{};
         pi.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
         pi.queueFamilyIndex = family;
@@ -329,12 +378,20 @@ private:
         ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         ai.commandBufferCount = 1;
         if (vkAllocateCommandBuffers(device, &ai, &cmd) != VK_SUCCESS) return false;
+        return true;
+    }
+
+    bool begin_commands() {
+        if (pool) {
+            // The previous submission completed on its fence before readback.
+            if (submitted || vkResetCommandPool(device, pool, 0) != VK_SUCCESS) return false;
+        } else if (!allocate_commands()) return false;
         VkCommandBufferBeginInfo bi{};
         bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         return vkBeginCommandBuffer(cmd, &bi) == VK_SUCCESS;
     }
 
-    bool record_and_submit(const GraphicsFrame& frame) {
+    bool record_and_submit(const GraphicsFrame& frame, const NvnBatch* nvn) {
         if (!begin_commands()) return false;
         const auto clear = color(frame.background);
         VkRenderPassBeginInfo pass_begin{};
@@ -351,12 +408,41 @@ private:
                               {sample.width, sample.height}}, 0, 1};
             vkCmdClearAttachments(cmd, 1, &attachment, 1, &rect);
         }
+        if (nvn) for (const auto& op : nvn->clears) {
+            const auto& v = op.viewport;
+            const auto& s = op.scissor;
+            VkViewport viewport{float(v.x), float(frame.height - v.y - v.height),
+                float(v.width), float(v.height), op.near_z, op.far_z};
+            VkRect2D scissor{{int32_t(s.x), int32_t(frame.height - s.y - s.height)}, {s.width, s.height}};
+            vkCmdSetViewport(cmd, 0, 1, &viewport);
+            vkCmdSetScissor(cmd, 0, 1, &scissor);
+            VkClearAttachment attachment{};
+            if (op.write_depth || op.write_stencil) {
+                if (op.write_depth) attachment.aspectMask |= VK_IMAGE_ASPECT_DEPTH_BIT;
+                if (op.write_stencil) attachment.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
+                attachment.clearValue.depthStencil = {op.depth, op.stencil};
+            } else {
+                attachment.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+                std::memcpy(attachment.clearValue.color.float32, op.rgba.data(), 4 * sizeof(float));
+            }
+            // vkCmdClearAttachments ignores dynamic scissor, so pass its exact extent.
+            VkClearRect rect{scissor, 0, 1};
+            vkCmdClearAttachments(cmd, 1, &attachment, 1, &rect);
+        }
         vkCmdEndRenderPass(cmd);
 
         VkBufferImageCopy region{};
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         region.imageExtent = {frame.width, frame.height, 1};
-        vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &region);
+        vkCmdCopyImageToBuffer(cmd, rgba.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &region);
+        if (zs.image) {
+            VkBufferImageCopy planes[]{region,region};
+            planes[0].bufferOffset = VkDeviceSize(frame.width)*frame.height*4;
+            planes[0].imageSubresource.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+            planes[1].bufferOffset = planes[0].bufferOffset*2;
+            planes[1].imageSubresource.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
+            vkCmdCopyImageToBuffer(cmd, zs.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 2, planes);
+        }
         return end_commands(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT) && submit();
     }
 
@@ -372,6 +458,7 @@ private:
         vkCmdPipelineBarrier(cmd, stage, VK_PIPELINE_STAGE_HOST_BIT,
                              0, 0, nullptr, 1, &barrier, 0, nullptr);
         if (vkEndCommandBuffer(cmd) != VK_SUCCESS) return false;
+        if (fence) return true;
         VkFenceCreateInfo fi{};
         fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
         return vkCreateFence(device, &fi, nullptr, &fence) == VK_SUCCESS;
@@ -390,7 +477,7 @@ private:
         return true;
     }
 
-    bool read(const GraphicsFrame& frame, std::vector<uint32_t>& result) {
+    bool read(const GraphicsFrame& frame, std::vector<uint32_t>& result, NvnReadback* planes) {
         const size_t pixels = size_t(frame.width) * frame.height;
         result.resize(pixels);
         void* mapped = nullptr;
@@ -411,6 +498,18 @@ private:
             result[i] = (uint32_t(bytes[3]) << 24) | (uint32_t(bytes[red]) << 16) |
                         (uint32_t(bytes[1]) << 8) | uint32_t(bytes[2 - red]);
         }
+        if (planes) {
+            if (zs_format == VK_FORMAT_D32_SFLOAT_S8_UINT) {
+                std::memcpy(planes->depth.data(), bytes, pixels*4);
+            } else {
+                for (size_t i=0; i<pixels; ++i) {
+                    uint32_t packed;
+                    std::memcpy(&packed, bytes+i*4, 4);
+                    planes->depth[i] = float(packed & 0xffffff) / 16777215.f;
+                }
+            }
+            std::memcpy(planes->stencil.data(), bytes+pixels*4, pixels);
+        }
         vkUnmapMemory(device, buffer_memory);
         return true;
     }
@@ -424,6 +523,13 @@ std::unique_ptr<SurfaceDecoder> make_surface_decoder() {
     return decoder;
 }
 #endif
+
+std::unique_ptr<NvnTarget> open_nvn_target(uint32_t width, uint32_t height) {
+    if (!width || !height || width > 4096 || height > 4096) return nullptr;
+    auto engine = std::make_unique<VulkanEngine>(VK_FORMAT_R8G8B8A8_UNORM);
+    if (!engine->prepare_target(width, height)) return nullptr;
+    return engine;
+}
 
 bool render_vulkan(const GraphicsFrame& frame, std::vector<uint32_t>& argb, bool headless_bgra) {
     VulkanEngine draw(headless_bgra ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM);

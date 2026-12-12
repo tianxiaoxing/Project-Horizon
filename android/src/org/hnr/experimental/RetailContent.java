@@ -162,6 +162,36 @@ final class RetailContent implements Closeable {
         return openDocument(context,uri,format,folder(context),false,progress);
     }
 
+    static String checkNvn(Context context,FileInputStream source,boolean card) {
+        try {
+            return NvnProgram.verify(source,new File(system(context),"suyu/keys/prod.keys"),card);
+        } catch(IOException | java.security.GeneralSecurityException | RuntimeException | LinkageError failure) {
+            // Never copy file names, key data or arbitrary exception text to the journal.
+            String reason=failure.getMessage();
+            if(failure instanceof IOException && reason!=null && (reason.startsWith("ExeFS ") ||
+                    reason.startsWith("本机配置") || reason.startsWith("可用应用堆") ||
+                    reason.equals(NvnProgram.UNKNOWN) || reason.startsWith("当前包无匹配")))
+                return "未执行 · "+reason;
+            return "未执行 · 读取或验证失败 · "+failure.getClass().getSimpleName();
+        }
+    }
+
+    // Run the isolated check once on a supported program. Never count it as a
+    // launch, a guest frame, or the combined base and update running together.
+    void probeBeforePlay(Context context,boolean card,boolean patch) {
+        String key=patch?"update110":"base";
+        android.content.SharedPreferences state=context.getSharedPreferences("nvn-033",0);
+        if(state.getBoolean(key,false)) return;
+        try(FileInputStream in=new FileInputStream(path)) {
+            String result=checkNvn(context,in,card);
+            if(result.equals(NvnProgram.UNKNOWN)) return;
+            RunReport.local(context,"HNR NVN → Vulkan · 独立验证，非游戏首帧 · "+result);
+            if(result.contains(" · 通过 · ")) state.edit().putBoolean(key,true).apply();
+        } catch(IOException | SecurityException error) {
+            RunReport.local(context,"独立 NVN 验证未执行 · 无法重新打开程序源");
+        }
+    }
+
     static RetailContent openUpdate(Context context,Intent intent,Progress progress) throws IOException {
         String value=intent.getStringExtra("update");
         if(value==null) return null;

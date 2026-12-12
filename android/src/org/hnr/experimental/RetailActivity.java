@@ -359,6 +359,11 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
                 int graphics=getIntent().getIntExtra("graphics",0);
                 RunReport.local(this,graphics==1?"兼容 1× · Accurate · 最近邻 · 短黑帧保护 150 ms":
                         "标准 1× · Auto · 双线性");
+                if(!stopping && !"QLaunch".equals(getIntent().getStringExtra("format"))) {
+                    if(update!=null) update.probeBeforePlay(this,false,true);
+                    else file.probeBeforePlay(this,"XCI".equals(getIntent().getStringExtra("format")),false);
+                }
+                if(!stopping) RunReport.local(this,"开始完整游戏会话 · suyu");
                 error=stopping ? null : runCore(file.path,system,save,graphics);
             } catch(android.system.ErrnoException e) {
                 error="无法配置游戏更新包";

@@ -750,7 +750,10 @@ public final class MainActivity extends Activity {
         boolean off=hidden.getBoolean(game.id,false);
         List<String> items=new ArrayList<>();
         items.add(off?"放回桌面":"从桌面移除");
-        if(game.source!=null) items.add("带更新启动");
+        if(game.source!=null) {
+            items.add("带更新启动");
+            if(!"NSZ".equals(game.format)) items.add("验证 HNR 图形接口");
+        }
         items.add("卸载软件");
         new android.app.AlertDialog.Builder(this,gameTheme()).setTitle(game.title)
                 .setItems(items.toArray(new String[0]),(d,i)->{
@@ -761,8 +764,36 @@ public final class MainActivity extends Activity {
                 if(off) home.selectGame(games.indexOf(game));
                 else home.notice("已移除，可在全部软件中长按放回桌面");
             } else if(i==items.size()-1) confirmUninstall(game);
+            else if(i==2) checkNvn(game);
             else {updateFor=game.id;pickDocument(PICK_UPDATE);}
         }).setNegativeButton("取消",null).show();
+    }
+    private void checkNvn(GameTitle game) {
+        android.app.AlertDialog progress=new android.app.AlertDialog.Builder(this,gameTheme())
+                .setTitle("HNR NVN → Vulkan").setMessage("正在只读检查游戏程序…")
+                .setCancelable(false).show();
+        submit(()->{
+            String text;
+            try(android.content.res.AssetFileDescriptor asset=getContentResolver().openAssetFileDescriptor(game.source,"r")) {
+                if(asset==null || asset.getStartOffset()!=0 || asset.getLength()<=0 ||
+                        asset.getParcelFileDescriptor().getStatSize()!=asset.getLength()) {
+                    text="需要可随机读取的本机完整 XCI 或 NSP 文件";
+                } else try(FileInputStream in=new FileInputStream(asset.getFileDescriptor())) {
+                    text=RetailContent.checkNvn(this,in,"XCI".equals(game.format));
+                }
+            } catch(IOException | RuntimeException error) {
+                text="无法读取本机游戏文件，请检查目录授权";
+            }
+            String result=text;
+            RunReport.event(this,"HNR NVN → Vulkan · 独立验证，非游戏首帧 · "+result);
+            runOnUiThread(()->{
+                if(closed || isFinishing()) return;
+                progress.dismiss();
+                new android.app.AlertDialog.Builder(this,gameTheme()).setTitle("HNR NVN → Vulkan")
+                        .setMessage(result+"\n\n仅检查原程序的部分图形调用。使用测试参数，不启动完整游戏，不读写存档。")
+                        .setPositiveButton("返回桌面",null).show();
+            });
+        });
     }
     private int gameTheme() {
         return getSharedPreferences("desktop",0).getBoolean("dark",false)?

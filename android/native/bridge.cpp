@@ -209,6 +209,7 @@ Java_org_hnr_experimental_NativeRuntime_faultName(JNIEnv* env, jclass, jint inde
 
 #if defined(HNR_ENABLE_COMPAT_CPU)
 #include "menu_session.hpp"
+#include "nvn.hpp"
 #include <fstream>
 #include <cstring>
 namespace {
@@ -273,6 +274,23 @@ public:
 #endif
 
 #if defined(HNR_ENABLE_COMPAT_CPU)
+// NvnProgram accepts only SHA-256 pinned NSOs and verifies all three segments.
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_hnr_experimental_NvnProgram_replay(JNIEnv* env, jclass, jbyteArray image) {
+    const jsize len=env->GetArrayLength(image);
+    auto* bytes=env->GetByteArrayElements(image,nullptr);
+    if (!bytes) return nullptr;
+    std::string result;
+    try {
+        result=hnr::replay_nvn(reinterpret_cast<const uint8_t*>(bytes),len);
+    } catch (const std::bad_alloc&) {
+        env->ReleaseByteArrayElements(image,bytes,JNI_ABORT);
+        return env->NewStringUTF("未通过 · 验证内存不足");
+    }
+    env->ReleaseByteArrayElements(image,bytes,JNI_ABORT);
+    return env->NewStringUTF(result.c_str());
+}
+
 // Independent of the retail renderer and guest content. Exercise every tile,
 // the padded last block row and reuse of the same recorded dispatch.
 extern "C" JNIEXPORT jstring JNICALL

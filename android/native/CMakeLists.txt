@@ -17,7 +17,7 @@ if(HNR_UNICORN_ROOT)
         COMMAND "${HNR_GLSLC}" -O -mfmt=c "${CMAKE_CURRENT_SOURCE_DIR}/surface.comp" -o surface.inc
         DEPENDS surface.comp VERBATIM)
     target_include_directories(hnr_runtime PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-    target_sources(hnr_runtime PRIVATE compat_cpu.cpp retail.cpp nsz.cpp "${CMAKE_CURRENT_BINARY_DIR}/surface.inc")
+    target_sources(hnr_runtime PRIVATE compat_cpu.cpp retail.cpp nsz.cpp nvn.cpp "${CMAKE_CURRENT_BINARY_DIR}/surface.inc")
     target_include_directories(hnr_runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../work/021")
     target_link_libraries(hnr_runtime PRIVATE android dl log)
     target_link_libraries(hnr_runtime PRIVATE hnr_unicorn)

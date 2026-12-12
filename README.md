@@ -1,5 +1,7 @@
 # Horizon Native Runtime
 
+[0.33-test](docs/HNR-0.33-test.md) executes the original NVN procedure loader, regional clear and submission routines from two verified Tears of the Kingdom revisions. HNR checks two Vulkan submissions on the same offscreen target without loading suyu. The test supplies the object state and inputs. Full game sessions still use the bundled core. Android virtual-device tests passed, physical Adreno testing is pending.
+
 [0.32-test](docs/HNR-0.32-test.md) routes the tested libnx applications' own framebuffer requests through HNR nvdrv, NvMap and VI. A reusable Vulkan compute pipeline converts tiled RGBA8 frames. The original hbmenu still uses its graphics bridge. Commercial games still render in the bundled core. Android virtual-device tests passed, physical Adreno verification is pending.
 
 [0.31-test](docs/HNR-0.31-test.md) focuses the home screen on games, adds player profiles with independent save directories, and distinguishes hiding a tile from uninstalling software. The controller icon opens a multi-touch practice screen with size and opacity controls. Loading screens follow core frame reports. Commercial games still need phone testing.
