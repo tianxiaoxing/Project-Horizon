@@ -181,6 +181,18 @@ int main() {
     CHECK(AImageReader_getWindow(reader, &window) == AMEDIA_OK && window);
     Session state{window, "/system-test", "/save-test", W, H};
     session = &state;
+    retro_rumble_interface motor{};
+    CHECK(!environment(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &motor));
+    can_rumble = true;
+    CHECK(environment(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &motor));
+    CHECK(!motor.set_rumble_state(1, RETRO_RUMBLE_STRONG, 65535));
+    CHECK(motor.set_rumble_state(0, RETRO_RUMBLE_WEAK, 65535) && motor_level() == 128);
+    CHECK(motor.set_rumble_state(0, RETRO_RUMBLE_STRONG, 65535) && motor_level() == 255);
+    CHECK(motor.set_rumble_state(0, RETRO_RUMBLE_WEAK, 0));
+    CHECK(motor.set_rumble_state(0, RETRO_RUMBLE_STRONG, 0) && motor_level() == 0);
+    can_rumble = false;
+    CHECK(!motor.set_rumble_state(0, RETRO_RUMBLE_STRONG, 10000));
+    std::puts("PASS weak and strong motor mapping, stop, port and disabled state");
 
     retro_pixel_format format = RETRO_PIXEL_FORMAT_RGB565;
     CHECK(!environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format));

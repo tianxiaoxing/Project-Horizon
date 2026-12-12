@@ -211,6 +211,20 @@ public final class MainActivity extends Activity {
                     }).show();
             }
             public void document() { if (!operationInProgress) pickDocument(); }
+            public void update(GameTitle game) {
+                if(!operationInProgress) { updateFor=game.id; pickDocument(PICK_UPDATE); }
+            }
+            public void systemMenu() {
+                if(operationInProgress) return;
+                if(RetailFirmware.homeProgram(RetailContent.system(MainActivity.this))==null) {
+                    new android.app.AlertDialog.Builder(MainActivity.this)
+                        .setTitle("原生桌面  ·  qlaunch")
+                        .setMessage("请先导入 23.5.0 固件 ZIP 或包含 Switch23.5.0 目录的大气层整合包，再导入本机 prod.keys。")
+                        .setNegativeButton("取消",null).setPositiveButton("导入",(d,i)->pickDocument()).show();
+                    return;
+                }
+                launchRetail(new GameTitle("qlaunch","原生桌面  ·  qlaunch  23.5.0","QLaunch",false),null);
+            }
             public void report() { RunReport.show(MainActivity.this); }
             public void tools() { if (!operationInProgress) { toolsOpen=true; showPage(toolsPage); } }
         });
@@ -285,7 +299,11 @@ public final class MainActivity extends Activity {
             controlsByMask.put(mask,key);
             key.setOnTouchListener((v,event) -> {
                 int action=event.getActionMasked();
-                if (action==MotionEvent.ACTION_DOWN) { touchInput |= mask; key.setPressed(true); }
+                if (action==MotionEvent.ACTION_DOWN) {
+                    if(getSharedPreferences("desktop",0).getBoolean("haptic",true))
+                        v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                    touchInput |= mask; key.setPressed(true);
+                }
                 else if (action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL) {
                     touchInput &= ~mask;
                     key.setPressed(false);
@@ -324,8 +342,8 @@ public final class MainActivity extends Activity {
             return android.view.WindowInsets.CONSUMED;
         });
         Button back = new Button(this);
-        back.setText("返回 hbmenu 程序库");
-        back.setOnClickListener(v -> { if (!operationInProgress) returnToLibrary(); });
+        back.setText("返回 HNR 桌面");
+        back.setOnClickListener(v -> { if (!operationInProgress) { toolsOpen=false; desktop(); } });
         toolsColumn.addView(back,0);
         showPage(home);
     }
@@ -417,6 +435,7 @@ public final class MainActivity extends Activity {
             String result=lastOutcome;
             desktop();
             if(i>=0) home.select(i);
+            home.cue(HomeFeedback.RETURN);
             home.notice(result);
             return;
         }
@@ -440,8 +459,9 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if(menu!=null && !onHome) home.cue(HomeFeedback.BACK);
         if (inSession) { exitSession(); return; }
-        if (toolsOpen) { if (!operationInProgress) returnToLibrary(); return; }
+        if (toolsOpen) { if (!operationInProgress) { toolsOpen=false; desktop(); } return; }
         if (menu!=null && !onHome) { if(!operationInProgress) desktop(); return; }
         if(Build.VERSION.SDK_INT>=33 && menu!=null) finishAfterTransition();
         else super.onBackPressed();
@@ -642,130 +662,151 @@ public final class MainActivity extends Activity {
             boolean cleanExit=frame && data.getBooleanExtra("cleanExit",false);
             if(!cleanExit && returned) RunReport.event(this,"会话结果 · "+CoreDiagnosis.category(retailOutcome));
             RunReport.returned(this,cleanExit,frame,!returned,retailStart);
+            home.cue(cleanExit?HomeFeedback.RETURN:retailOutcome.contains("取消")?HomeFeedback.BACK:HomeFeedback.ERROR);
             appendLog(eventLine(cleanExit?"exited":"fault","","retail · "+retailOutcome));
             if(!operationInProgress) finishRetail();
             return;
         }
         if (request != PICK || result != RESULT_OK || data == null || data.getData() == null) return;
         android.net.Uri uri = data.getData();
-        submit(() -> {
-            if(menu!=null) {
-                String filename=uri.getLastPathSegment();
-                try(android.database.Cursor names=getContentResolver().query(uri,
-                        new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)) {
-                    if(names!=null && names.moveToFirst() && !names.isNull(0)) filename=names.getString(0);
-                }
-                String name=String.valueOf(filename).toLowerCase(Locale.ROOT);
-                if(name.endsWith(".zip")) {
-                    runOnUiThread(()->home.notice("正在读取本机固件…"));
-                    try(InputStream input=getContentResolver().openInputStream(uri)) {
-                        if(input==null) throw new IOException("无法打开固件包");
-                        RunReport.event(this,"开始校验本机固件");
-                        int count=RetailFirmware.install(RetailContent.system(this),input,
-                            percent->runOnUiThread(()->home.notice("正在校验固件   "+percent+"%")));
-                        runOnUiThread(()->{
-                            toolsOpen=false;
-                            desktop();
-                            lastOutcome="已安装本机固件，共 "+count+" 个 NCA";
-                            RunReport.event(this,"固件安装完成 · NCA "+count);
-                        });
-                    } catch(RetailFirmware.Invalid invalid) {
-                        importFailure(invalid.getMessage());
-                    } catch(IOException | SecurityException e) {
-                        importFailure("未能完成固件安装，请检查固件 ZIP 和剩余空间");
-                    }
-                    return;
-                }
-                if(name.equals(RetailKeys.PROD) || name.equals(RetailKeys.TITLE)) {
-                    try(InputStream input=getContentResolver().openInputStream(uri)) {
-                        if(input==null) throw new IOException("无法打开文件");
-                        RetailKeys.install(RetailContent.system(this),name,input);
-                        RunReport.event(this,name.equals(RetailKeys.PROD)?"本机配置格式通过 · 尚未验证游戏匹配":"标题配置已导入");
-                        runOnUiThread(()->{
-                            toolsOpen=false;
-                            desktop();
-                            lastOutcome=name.equals(RetailKeys.PROD)
-                                    ? "NCA 头密钥格式已检查，实际匹配性将在启动时验证"
-                                    : "已保存本机标题配置";
-                        });
-                    } catch(RetailKeys.Invalid invalid) {
-                        importFailure(invalid.getMessage()+"。未修改本机配置。");
-                    } catch(IOException | SecurityException e) {
-                        importFailure("无法保存本机运行资料，请检查所选文件");
-                    }
-                    return;
-                }
-                if(name.endsWith(".nsp") || name.endsWith(".xci")) {
-                    try(android.content.res.AssetFileDescriptor file=getContentResolver().openAssetFileDescriptor(uri,"r")) {
-                        if(file==null) throw new IOException("无法读取文件");
-                        try(InputStream source=file.createInputStream()) {
-                            byte[] main;
-                            try {
-                                main=HorizonPackage.document(source,file.getLength(),name.endsWith(".xci"));
-                            } catch(HorizonPackage.FullPackage full) {
-                                boolean keep=(data.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)!=0;
-                                GameTitle game=RetailLibrary.remember(this,uri,filename,games,keep);
-                                runOnUiThread(()->{
-                                    if(closed) return;
-                                    games.removeIf(g->g.id.equals(game.id));
-                                    games.add(0,game);
-                                    if(!keep) Toast.makeText(this,"提供方只允许本次打开，重启后需重新选择",Toast.LENGTH_LONG).show();
-                                    toolsOpen=false;
-                                    pendingGame=game;
-                                });
-                                return;
-                            }
-                            if (HorizonPackage.isLoader(main)) {
-                                byte[] loaded=HorizonPackage.loader(main);
-                                runOnUiThread(()->{
-                                    bootstrap=loaded;
-                                    toolsOpen=false;
-                                    lastOutcome="已载入 nx-hbloader 2.4.5";
-                                    showPage(libraryPage);
-                                });
-                            } else {
-                                GameTitle item=GameTitle.imported(filename,main);
-                                runOnUiThread(()->{
-                                    toolsOpen=false;
-                                    pendingGame=item;
-                                    pendingMain=main;
-                                });
-                            }
-                        }
-                    } catch(IOException error) {
-                        importFailure(error instanceof EOFException ? "文件已截断" : error.getMessage());
-                    } catch(SecurityException error) {
-                        importFailure("没有文件读取权限，请重新选择本机游戏文件");
-                    }
-                    return;
-                }
+        boolean keep=(data.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)!=0;
+        submit(()->importDocument(uri,keep));
+    }
+
+    private String documentName(android.net.Uri uri) {
+        try(android.database.Cursor names=getContentResolver().query(uri,
+                new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)) {
+            if(names!=null && names.moveToFirst() && !names.isNull(0)) {
+                String value=names.getString(0).trim();
+                if(!value.isEmpty()) return value;
             }
-            try (InputStream input = getContentResolver().openInputStream(uri)) {
-                if (input == null) throw new IOException("document");
-                CatalogProgram item=CatalogProgram.load(input);
-                try (android.database.Cursor c=getContentResolver().query(uri,
-                        new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)) {
-                    if (c!=null && c.moveToFirst() && !c.isNull(0)) getSharedPreferences("titles",MODE_PRIVATE)
-                        .edit().putString(item.id,c.getString(0)).apply();
-                }
-                if (menu != null && HbMenuView.ORIGINAL.equals(item.id)) {
-                    originalMenu = item.menuImage();
-                    runOnUiThread(() -> {
-                        toolsOpen = false;
-                        lastOutcome = "已载入原版 hbmenu 3.6.1";
-                        showPage(libraryPage);
+        } catch(IllegalArgumentException | UnsupportedOperationException e) {
+            android.util.Log.i("HNR","Provider does not expose a display name");
+        }
+        String segment=uri.getLastPathSegment();
+        return segment==null ? "" : segment.substring(segment.lastIndexOf('/')+1).trim();
+    }
+
+    private void importDocument(android.net.Uri uri,boolean keep) throws IOException {
+        if(menu==null) {
+            try(InputStream input=getContentResolver().openInputStream(uri)) {
+                if(input==null) throw new IOException("document");
+                importProgram(input,documentName(uri));
+            }
+            return;
+        }
+        String kind="文件";
+        runOnUiThread(()->home.notice("正在识别文件…"));
+        try(android.content.res.AssetFileDescriptor file=getContentResolver().openAssetFileDescriptor(uri,"r")) {
+            if(file==null) throw new IOException("无法读取文件");
+            String filename=documentName(uri);
+            String name=filename.toLowerCase(Locale.ROOT);
+            long length=file.getLength();
+            String size=length<0?"长度未知":length+" 字节";
+            try(PushbackInputStream input=new PushbackInputStream(file.createInputStream(),HorizonPackage.PREFIX)) {
+                RunReport.event(this,"打开文档 · "+size);
+                kind=HorizonPackage.identify(input,name);
+                boolean game=kind.equals("XCI") || kind.equals("NSP");
+                RunReport.event(this,"文件头识别 · "+kind+(game && !name.endsWith("."+kind.toLowerCase(Locale.ROOT))
+                        ?" · 已按内容修正后缀":""));
+                if(game) {
+                    importGame(input,length,uri,HorizonPackage.gameName(filename,kind),kind.equals("XCI"),keep);
+                } else if(kind.equals("ZIP")) {
+                    runOnUiThread(()->home.notice("正在读取本机固件…"));
+                    int count=RetailFirmware.install(RetailContent.system(this),input,
+                        percent->runOnUiThread(()->home.notice("正在校验固件   "+percent+"%")));
+                    runOnUiThread(()->{
+                        toolsOpen=false;
+                        desktop();
+                        lastOutcome="已安装本机固件，共 "+count+" 个 NCA";
+                        RunReport.event(this,"固件安装完成 · NCA "+count);
+                    });
+                } else if(kind.equals("KEYS")) {
+                    RetailKeys.install(RetailContent.system(this),name,input);
+                    RunReport.event(this,name.equals(RetailKeys.PROD)?"本机配置格式通过 · 尚未验证游戏匹配":"标题配置已导入");
+                    runOnUiThread(()->{
+                        toolsOpen=false;
+                        desktop();
+                        lastOutcome=name.equals(RetailKeys.PROD)
+                                ? "NCA 头密钥格式已检查，实际匹配性将在启动时验证"
+                                : "已保存本机标题配置";
                     });
                 } else {
-                    install(item);
-                    if(menu!=null) runOnUiThread(()->{
-                        toolsOpen=false;
-                        lastOutcome="已加入程序库";
-                        getSharedPreferences("menu",MODE_PRIVATE).edit().putString("focus",item.id).apply();
-                        showPage(libraryPage);
-                    });
+                    if(length>RuntimeCore.MAX_IMAGE) throw new IOException("NRO 超过 16 MiB，当前自制程序运行器无法载入");
+                    importProgram(input,filename);
                 }
             }
-        });
+        } catch(RuntimeCore.Fault e) {
+            importFailure("SIZE".equals(e.getMessage()) ? "NRO 文件大小异常，请检查文件是否完整且不超过 16 MiB" :
+                    "LIBRARY_FULL".equals(e.getMessage()) ? "自制程序库已满" : "自制程序载入失败 · "+e.getMessage());
+        } catch(RetailFirmware.Invalid | RetailKeys.Invalid e) {
+            importFailure(e.getMessage());
+        } catch(SecurityException | FileNotFoundException e) {
+            importFailure("无法读取文件，请从本机存储重新选择并授予读取权限");
+        } catch(IOException e) {
+            if(e instanceof EOFException) importFailure(kind+" 文件已截断");
+            else if("ZIP".equals(kind)) importFailure("固件安装失败，请检查固件 ZIP 和剩余空间");
+            else if("KEYS".equals(kind)) importFailure("无法保存本机运行资料，请检查所选文件");
+            else importFailure(e.getMessage()==null?"文件读取失败":e.getMessage());
+        }
+    }
+
+    private void importGame(InputStream source,long length,android.net.Uri uri,String filename,
+                            boolean card,boolean keep) throws IOException {
+        byte[] main;
+        try {
+            main=HorizonPackage.document(source,length,card);
+        } catch(HorizonPackage.FullPackage full) {
+            GameTitle game=RetailLibrary.remember(this,uri,filename,games,keep);
+            RunReport.event(this,"进入完整游戏加载器 · "+game.format);
+            runOnUiThread(()->{
+                if(closed) return;
+                games.removeIf(g->g.id.equals(game.id));
+                games.add(0,game);
+                if(!keep) Toast.makeText(this,"提供方只允许本次打开，重启后需重新选择",Toast.LENGTH_LONG).show();
+                toolsOpen=false;
+                pendingGame=game;
+            });
+            return;
+        }
+        if(HorizonPackage.isLoader(main)) {
+            byte[] loaded=HorizonPackage.loader(main);
+            runOnUiThread(()->{
+                bootstrap=loaded;
+                toolsOpen=false;
+                lastOutcome="已载入 nx-hbloader 2.4.5";
+                showPage(libraryPage);
+            });
+        } else {
+            GameTitle item=GameTitle.imported(filename,main);
+            runOnUiThread(()->{
+                toolsOpen=false;
+                pendingGame=item;
+                pendingMain=main;
+            });
+        }
+    }
+
+    private void importProgram(InputStream input,String filename) throws IOException {
+        CatalogProgram item=CatalogProgram.load(input);
+        if(!filename.isEmpty()) getSharedPreferences("titles",MODE_PRIVATE)
+            .edit().putString(item.id,filename).apply();
+        if(menu!=null && HbMenuView.ORIGINAL.equals(item.id)) {
+            originalMenu=item.menuImage();
+            runOnUiThread(()->{
+                toolsOpen=false;
+                lastOutcome="已载入原版 hbmenu 3.6.1";
+                showPage(libraryPage);
+            });
+        } else {
+            install(item);
+            if(menu!=null) runOnUiThread(()->{
+                toolsOpen=false;
+                lastOutcome="已加入程序库";
+                getSharedPreferences("menu",MODE_PRIVATE).edit().putString("focus",item.id).apply();
+                showPage(libraryPage);
+            });
+        }
     }
 
     private void addSamples() throws IOException {
@@ -799,6 +840,7 @@ public final class MainActivity extends Activity {
         runOnUiThread(()->{
             if(closed) return;
             lastOutcome=message;
+            home.cue(HomeFeedback.ERROR);
             new android.app.AlertDialog.Builder(this).setTitle("无法导入")
                 .setMessage(message).setPositiveButton("知道了",null).show();
         });
@@ -815,9 +857,11 @@ public final class MainActivity extends Activity {
         if(retailId!=null) return;
         retailId=game.id;
         retailStart=System.currentTimeMillis();
-        RunReport.launch(this,"完整 "+game.format,update!=null);
+        RunReport.launch(this,game.source==null?"原生桌面 qlaunch 23.5.0":"完整 "+game.format,update!=null);
         Intent request=new Intent(this,RetailActivity.class).setData(game.source)
-                .putExtra("format",game.format).putExtra("title",game.title);
+                .putExtra("format",game.format).putExtra("title",game.title)
+                .putExtra("rumble",getSharedPreferences("desktop",0).getBoolean("rumble",true))
+                .putExtra("haptic",getSharedPreferences("desktop",0).getBoolean("haptic",true));
         if(update!=null) request.putExtra("update",update.toString());
         try {
             startActivityForResult(request,RETAIL);
@@ -833,6 +877,7 @@ public final class MainActivity extends Activity {
         desktop();
         for(int i=0;i<games.size();i++)
             if(games.get(i).id.equals(retailId)) { home.select(i); break; }
+        if("qlaunch".equals(retailId)) retailOutcome="qlaunch  ·  "+retailOutcome;
         lastOutcome=retailOutcome;
         home.notice(retailOutcome);
         retailOutcome=retailId=null;
@@ -1062,6 +1107,7 @@ public final class MainActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean active) {
         super.onWindowFocusChanged(active);
         if (!active) resetInput();
+        else if(menu!=null && onHome) home.refreshStatus();
     }
 
     private void runNativeSample(String sample) {
@@ -1192,6 +1238,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         closed = true;
         if (menu!=null) menu.close();
+        if(home!=null) home.close();
         if (stop != null) stop.set(true);
         super.onDestroy();
     }

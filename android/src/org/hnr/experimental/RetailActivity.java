@@ -59,6 +59,27 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     private static final int B=1, Y=2, MINUS=4, PLUS=8, UP=16, DOWN=32, LEFT=64, RIGHT=128,
             A=256, X=512, L=1024, R=2048, ZL=4096, ZR=8192, LS=16384, RS=32768;
 
+    private android.os.Vibrator motor;
+    private boolean touchFeedback;
+    private volatile boolean allowMotor;
+
+    private static boolean hasMotor() {
+        RetailActivity a=current;
+        return a!=null && a.motor!=null;
+    }
+    private static void motor(int level) {
+        RetailActivity a=current;
+        if(a==null || a.motor==null || !a.allowMotor) return;
+        try {
+            if(level==0) a.motor.cancel();
+            else a.motor.vibrate(android.os.VibrationEffect.createOneShot(115,
+                    a.motor.hasAmplitudeControl()?level:android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+        } catch(SecurityException denied) {
+            a.allowMotor=false;
+            RunReport.event(a,"系统未允许游戏震动");
+        }
+    }
+
     private float targetHz;
     private final Runnable lostSurface=()->stopSession("游戏显示窗口长时间不可用");
     private final Runnable loadTimeout=()->{
@@ -157,6 +178,11 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         setContentView(root);
         immersive();
         current=this;
+        touchFeedback=getIntent().getBooleanExtra("haptic",true);
+        if(getIntent().getBooleanExtra("rumble",true)) {
+            android.os.Vibrator device=getSystemService(android.os.Vibrator.class);
+            if(device!=null && device.hasVibrator()) motor=device;
+        }
         if(Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
             android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::exitGame);
         getSystemService(InputManager.class).registerInputDeviceListener(this,main);
@@ -208,10 +234,13 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     @Override protected void onResume() {
         super.onResume();
         resumed=true;
+        allowMotor=true;
         startWhenReady();
     }
     @Override protected void onPause() {
         resumed=false;
+        motor(0);
+        allowMotor=false;
         // A transient dialog or split-screen focus change need not destroy
         // the surface. Keep the session until it actually becomes unavailable.
         clearInput();
@@ -257,7 +286,8 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
                     }
                 });
                 String system=directory(RetailContent.system(this));
-                String save=directory(new File(getFilesDir(),"switch/save"));
+                String save=directory(new File(getFilesDir(),"QLaunch".equals(getIntent().getStringExtra("format"))
+                        ? "switch/system-applet-save" : "switch/save"));
                 error=stopping ? null : runCore(file.path,system,save);
             } catch(android.system.ErrnoException e) {
                 error="无法配置游戏更新包";
@@ -484,6 +514,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             button.setOnTouchListener((v,event)->{
                 int action=event.getActionMasked();
                 if(action==MotionEvent.ACTION_DOWN) {
+                    if(touchFeedback) v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
                     touch|=mask;
                     background.setColor(0xce00847c);
                 } else if(action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL) {

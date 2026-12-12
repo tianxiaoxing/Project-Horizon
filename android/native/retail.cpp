@@ -65,6 +65,24 @@ Pad pending, polled;
 uint16_t pressed = 0;
 uint64_t polls_with_input = 0;
 
+// A controller motor callback can run on a core worker. Only the emulation
+// thread calls JNI, and Android receives bounded pulses if that thread stalls.
+std::atomic<bool> can_rumble{false};
+std::atomic<uint16_t> strong_motor{0}, weak_motor{0};
+std::atomic<uint64_t> motor_requests{0};
+bool set_motor(unsigned port, retro_rumble_effect effect, uint16_t strength) {
+    if (port || !can_rumble.load() || stop.load()) return false;
+    if (effect == RETRO_RUMBLE_STRONG) strong_motor.store(strength);
+    else if (effect == RETRO_RUMBLE_WEAK) weak_motor.store(strength);
+    else return false;
+    ++motor_requests;
+    return true;
+}
+int motor_level() {
+    unsigned strength = std::max<unsigned>(strong_motor.load(), weak_motor.load() / 2u);
+    return static_cast<int>((strength + 256u) / 257u);
+}
+
 void poll() {
     std::lock_guard<std::mutex> lock(input_mutex);
     polled = pending;
@@ -134,6 +152,10 @@ bool environment(unsigned command, void* data) {
     case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
         session->accepted_format = *static_cast<retro_pixel_format*>(data) == RETRO_PIXEL_FORMAT_XRGB8888;
         return session->accepted_format;
+    case RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE:
+        if (!can_rumble.load()) return false;
+        static_cast<retro_rumble_interface*>(data)->set_rumble_state = set_motor;
+        return true;
     case RETRO_ENVIRONMENT_GET_CAN_DUPE:
         *static_cast<bool*>(data) = true;
         return true;
@@ -380,6 +402,12 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
 #undef BIND
     if (api_version() != RETRO_API_VERSION) return "运行核心版本不匹配";
     if (const char* error = driver_check().blocker) return error;
+    auto has_motor = env->GetStaticMethodID(activity, "hasMotor", "()Z");
+    if (!has_motor) return nullptr;
+    auto vibrate = env->GetStaticMethodID(activity, "motor", "(I)V");
+    if (!vibrate) return nullptr;
+    can_rumble = env->CallStaticBooleanMethod(activity, has_motor);
+    if (env->ExceptionCheck()) return nullptr;
     auto progress = env->GetStaticMethodID(activity, "coreStep", "(Ljava/lang/String;)V");
     if (!progress) return nullptr;
     auto report = [&](const std::string& line) {
@@ -413,7 +441,8 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
         return nullptr;
     }
     const retro_game_info game{path, nullptr, 0, nullptr};
-    report("核心已初始化 · retro_load_game");
+    report(std::string("核心已初始化 · Oboe 直出 · 手机震动") +
+           (can_rumble.load() ? "可用" : "关闭或不可用") + " · retro_load_game");
     if (env->ExceptionCheck() || stop.load()) {
         deinit();
         return nullptr;
@@ -440,6 +469,8 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
     auto next = Clock::now();
     auto sample = next;
     uint64_t previous_frames = 0;
+    auto motor_refresh = next;
+    int last_level = 0;
     auto metrics = [&] {
         const auto now = Clock::now();
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - sample).count();
@@ -449,6 +480,7 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
             "×" + std::to_string(session->buffer_height);
         if (ms >= 1000) line += " · 近 " + std::to_string(ms) + " ms 新增 " + std::to_string(delta) + " 帧";
         if (ms >= 15000 && !delta) line += " · 未收到新画面";
+        line += " · 震动指令 " + std::to_string(motor_requests.load());
         report(line);
         previous_frames = session->presented;
         sample = now;
@@ -472,6 +504,15 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
         session->window = window.get();
         run();
         session->window = nullptr;
+        if (can_rumble.load() && !env->ExceptionCheck()) {
+            const int level = motor_level();
+            const auto now = Clock::now();
+            if ((level && (!last_level || now >= motor_refresh)) || (!level && last_level)) {
+                env->CallStaticVoidMethod(activity, vibrate, level);
+                motor_refresh = now + std::chrono::milliseconds(85);
+                last_level = level;
+            }
+        }
         if (session->window_lost) {
             std::unique_lock<std::mutex> lock(window_mutex);
             wake.wait_for(lock, std::chrono::milliseconds(300), [&]{ return generation != revision || stop.load(); });
@@ -492,6 +533,8 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
         next = std::max(next + interval, Clock::now());
         std::this_thread::sleep_until(next);
     }
+    can_rumble = false;
+    if (last_level && !env->ExceptionCheck()) env->CallStaticVoidMethod(activity, vibrate, 0);
     metrics();
     report("retro_unload_game");
     unload_game();

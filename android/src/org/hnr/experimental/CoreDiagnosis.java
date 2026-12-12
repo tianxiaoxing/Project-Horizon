@@ -41,6 +41,12 @@ final class CoreDiagnosis {
 
     static String category(String message) {
         if(message==null) return "无返回信息";
+        if(message.contains("分卷")) return "请选择完整游戏文件，分卷无法直接运行";
+        if(message.contains("压缩游戏") || message.contains("压缩包")) return "请检查压缩格式";
+        if(message.contains("文件为空")) return "文件为空，检查本地下载";
+        if(message.contains("文件头")) return "文件头无法识别或不完整";
+        if(message.contains("NRO")) return "NRO 文件或大小不受支持";
+        if(message.contains("qlaunch")) return "未识别 qlaunch 固件";
         if(message.contains("ARM64")) return "ARM64 运行环境不可用";
         if(message.contains("prod.keys") || message.contains("头密钥")) return "检查本机密钥配置";
         if(message.contains("运行资料") || message.contains("title.keys")) return "本机配置不可用";

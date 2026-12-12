@@ -62,7 +62,8 @@ final class RunReport {
         File[] archives=new File(system,"suyu/nand/system/Contents/registered")
                 .listFiles((dir,name)->name.endsWith(".nca"));
         return "本机配置 "+(new File(system,"suyu/keys/prod.keys").isFile()?"已保存":"未导入")+
-                " · 固件 NCA "+(archives==null?0:archives.length);
+                " · 固件 NCA "+(archives==null?0:archives.length)+
+                (RetailFirmware.homeProgram(system)!=null ? " · 已安装 qlaunch 23.5.0" : " · 未识别 qlaunch 23.5.0");
     }
 
     static String resources(Context c) {

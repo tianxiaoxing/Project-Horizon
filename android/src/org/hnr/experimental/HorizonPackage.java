@@ -116,6 +116,49 @@ final class HorizonPackage {
         return entries(in,true,secure.length,verifyCard?secure:null);
     }
 
+    // A document provider may replace the extension, return only an ID, or
+    // deliver a forward-only pipe. Peek once and replay the bytes to the parser.
+    static final int PREFIX=0x104;
+    static String identify(PushbackInputStream source,String name) throws IOException {
+        byte[] header=new byte[PREFIX];
+        int got=0;
+        while(got<header.length) {
+            int n=source.read(header,got,header.length-got);
+            if(n<0) break;
+            if(n==0) throw new IOException("读取文件头无进展，请从本机存储选择文件");
+            got+=n;
+        }
+        source.unread(header,0,got);
+        if(got==0) throw new IOException("文件为空，请确认已完整下载到手机");
+        if(name.matches(".*\\.(?:xc[0-9]|ns[0-9]|(?:xci|nsp)\\.\\d{1,3})$"))
+            throw new IOException("检测到游戏分卷，请选择完整的 XCI 或 NSP 文件");
+        if(name.endsWith(".nsz") || name.endsWith(".xcz"))
+            throw new IOException("当前不支持压缩游戏，请选择原始 XCI 或 NSP 文件");
+        ByteBuffer head=ByteBuffer.wrap(header);
+        if(got==PREFIX && head.getInt(0x100)==0x48454144) return "XCI";
+        if(got>=4 && head.getInt(0)==0x50465330) {
+            if(got<16) throw new IOException("NSP 文件头已截断");
+            return "NSP";
+        }
+        if(got>=20 && head.getInt(0x10)==0x4e524f30) {
+            if(got<128) throw new IOException("NRO 文件头已截断");
+            return "NRO";
+        }
+        if(got>=4 && head.getInt(0)==0x504b0304) return "ZIP";
+        if(name.equals("prod.keys") || name.equals("title.keys")) return "KEYS";
+        if(name.endsWith(".rar") || name.endsWith(".7z") || name.endsWith(".zip"))
+            throw new IOException("无法识别压缩包，游戏请先解压为 XCI 或 NSP，固件请选择原始 ZIP");
+        if(name.endsWith(".xci") || name.endsWith(".nsp"))
+            throw new IOException("游戏文件头不匹配，请检查是否已下载完整或仍为压缩包");
+        throw new IOException("无法识别文件头，请选择完整的 XCI、NSP、NRO、本机密钥或固件 ZIP");
+    }
+
+    static String gameName(String name,String format) {
+        int dot=name.lastIndexOf('.');
+        String base=(dot>0 ? name.substring(0,dot) : name).trim();
+        return (base.isEmpty()?"游戏":base)+"."+format.toLowerCase(Locale.ROOT);
+    }
+
     // Never seek through an unknown-length XCI supplied by a pipe. The
     // complete original is opened again by the game process on selection.
     static byte[] document(InputStream source,long length,boolean card) throws IOException {

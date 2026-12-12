@@ -120,8 +120,9 @@ final class RetailContent implements Closeable {
     static RetailContent open(Context context, Intent intent, Progress progress) throws IOException {
         Uri uri=intent.getData();
         String format=intent.getStringExtra("format");
-        if (uri==null || !"content".equals(uri.getScheme()) ||
-            !("NSP".equals(format) || "XCI".equals(format)))
+        boolean home="QLaunch".equals(format) && uri==null && !intent.hasExtra("update");
+        if (!home && (uri==null || !"content".equals(uri.getScheme()) ||
+            !("NSP".equals(format) || "XCI".equals(format))))
             throw new IOException("游戏来源无效，请重新导入");
         // Both direct and staged full packages use the same headless ARM64
         // core. Check its prerequisites before allocating any game cache.
@@ -139,6 +140,12 @@ final class RetailContent implements Closeable {
             throw new IOException("无法读取或更新本机运行资料",e);
         }
         if(gpu!=null) throw new IOException(gpu);
+        if(home) {
+            File program=RetailFirmware.homeProgram(system(context));
+            if(program==null) throw new IOException("未安装可识别的 qlaunch 23.5.0，请导入固件");
+            RunReport.local(context,"qlaunch 23.5.0 · 系统程序 NCA · "+program.length()+" 字节");
+            return new RetailContent(null,null,program);
+        }
         return openDocument(context,uri,format,folder(context),false,progress);
     }
 
@@ -219,6 +226,6 @@ final class RetailContent implements Closeable {
 
     @Override public void close() throws IOException {
         try { if(cleanup!=null) java.nio.file.Files.deleteIfExists(cleanup.toPath()); }
-        finally { descriptor.close(); }
+        finally { if(descriptor!=null) descriptor.close(); }
     }
 }

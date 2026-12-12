@@ -15,6 +15,17 @@ final class RetailFirmware {
     private static final long LIMIT=1024L*1024*1024;
     private static final String CURRENT="registered", STAGE=".hnr-incoming", PREVIOUS=".hnr-previous";
 
+    // Content IDs of qlaunch (0100000000001000) verified in both supplied
+    // 23.5.0 archives. Other versions remain installable but aren't guessed.
+    private static final String HOME_PROGRAM="10807cc70767137a5e26e277e430e28d.nca";
+    private static final String HOME_META="8f33bc0529a5c4184cc4c02c94469666.cnmt.nca";
+
+    static File homeProgram(File system) {
+        File dir=new File(contents(system),CURRENT);
+        File app=new File(dir,HOME_PROGRAM);
+        return app.length()==17372160L && new File(dir,HOME_META).length()==3584L ? app : null;
+    }
+
     static final class Invalid extends IOException {
         Invalid(String message) { super(message); }
     }
@@ -90,15 +101,36 @@ final class RetailFirmware {
         MessageDigest digest;
         try { digest=MessageDigest.getInstance("SHA-256"); }
         catch(NoSuchAlgorithmException e) { throw new AssertionError(e); }
-        try(ZipFile zip=new ZipFile(archive)) {
-            if(zip.size()<2 || zip.size()>4096) throw new Invalid("固件条目数量无效");
-            Set<String> ids=new HashSet<>();
-            long total=0;
-            int metadata=0,percent=0;
+        // The supplied archive mixes UTF-8 names with legacy unflagged
+        // names. Only ASCII NCA basenames and the ASCII directory matter.
+        try(ZipFile zip=new ZipFile(archive,java.nio.charset.StandardCharsets.ISO_8859_1)) {
+            if(zip.size()<2 || zip.size()>8192) throw new Invalid("固件条目数量无效");
+            // Also accept the Switch23.5.0 folder inside the integration ZIP.
+            // Never extract unrelated files or use archive paths on disk.
+            List<ZipEntry> selected=new ArrayList<>();
+            String folder=null;
             Enumeration<? extends ZipEntry> entries=zip.entries();
             while(entries.hasMoreElements()) {
                 ZipEntry entry=entries.nextElement();
-                String name=entry.getName().toLowerCase(Locale.ROOT);
+                String path=entry.getName();
+                if(entry.isDirectory() || !path.toLowerCase(Locale.ROOT).endsWith(".nca")) continue;
+                String parent=path.substring(0,path.lastIndexOf('/')+1);
+                if(!parent.isEmpty() && (!parent.matches("(?:[^/\\\\]+/)?Switch23\\.5\\.0/") ||
+                        parent.startsWith("../") || parent.startsWith("./")))
+                    throw new Invalid("请使用独立固件 ZIP 或含 Switch23.5.0 目录的整合包");
+                if(folder!=null && !parent.equals(folder)) throw new Invalid("发现多套固件，请单独选择一套");
+                folder=parent;
+                selected.add(entry);
+            }
+            if(folder==null || selected.size()<2 || selected.size()>4096)
+                throw new Invalid("未找到完整固件。游戏请先解压，再导入 XCI 或 NSP");
+            if(folder.isEmpty() && selected.size()!=zip.size())
+                throw new Invalid("独立固件 ZIP 应仅包含 NCA 文件");
+            Set<String> ids=new HashSet<>();
+            long total=0;
+            int metadata=0,percent=0;
+            for(ZipEntry entry:selected) {
+                String name=entry.getName().substring(folder.length()).toLowerCase(Locale.ROOT);
                 if(!NCA.matcher(name).matches() || !ids.add(name.substring(0,32)))
                     throw new Invalid("请选择根目录中仅含独立 NCA 文件的固件 ZIP");
                 if(name.endsWith(".cnmt.nca")) metadata++;
@@ -123,13 +155,15 @@ final class RetailFirmware {
                 for(int i=0;i<16;i++)
                     if((hash[i]&255)!=Integer.parseInt(name.substring(2*i,2*i+2),16))
                         throw new Invalid("固件内容与文件标识不匹配");
-                int next=100*ids.size()/zip.size();
+                int next=100*ids.size()/selected.size();
                 if(next!=percent) {
                     progress.update(next);
                     percent=next;
                 }
             }
             if(metadata==0 || metadata==ids.size()) throw new Invalid("固件缺少元数据或主体内容");
+            if(!folder.isEmpty() && (ids.size()!=238 || !new File(stage,HOME_PROGRAM).isFile() ||
+                    !new File(stage,HOME_META).isFile())) throw new Invalid("整合包的 Switch23.5.0 固件不完整");
             return ids.size();
         }
     }

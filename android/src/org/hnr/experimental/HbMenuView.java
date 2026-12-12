@@ -184,10 +184,27 @@ final class HbMenuView extends View {
     }
 
     static Bitmap homeIcon(CatalogProgram item,String title,boolean demo) {
-        if (EDIZON.equals(item.id)) {
+        if (!demo || EDIZON.equals(item.id)) {
+            // NRO0 stores the optional ASET immediately after the program.
+            // Respect its icon offsets, including for third-party NRO imports.
             try {
-                return android.graphics.BitmapFactory.decodeByteArray(item.menuImage(),0x687000+56,12514);
-            } catch (IOException error) { throw new IllegalStateException(error); }
+                byte[] image=item.menuImage();
+                ByteBuffer h=ByteBuffer.wrap(image).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                int base=image.length>=0x80?h.getInt(0x18):-1;
+                if(base>=0x80 && base<=image.length-56 && h.getInt(base)==0x54455341) {
+                    long off=h.getLong(base+8),len=h.getLong(base+16);
+                    if(off>=56 && len>0 && len<=2097152 && off<=image.length-base-len) {
+                        android.graphics.BitmapFactory.Options options=new android.graphics.BitmapFactory.Options();
+                        options.inJustDecodeBounds=true;
+                        android.graphics.BitmapFactory.decodeByteArray(image,base+(int)off,(int)len,options);
+                        if(options.outWidth>0 && options.outWidth<=1024 && options.outHeight>0 && options.outHeight<=1024) {
+                            options.inJustDecodeBounds=false;
+                            Bitmap bmp=android.graphics.BitmapFactory.decodeByteArray(image,base+(int)off,(int)len,options);
+                            if(bmp!=null) return bmp;
+                        }
+                    }
+                }
+            } catch(IOException e) { android.util.Log.w("HNR","Cannot read NRO icon",e); }
         }
         return icon(demo?filename(title,item.id):title);
     }
