@@ -1,0 +1,425 @@
+// SPDX-License-Identifier: MIT
+package org.hnr.experimental;
+
+import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.Application;
+import android.content.Intent;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.drawable.GradientDrawable;
+import android.hardware.input.InputManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+import java.io.File;
+import java.io.IOException;
+import java.util.List;
+
+/** One full-package session, hosted in the private :retail process. */
+public final class RetailActivity extends Activity implements SurfaceHolder.Callback,
+        InputManager.InputDeviceListener {
+    private static native String runCore(String path, String systemDir, String saveDir, Surface surface);
+    private static native void controls(int bits, int lx, int ly, int rx, int ry);
+    private static native void requestStop();
+
+    private static volatile RetailActivity current;
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private volatile boolean receivedFrame, stopping;
+    private boolean resumed, started, finished, visible=true;
+    private String stopMessage;
+    private Surface surface;
+    private TextView status;
+    private FrameLayout overlay;
+    private int keys, touch, axes, hardwareLx, hardwareLy, hardwareRx, hardwareRy;
+    private Stick left, right;
+
+    // RETRO_DEVICE_ID_JOYPAD_* positions (X/Y analog axes point right/down).
+    private static final int B=1, Y=2, MINUS=4, PLUS=8, UP=16, DOWN=32, LEFT=64, RIGHT=128,
+            A=256, X=512, L=1024, R=2048, ZL=4096, ZR=8192, LS=16384, RS=32768;
+
+    private static void firstFrame() {
+        RetailActivity activity=current;
+        if(activity==null || activity.receivedFrame) return;
+        activity.receivedFrame=true;
+        activity.main.post(()->{
+            if(!activity.stopping && !activity.finished) activity.status.setVisibility(View.GONE);
+        });
+    }
+
+    @Override public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        FrameLayout root=new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+        SurfaceView video=new SurfaceView(this) {
+            @Override protected void onMeasure(int w,int h) {
+                int width=MeasureSpec.getSize(w),height=MeasureSpec.getSize(h);
+                setMeasuredDimension(Math.min(width,height*16/9),Math.min(height,width*9/16));
+            }
+        };
+        video.getHolder().setFormat(PixelFormat.RGBA_8888);
+        video.getHolder().addCallback(this);
+        root.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+        status=label("",16);
+        String title=getIntent().getStringExtra("title");
+        status.setText((title==null ? "" : title+"\n")+"正在载入游戏…");
+        root.addView(status,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
+        overlay=new FrameLayout(this);
+        overlay.setMotionEventSplittingEnabled(true);
+        overlay.addOnLayoutChangeListener((v,l,t,r,b,pl,pt,pr,pb)->{
+            if(r-l!=pr-pl || b-t!=pb-pt) arrange();
+        });
+        root.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
+        setContentView(root);
+        immersive();
+        current=this;
+        if(Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,()->stopSession("已退出游戏"));
+        getSystemService(InputManager.class).registerInputDeviceListener(this,main);
+    }
+
+    private void immersive() {
+        if(Build.VERSION.SDK_INT>=30) {
+            WindowInsetsController c=getWindow().getInsetsController();
+            if(c!=null) {
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                c.hide(WindowInsets.Type.systemBars());
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY |
+                View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION |
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        }
+    }
+
+    @Override public void surfaceCreated(SurfaceHolder holder) { }
+    @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height) {
+        if(width<=0 || height<=0) return;
+        surface=holder.getSurface();
+        startWhenReady();
+    }
+    @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        surface=null;
+        if(started) stopSession("游戏画面已关闭");
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        resumed=true;
+        startWhenReady();
+    }
+    @Override protected void onPause() {
+        resumed=false;
+        if(started) stopSession("已退出游戏");
+        super.onPause();
+    }
+    @Override public void onWindowFocusChanged(boolean active) {
+        super.onWindowFocusChanged(active);
+        if(active) immersive();
+        else clearInput();
+    }
+    @Override public void onBackPressed() { stopSession("已退出游戏"); }
+
+    private void startWhenReady() {
+        if(!resumed || started || stopping || finished || surface==null || !surface.isValid()) return;
+        try {
+            System.loadLibrary("hnr_runtime");
+        } catch(UnsatisfiedLinkError | SecurityException error) {
+            report("此设备无法加载 HNR 运行库");
+            return;
+        }
+        started=true;
+        Surface target=surface;
+        new Thread(()->{
+            String error;
+            try(RetailContent file=RetailContent.open(this,getIntent(),percent->{
+                if(stopping) throw new IOException("已取消读取游戏");
+                if(percent>=0) main.post(()->{
+                    if(!stopping) status.setText("正在缓存原文件   "+percent+"%");
+                });
+            })) {
+                main.post(()->{
+                    if(!stopping) status.setText("正在启动游戏…");
+                });
+                main.postDelayed(()->{
+                    if(!receivedFrame) stopSession("等待游戏首帧超时");
+                },120_000);
+                String system=directory(RetailContent.system(this));
+                String save=directory(new File(getFilesDir(),"switch/save"));
+                error=stopping ? null : runCore(file.path,system,save,target);
+            } catch(IOException | SecurityException e) {
+                error=e.getMessage()==null ? "无法读取游戏文件" : e.getMessage();
+            } catch(RuntimeException | LinkageError e) {
+                error="运行核心异常 · "+e.getClass().getSimpleName();
+            }
+            final String outcome=error;
+            main.post(()->{
+                if(outcome!=null) report(outcome,false);
+                else if(stopping) report(receivedFrame ? stopMessage : "游戏未显示画面 · "+stopMessage,receivedFrame);
+                else report(receivedFrame ? "游戏已结束" : "游戏已结束，未显示画面",receivedFrame);
+            });
+        },"HNR-Game").start();
+    }
+
+    private String directory(File dir) throws IOException {
+        if(!dir.isDirectory() && !dir.mkdirs()) throw new IOException("无法创建游戏数据目录");
+        return dir.getAbsolutePath();
+    }
+
+    private void stopSession(String message) {
+        if(stopping || finished) return;
+        if(!started) {
+            report("已取消载入");
+            return;
+        }
+        clearInput();
+        stopping=true;
+        stopMessage=message;
+        status.setText("正在退出游戏…");
+        status.setVisibility(View.VISIBLE);
+        requestStop();
+        main.postDelayed(()->report("核心未响应，已中断游戏"),10_000);
+    }
+
+    private void report(String message) { report(message,false); }
+
+    private void report(String message,boolean cleanExit) {
+        if(finished) return;
+        finished=true;
+        main.removeCallbacksAndMessages(null);
+        setResult(RESULT_OK,new Intent().putExtra("outcome",message).putExtra("frame",receivedFrame)
+            .putExtra("cleanExit",cleanExit));
+        finish();
+    }
+
+    private boolean inGameProcess() {
+        String expected=getPackageName()+":retail";
+        if(Build.VERSION.SDK_INT>=28) return expected.equals(Application.getProcessName());
+        List<ActivityManager.RunningAppProcessInfo> procs=
+            getSystemService(ActivityManager.class).getRunningAppProcesses();
+        if(procs!=null) for(ActivityManager.RunningAppProcessInfo p:procs)
+            if(p.pid==android.os.Process.myPid()) return expected.equals(p.processName);
+        return false;
+    }
+
+    @Override protected void onDestroy() {
+        getSystemService(InputManager.class).unregisterInputDeviceListener(this);
+        if(current==this) current=null;
+        if(started && !finished && !stopping) {
+            stopping=true;
+            requestStop();
+        }
+        main.removeCallbacksAndMessages(null);
+        super.onDestroy();
+        // A fresh process avoids inheriting the core's graphics/driver globals.
+        // Never end the application hosting the launcher.
+        if(started && isFinishing() && inGameProcess()) main.post(()->{
+            if(current==null) android.os.Process.killProcess(android.os.Process.myPid());
+        });
+    }
+
+    private void sendInput() {
+        if(!started || stopping || finished) return;
+        boolean l=left!=null && left.held, r=right!=null && right.held;
+        controls(keys|touch|axes, l?left.x:hardwareLx,l?left.y:hardwareLy,
+                r?right.x:hardwareRx,r?right.y:hardwareRy);
+    }
+    private void clearInput() {
+        keys=touch=axes=hardwareLx=hardwareLy=hardwareRx=hardwareRy=0;
+        if(left!=null) left.release();
+        if(right!=null) right.release();
+        sendInput();
+    }
+    @Override public void onInputDeviceAdded(int id) { }
+    @Override public void onInputDeviceChanged(int id) { clearInput(); }
+    @Override public void onInputDeviceRemoved(int id) { clearInput(); }
+
+    private static int button(int code) {
+        switch(code) {
+            case KeyEvent.KEYCODE_DPAD_UP: return UP;
+            case KeyEvent.KEYCODE_DPAD_DOWN: return DOWN;
+            case KeyEvent.KEYCODE_DPAD_LEFT: return LEFT;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return RIGHT;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_BUTTON_A: return A;
+            case KeyEvent.KEYCODE_BUTTON_B: return B;
+            case KeyEvent.KEYCODE_BUTTON_X: return X;
+            case KeyEvent.KEYCODE_BUTTON_Y: return Y;
+            case KeyEvent.KEYCODE_BUTTON_L1: return L;
+            case KeyEvent.KEYCODE_BUTTON_R1: return R;
+            case KeyEvent.KEYCODE_BUTTON_L2: return ZL;
+            case KeyEvent.KEYCODE_BUTTON_R2: return ZR;
+            case KeyEvent.KEYCODE_BUTTON_THUMBL: return LS;
+            case KeyEvent.KEYCODE_BUTTON_THUMBR: return RS;
+            case KeyEvent.KEYCODE_BUTTON_SELECT: return MINUS;
+            case KeyEvent.KEYCODE_BUTTON_START: return PLUS;
+            default: return 0;
+        }
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        int mask=button(e.getKeyCode());
+        if(mask==0) return super.dispatchKeyEvent(e);
+        if(e.getAction()==KeyEvent.ACTION_DOWN) keys|=mask;
+        else if(e.getAction()==KeyEvent.ACTION_UP) keys&=~mask;
+        sendInput();
+        return true;
+    }
+    private static int analog(float value) {
+        if(Math.abs(value)<.13f) return 0;
+        return Math.round(32767*Math.max(-1f,Math.min(1f,value)));
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
+        if(!e.isFromSource(InputDevice.SOURCE_JOYSTICK) || e.getActionMasked()!=MotionEvent.ACTION_MOVE)
+            return super.dispatchGenericMotionEvent(e);
+        float horizontal=e.getAxisValue(MotionEvent.AXIS_HAT_X);
+        float vertical=e.getAxisValue(MotionEvent.AXIS_HAT_Y);
+        axes=(horizontal<-.5f?LEFT:horizontal>.5f?RIGHT:0) | (vertical<-.5f?UP:vertical>.5f?DOWN:0);
+        if(Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER),e.getAxisValue(MotionEvent.AXIS_BRAKE))>.5f) axes|=ZL;
+        if(Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER),e.getAxisValue(MotionEvent.AXIS_GAS))>.5f) axes|=ZR;
+        hardwareLx=analog(e.getAxisValue(MotionEvent.AXIS_X));
+        hardwareLy=analog(e.getAxisValue(MotionEvent.AXIS_Y));
+        InputDevice pad=e.getDevice();
+        boolean useZ=pad!=null && pad.getMotionRange(MotionEvent.AXIS_Z)!=null;
+        hardwareRx=analog(e.getAxisValue(useZ?MotionEvent.AXIS_Z:MotionEvent.AXIS_RX));
+        hardwareRy=analog(e.getAxisValue(useZ?MotionEvent.AXIS_RZ:MotionEvent.AXIS_RY));
+        sendInput();
+        return true;
+    }
+
+    private TextView label(String text,float sp) {
+        TextView v=new TextView(this);
+        v.setText(text);
+        v.setTextColor(Color.WHITE);
+        v.setGravity(Gravity.CENTER);
+        v.setTextSize(sp);
+        v.setShadowLayer(3,0,1,0xbe000000);
+        return v;
+    }
+
+    private void place(View control,float x,float y,float w,float h) {
+        FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(Math.round(w),Math.round(h));
+        p.gravity=Gravity.LEFT|Gravity.TOP;
+        p.leftMargin=Math.round(x-w/2);
+        p.topMargin=Math.round(y-h/2);
+        overlay.addView(control,p);
+    }
+
+    private void padButton(String text,int mask,float x,float y,float width,float height) {
+        TextView button=label(text,mask==0?13:16);
+        GradientDrawable background=new GradientDrawable();
+        background.setCornerRadius(height/2);
+        background.setColor(mask==0?0xbc192730:0x69203341);
+        background.setStroke(2,0x75ffffff);
+        button.setBackground(background);
+        if(!visible) button.setAlpha(.56f);
+        if(mask!=0) {
+            button.setOnTouchListener((v,event)->{
+                int action=event.getActionMasked();
+                if(action==MotionEvent.ACTION_DOWN) {
+                    touch|=mask;
+                    background.setColor(0xce00847c);
+                } else if(action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL) {
+                    touch&=~mask;
+                    background.setColor(0x69203341);
+                } else return true;
+                sendInput();
+                return true;
+            });
+        } else if("退出".equals(text)) {
+            button.setOnClickListener(v->stopSession("已退出游戏"));
+        } else {
+            button.setOnClickListener(v->{visible=!visible; arrange();});
+        }
+        place(button,x,y,width,height);
+    }
+
+    private void arrange() {
+        touch=0;
+        left=right=null;
+        sendInput();
+        overlay.removeAllViews();
+        float w=overlay.getWidth(),h=overlay.getHeight();
+        float unit=Math.min(getResources().getDisplayMetrics().density*58,Math.min(w/13,h/8));
+        if(unit<=0) return;
+        padButton(visible?"隐藏":"手柄",0,w/2-.72f*unit,.58f*unit,1.33f*unit,.79f*unit);
+        padButton("退出",0,w/2+.72f*unit,.58f*unit,1.33f*unit,.79f*unit);
+        if(!visible) return;
+        float x=2.12f*unit,top=h-4.65f*unit,bottom=h-1.96f*unit,d=.91f*unit;
+        left=new Stick("左摇杆");
+        right=new Stick("右摇杆");
+        place(left,x,top,2.33f*unit,2.33f*unit);
+        place(right,w-x,bottom,2.33f*unit,2.33f*unit);
+        padButton("▲",UP,x,bottom-d,d,d);
+        padButton("▼",DOWN,x,bottom+d,d,d);
+        padButton("◀",LEFT,x-d,bottom,d,d);
+        padButton("▶",RIGHT,x+d,bottom,d,d);
+        padButton("X",X,w-x,top-d,d,d);
+        padButton("B",B,w-x,top+d,d,d);
+        padButton("Y",Y,w-x-d,top,d,d);
+        padButton("A",A,w-x+d,top,d,d);
+        padButton("ZL",ZL,x-.82f*unit,.73f*unit,1.54f*unit,d);
+        padButton("L",L,x+.82f*unit,.73f*unit,1.54f*unit,d);
+        padButton("ZR",ZR,w-x+.82f*unit,.73f*unit,1.54f*unit,d);
+        padButton("R",R,w-x-.82f*unit,.73f*unit,1.54f*unit,d);
+        padButton("−",MINUS,4.28f*unit,.73f*unit,d,d);
+        padButton("+",PLUS,w-4.28f*unit,.73f*unit,d,d);
+        padButton("L3",LS,4.36f*unit,h-.79f*unit,d,d);
+        padButton("R3",RS,w-4.36f*unit,h-.79f*unit,d,d);
+    }
+
+    private final class Stick extends View {
+        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        boolean held;
+        int x,y;
+        Stick(String name) {
+            super(RetailActivity.this);
+            setContentDescription(name);
+        }
+        void release() {
+            held=false;
+            x=y=0;
+            invalidate();
+        }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            int action=e.getActionMasked();
+            if(action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL) release();
+            else if(action==MotionEvent.ACTION_DOWN || action==MotionEvent.ACTION_MOVE) {
+                held=true;
+                float dx=e.getX()-getWidth()/2f,dy=e.getY()-getHeight()/2f;
+                float distance=Math.max(getWidth()*.31f,(float)Math.hypot(dx,dy));
+                x=analog(dx/distance);
+                y=analog(dy/distance);
+                invalidate();
+            }
+            sendInput();
+            return true;
+        }
+        @Override protected void onDraw(Canvas canvas) {
+            float r=getWidth()/2f;
+            paint.setColor(0x691b2d39);
+            canvas.drawCircle(r,r,r,paint);
+            paint.setColor(held?0xcc00b9ad:0x8de9f2f5);
+            canvas.drawCircle(r+x*r*.62f/32767,r+y*r*.62f/32767,r*.37f,paint);
+        }
+    }
+}

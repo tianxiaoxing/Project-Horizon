@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
-    private static final int PICK = 1;
+    private static final int PICK = 1, RETAIL = 2;
     static final int CAPACITY = 12;
     private static final int BYTE_CAPACITY = 33 * 1024 * 1024;
     private final List<String> sampleAssets = new ArrayList<>(Arrays.asList("save42.nro", "save7.nro", "horizon-frame.nro", NativeRuntime.LOADER_SAMPLE, NativeRuntime.GRAPHICS_SAMPLE));
@@ -54,6 +54,7 @@ public final class MainActivity extends Activity {
     private final List<GameTitle> games=new ArrayList<>();
     private GameTitle playing, pendingGame;
     private byte[] pendingMain;
+    private String retailId, retailOutcome;
     private boolean onHome;
     private int quickLaunch=-1;
     private byte[] originalMenu, bootstrap;
@@ -67,6 +68,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if(state!=null) retailId=state.getString("retailId");
         ScrollView scroll = new ScrollView(this);
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
@@ -181,6 +183,16 @@ public final class MainActivity extends Activity {
                 lastOutcome="";
                 showPage(libraryPage);
                 refreshLibrary();
+            }
+            public void forget(GameTitle game) {
+                if(operationInProgress) return;
+                new android.app.AlertDialog.Builder(MainActivity.this).setTitle("移除 "+game.title+"？")
+                    .setMessage("仅从桌面移除，保留原文件和存档。")
+                    .setNegativeButton("取消",null).setPositiveButton("移除",(d,which)->{
+                        RetailLibrary.forget(MainActivity.this,game);
+                        games.remove(game);
+                        desktop();
+                    }).show();
             }
             public void document() { if (!operationInProgress) pickDocument(); }
             public void tools() { if (!operationInProgress) { toolsOpen=true; showPage(toolsPage); } }
@@ -446,6 +458,7 @@ public final class MainActivity extends Activity {
         write.setEnabled(selected);
         stopButton.setEnabled(active && stop != null);
         if (!active && menu!=null && !toolsOpen) {
+            if(retailOutcome!=null) { finishRetail(); return; }
             if (pendingGame!=null) {
                 GameTitle game=pendingGame;
                 byte[] nso=pendingMain;
@@ -581,12 +594,22 @@ public final class MainActivity extends Activity {
         graphicsPreview = false;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*");
         intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         try { startActivityForResult(intent, PICK); }
         catch (android.content.ActivityNotFoundException error) { event("fault", "", "NO_DOCUMENT_PICKER"); }
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if(request==RETAIL && menu!=null) {
+            boolean returned=result==RESULT_OK && data!=null && data.getStringExtra("outcome")!=null;
+            retailOutcome=returned ? data.getStringExtra("outcome") : "游戏进程异常中止";
+            boolean frame=returned && data.getBooleanExtra("frame",false);
+            boolean cleanExit=frame && data.getBooleanExtra("cleanExit",false);
+            appendLog(eventLine(cleanExit?"exited":"fault","","retail · "+retailOutcome));
+            if(!operationInProgress) finishRetail();
+            return;
+        }
         if (request != PICK || result != RESULT_OK || data == null || data.getData() == null) return;
         android.net.Uri uri = data.getData();
         submit(() -> {
@@ -597,11 +620,37 @@ public final class MainActivity extends Activity {
                     if(names!=null && names.moveToFirst() && !names.isNull(0)) filename=names.getString(0);
                 }
                 String name=String.valueOf(filename).toLowerCase(Locale.ROOT);
+                if(name.equals("prod.keys") || name.equals("title.keys")) {
+                    try {
+                        importLocalConfig(uri,name);
+                        runOnUiThread(()->{
+                            toolsOpen=false;
+                            desktop();
+                            lastOutcome="本机运行资料已保存，兼容性将在游戏启动时检查";
+                        });
+                    } catch(IOException | SecurityException e) {
+                        importFailure("无法保存本机运行资料，请检查所选文件");
+                    }
+                    return;
+                }
                 if(name.endsWith(".nsp") || name.endsWith(".xci")) {
                     try(android.content.res.AssetFileDescriptor file=getContentResolver().openAssetFileDescriptor(uri,"r")) {
                         if(file==null) throw new IOException("无法读取文件");
                         try(InputStream source=file.createInputStream()) {
-                            byte[] main=HorizonPackage.game(source,file.getLength(),name.endsWith(".xci"));
+                            byte[] main;
+                            try {
+                                main=HorizonPackage.game(source,file.getLength(),name.endsWith(".xci"));
+                            } catch(HorizonPackage.FullPackage full) {
+                                GameTitle game=RetailLibrary.remember(this,uri,filename,games);
+                                runOnUiThread(()->{
+                                    if(closed) return;
+                                    games.removeIf(g->g.id.equals(game.id));
+                                    games.add(0,game);
+                                    toolsOpen=false;
+                                    pendingGame=game;
+                                });
+                                return;
+                            }
                             if (HorizonPackage.isLoader(main)) {
                                 byte[] loaded=HorizonPackage.loader(main);
                                 runOnUiThread(()->{
@@ -613,18 +662,16 @@ public final class MainActivity extends Activity {
                             } else {
                                 GameTitle item=GameTitle.imported(filename,main);
                                 runOnUiThread(()->{
+                                    toolsOpen=false;
                                     pendingGame=item;
                                     pendingMain=main;
                                 });
                             }
                         }
                     } catch(IOException error) {
-                        String message=error instanceof EOFException ? "文件已截断" : error.getMessage();
-                        runOnUiThread(()->{
-                            lastOutcome=message;
-                            new android.app.AlertDialog.Builder(this).setTitle("暂时无法运行")
-                                .setMessage(message).setPositiveButton("知道了",null).show();
-                        });
+                        importFailure(error instanceof EOFException ? "文件已截断" : error.getMessage());
+                    } catch(SecurityException error) {
+                        importFailure("没有文件读取权限，请重新选择本机游戏文件");
                     }
                     return;
                 }
@@ -683,6 +730,66 @@ public final class MainActivity extends Activity {
 
     private String selected() { return choices.get(selection.getSelectedItemPosition()).id; }
 
+    private void importFailure(String message) {
+        runOnUiThread(()->{
+            if(closed) return;
+            lastOutcome=message;
+            new android.app.AlertDialog.Builder(this).setTitle("无法导入")
+                .setMessage(message).setPositiveButton("知道了",null).show();
+        });
+    }
+
+    // Only the two explicitly selected filenames reach this path. Keep local
+    // configuration in private, non-backed-up storage. Never log its contents.
+    private void importLocalConfig(android.net.Uri uri,String name) throws IOException {
+        try(InputStream input=getContentResolver().openInputStream(uri)) {
+            if(input==null) throw new IOException("无法打开文件");
+            File keys=new File(RetailContent.system(this),"suyu/keys");
+            if(!keys.isDirectory() && !keys.mkdirs()) throw new IOException("无法创建运行资料目录");
+            writeAtomic(new File(keys,name),out->{
+                byte[] block=new byte[8192];
+                int size=0;
+                boolean assignment=false;
+                for(int n;(n=input.read(block))!=-1;) {
+                    size+=n;
+                    if(size>4*1024*1024) throw new IOException("文件过大");
+                    for(int i=0;i<n;i++) {
+                        if(block[i]==0) throw new IOException("文件格式错误");
+                        if(block[i]=='=') assignment=true;
+                    }
+                    out.write(block,0,n);
+                }
+                if(!assignment || size<32) throw new IOException("运行资料不完整");
+            });
+        }
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        state.putString("retailId",retailId);
+        super.onSaveInstanceState(state);
+    }
+
+    private void launchRetail(GameTitle game) {
+        retailId=game.id;
+        Intent request=new Intent(this,RetailActivity.class).setData(game.source)
+                .putExtra("format",game.format).putExtra("title",game.title);
+        try {
+            startActivityForResult(request,RETAIL);
+        } catch(android.content.ActivityNotFoundException | SecurityException error) {
+            retailOutcome="系统拒绝启动游戏进程，请重新选择游戏文件";
+            finishRetail();
+        }
+    }
+
+    private void finishRetail() {
+        desktop();
+        for(int i=0;i<games.size();i++)
+            if(games.get(i).id.equals(retailId)) { home.select(i); break; }
+        lastOutcome=retailOutcome;
+        home.notice(retailOutcome);
+        retailOutcome=retailId=null;
+    }
+
     private byte[] readMain(GameTitle game) throws IOException {
         if(game.builtIn) {
             boolean card=game.format.equals("XCI");
@@ -711,6 +818,7 @@ public final class MainActivity extends Activity {
         menu.cancel();
         resetInput();
         toolsOpen=graphicsPreview=false;
+        if(game.source!=null) { launchRetail(game); return; }
         mediaPreview=true;
         lastOutcome="";
         playing=game;

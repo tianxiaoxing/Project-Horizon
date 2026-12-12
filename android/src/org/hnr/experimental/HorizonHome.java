@@ -16,6 +16,7 @@ final class HorizonHome extends LinearLayout {
     interface Actions {
         void open(int index);
         void document();
+        void forget(GameTitle game);
         void tools();
     }
     private final Actions actions;
@@ -176,6 +177,10 @@ final class HorizonHome extends LinearLayout {
             if(current==i) actions.open(index);
             else select(i);
         });
+        if(index<=-2 && games.get(-2-index).source!=null) {
+            GameTitle title=games.get(-2-index);
+            v.setOnLongClickListener(btn->{ actions.forget(title); return true; });
+        }
         LayoutParams lp=new LayoutParams(side,side);
         lp.setMarginEnd(dp(6));
         row.addView(v,lp);
@@ -189,7 +194,7 @@ final class HorizonHome extends LinearLayout {
         int id=ids.get(current);
         if (id<=-2) {
             GameTitle game=games.get(-2-id);
-            detail.setText(game.format+(game.builtIn?"   /   内置游戏":"   /   本机游戏"));
+            detail.setText(game.format+(game.source!=null?"   /   原文件   ·   长按移除":game.builtIn?"   /   内置自制游戏":"   /   本机自制程序"));
         } else detail.setText(id==-1?"hbl.nsp   /   hbmenu 3.6.1":"由原版 hbmenu 启动");
         for(int i=0;i<tiles.size();i++) {
             ImageView v=tiles.get(i);

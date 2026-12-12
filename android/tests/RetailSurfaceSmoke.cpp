@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: MIT
+// Native Android callback test, built separately from the app. Exercise the
+// actual ANativeWindow producer and read its output via an ImageReader.
+// No game, emulator core or private console data is used.
+// After preparing the app's NDK and libretro.h, run from the repository root:
+// $clang = 'work/native-toolchain/android-ndk-r28c/toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe'
+// & $clang --target=x86_64-linux-android26 -std=c++17 -O2 -Wall -Wextra -Werror -Iwork/021 -static-libstdc++ android/tests/RetailSurfaceSmoke.cpp android/native/graphics_vulkan.cpp -landroid -lmediandk -lvulkan -ldl -o work/021/smoke
+// $adb = 'work/android-tools/platform-tools/adb.exe'
+// & $adb -s $serial push work/021/smoke /data/local/tmp/hnr-retail-check
+// & $adb -s $serial shell chmod 700 /data/local/tmp/hnr-retail-check
+// & $adb -s $serial shell /data/local/tmp/hnr-retail-check
+#include "../native/retail.cpp"
+#include "../native/graphics.hpp"
+
+#include <media/NdkImageReader.h>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+
+#define CHECK(expression) do { if (!(expression)) { \
+    std::fprintf(stderr, "FAIL at line %d: %s\n", __LINE__, #expression); \
+    std::exit(1); \
+} } while (false)
+
+namespace {
+constexpr int W = 1280, H = 720;
+
+void expect_empty(AImageReader* reader) {
+    AImage* image = nullptr;
+    CHECK(AImageReader_acquireNextImage(reader, &image) == AMEDIA_IMGREADER_NO_BUFFER_AVAILABLE);
+}
+
+void check_frame(AImageReader* reader, int width, int height, uint32_t solid, bool pattern) {
+    // Non-pixel-aligned pitch and differing unused high bytes expose reads
+    // of row padding and false positive first-frame notifications.
+    const bool packed = width == W && height == H && solid == 0;
+    const size_t pitch = width * 4 + (packed ? 0 : 7);
+    std::vector<uint8_t> bytes(pitch * height, 0xed);
+    const uint32_t rgb[4] = {0xff0000, 0x00ff00, 0x0000ff, 0x12a7c5};
+    const uint8_t rgba[4][4] = {{255,0,0,255}, {0,255,0,255}, {0,0,255,255}, {18,167,197,255}};
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const uint32_t alpha = packed ? 0xff000000u : uint32_t(x) << 24;
+            const uint32_t pixel = (pattern ? rgb[(x + y) % 4] : solid) | alpha;
+            std::memcpy(bytes.data() + pitch * y + x * 4, &pixel, 4);
+        }
+    }
+    video(bytes.data(), width, height, pitch);
+    CHECK(!session->error && session->visible == pattern);
+
+    AImage* image = nullptr;
+    CHECK(AImageReader_acquireNextImage(reader, &image) == AMEDIA_OK);
+    int w, h, stride, length;
+    uint8_t* data = nullptr;
+    CHECK(AImage_getWidth(image, &w) == AMEDIA_OK && w == W);
+    CHECK(AImage_getHeight(image, &h) == AMEDIA_OK && h == H);
+    CHECK(AImage_getPlaneRowStride(image, 0, &stride) == AMEDIA_OK && stride >= W * 4);
+    CHECK(AImage_getPlaneData(image, 0, &data, &length) == AMEDIA_OK && data);
+    CHECK(length >= (H - 1) * stride + W * 4);
+    const uint8_t fill[] = {uint8_t(solid >> 16), uint8_t(solid >> 8), uint8_t(solid), 255};
+    const uint8_t black[] = {0, 0, 0, 255};
+    for (int y = 0; y < H; ++y) {
+        for (int x = 0; x < W; ++x) {
+            const int u = x - (W - width) / 2, v = y - (H - height) / 2;
+            const bool bar = u < 0 || u >= width || v < 0 || v >= height;
+            const auto* expected = bar ? black : pattern ? rgba[(u + v) % 4] : fill;
+            CHECK(std::memcmp(data + y * stride + x * 4, expected, 4) == 0);
+        }
+    }
+    AImage_delete(image);
+}
+
+void test_input() {
+    const auto send = Java_org_hnr_experimental_RetailActivity_controls;
+    for (unsigned id = 0; id < 16; ++id) {
+        // Simulate a key pressed and released entirely between two polls.
+        send(nullptr, nullptr, 1 << id, 0, 0, 0, 0);
+        send(nullptr, nullptr, 0, 0, 0, 0, 0);
+        poll();
+        for (unsigned button = 0; button < 16; ++button)
+            CHECK(input(0, RETRO_DEVICE_JOYPAD, 0, button) == (button == id));
+        poll();
+        CHECK(input(0, RETRO_DEVICE_JOYPAD, 0, id) == 0);
+    }
+    const int held = (1 << RETRO_DEVICE_ID_JOYPAD_A) | (1 << RETRO_DEVICE_ID_JOYPAD_R3);
+    send(nullptr, nullptr, held, -40000, 24000, 16384, 40000);
+    for (int i = 0; i < 2; ++i) {
+        poll();
+        CHECK(uint16_t(input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_MASK)) == held);
+        CHECK(input(1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A) == 0);
+        CHECK(input(0, RETRO_DEVICE_ANALOG, 0, 0) == -32767);
+        CHECK(input(0, RETRO_DEVICE_ANALOG, 0, 1) == 24000);
+        CHECK(input(0, RETRO_DEVICE_ANALOG, 1, 0) == 16384);
+        CHECK(input(0, RETRO_DEVICE_ANALOG, 1, 1) == 32767);
+    }
+    send(nullptr, nullptr, 0, 0, 0, 0, 0);
+    poll();
+    CHECK(input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_MASK) == 0);
+    CHECK(input(0, RETRO_DEVICE_ANALOG, 1, 1) == 0);
+    std::puts("PASS 16 tap latches, held chord, release, player isolation, dual sticks");
+}
+// Exercise the Vulkan driver and presentation together. This frame comes
+// from the existing HNR Vulkan renderer, not from a console title.
+void test_vulkan(AImageReader* reader) {
+    const char* issue = vulkan_issue();
+    std::printf("Full core Vulkan prerequisites: %s\n", issue ? issue : "present");
+    for (unsigned key : {0u, 1u << RETRO_DEVICE_ID_JOYPAD_RIGHT}) {
+        Java_org_hnr_experimental_RetailActivity_controls(nullptr, nullptr, key, 0, 0, 0, 0);
+        poll();
+        unsigned x = input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT) ? 840 : 60;
+        hnr::GraphicsFrame frame{W, H, 0xff082450u, {{x, 70, 120, 120, 0xffff9220u}}};
+        std::vector<uint32_t> pixels;
+        // The simpler HNR render pass can work without the core extensions.
+        if (!hnr::render_vulkan(frame, pixels)) {
+            CHECK(issue && key == 0);
+            std::puts("SKIP Vulkan presentation: no usable render target");
+            return;
+        }
+        CHECK(pixels.size() == W * H);
+        video(pixels.data(), W, H, W * 4);
+        CHECK(!session->error && session->visible);
+        AImage* image = nullptr;
+        CHECK(AImageReader_acquireNextImage(reader, &image) == AMEDIA_OK);
+        int stride, length;
+        uint8_t* data = nullptr;
+        CHECK(AImage_getPlaneRowStride(image, 0, &stride) == AMEDIA_OK && stride >= W * 4);
+        CHECK(AImage_getPlaneData(image, 0, &data, &length) == AMEDIA_OK);
+        CHECK(length >= (H - 1) * stride + W * 4);
+        for (unsigned col : {60u, 840u}) {
+            const uint8_t* pixel = data + 100 * stride + 4 * col;
+            const uint8_t orange[] = {255,146,32,255}, blue[] = {8,36,80,255};
+            CHECK(!std::memcmp(pixel, col == x ? orange : blue, 4));
+        }
+        AImage_delete(image);
+    }
+    std::puts("PASS Vulkan 1280x720 to Surface: Right moves the colored region");
+}
+} // namespace
+
+int main() {
+    test_input();
+    AImageReader* reader = nullptr;
+    CHECK(AImageReader_new(W, H, AIMAGE_FORMAT_RGBA_8888, 2, &reader) == AMEDIA_OK);
+    ANativeWindow* window = nullptr;
+    CHECK(AImageReader_getWindow(reader, &window) == AMEDIA_OK && window);
+    Session state{window, "/system-test", "/save-test", W, H};
+    session = &state;
+
+    retro_pixel_format format = RETRO_PIXEL_FORMAT_RGB565;
+    CHECK(!environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format));
+    format = RETRO_PIXEL_FORMAT_XRGB8888;
+    CHECK(environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format));
+    bool dupe = false;
+    CHECK(environment(RETRO_ENVIRONMENT_GET_CAN_DUPE, &dupe) && dupe);
+    video(nullptr, W, H, 0);
+    expect_empty(reader);
+    check_frame(reader, W, H, 0, false);
+    check_frame(reader, W, H, 0x708090, false);
+    std::puts("PASS repeated, black, solid and alpha-only frames excluded from first frame");
+
+    check_frame(reader, W, H, 0, true);
+    check_frame(reader, 951, H, 0, true);
+    check_frame(reader, W, 531, 0, true);
+    video(nullptr, W, H, 0);
+    expect_empty(reader);
+    std::puts("PASS Android Surface 1280x720 RGBA readback, padded XRGB rows, side and top bars");
+
+    test_vulkan(reader);
+    uint32_t pixel = 1;
+    video(&pixel, W, H, W * 4 - 1);
+    CHECK(state.error);
+    expect_empty(reader);
+    state.error = nullptr;
+    video(RETRO_HW_FRAME_BUFFER_VALID, W, H, W * 4);
+    CHECK(state.error);
+    expect_empty(reader);
+    state.error = nullptr;
+    Java_org_hnr_experimental_RetailActivity_requestStop(nullptr, nullptr);
+    CHECK(stop.load());
+    video(&pixel, 1, 1, 4);
+    CHECK(!state.error);
+    expect_empty(reader);
+    std::puts("PASS invalid pitch, unexpected hardware frame, cancellation");
+    session = nullptr;
+    AImageReader_delete(reader);
+    return 0;
+}

@@ -10,7 +10,13 @@ import java.util.*;
 // Sequential reads work with Android document providers. Never copy a whole game into RAM.
 final class HorizonPackage {
     private static final String LOADER = "ce3aa25b3c4e4d96dd262a31cc7a126d7782d38038d95cdacd22d9c0aa3119a4";
-    private static final int MAX_NSO=16*1024*1024, MAX_EXEFS=34*1024*1024;
+    private static final int MAX_NSO=16*1024*1024;
+    static final int MAX_EXEFS=34*1024*1024;
+    // A complete title must reach the console core as the original document.
+    // Never use this signal to recover from corruption in the legacy loader.
+    static final class FullPackage extends IOException {
+        FullPackage(String detail) { super(detail); }
+    }
     private static final class Entry {
         final long offset, length;
         final int hashed;
@@ -115,6 +121,12 @@ final class HorizonPackage {
     static byte[] game(InputStream source,long length,boolean card) throws IOException {
         DataInputStream in=new DataInputStream(source);
         try {
+            if(length>MAX_EXEFS) {
+                // Do not stream past gigabytes of update data to find the secure partition.
+                ByteBuffer prefix=read(in,card?0x104:4);
+                require(prefix.getInt(card?0x100:0)==(card?0x44414548:0x30534650));
+                throw new FullPackage("完整游戏镜像");
+            }
             Map<String,Entry> files=index(in,length,card,true);
             List<Entry> archives=new ArrayList<>();
             for(Map.Entry<String,Entry> file:files.entrySet())
@@ -133,7 +145,7 @@ final class HorizonPackage {
                     verify(sha256(),header.array(),0,e.hashed,e.hash,0);
                 }
                 if(header.getInt(0x200)!=0x3341434e)
-                    throw new IOException("NCA 头已加密或格式不受支持，当前只支持明文 NCA3");
+                    throw new FullPackage("加密或其他版本的 NCA 头");
                 require(header.getLong(0x208)==e.length);
                 if(header.get(0x205)==0) return program(in,header,e.length);
             }
@@ -151,14 +163,16 @@ final class HorizonPackage {
         require(start>=0xc00 && end>start && end<=length);
         MessageDigest sha=sha256();
         verify(sha,header.array(),0x400,0x200,header.array(),0x280);
-        if(header.get(0x404)!=1) throw new IOException("不支持加密的 NCA 程序分区");
+        if(header.get(0x404)!=1) throw new FullPackage("加密的 NCA 程序分区");
+        for(int section=1;section<4;section++)
+            if(header.getInt(0x240+16*section)!=0) throw new FullPackage("多分区游戏");
         if(header.getShort(0x400)!=2 || header.get(0x402)!=1 || header.get(0x403)!=2 ||
                 header.get(0x405)!=0 || header.getInt(0x42c)!=2)
             throw new IOException("当前只支持两层 SHA-256 校验的 ExeFS 分区");
         int block=header.getInt(0x428);
         long hashOffset=header.getLong(0x430), hashLength=header.getLong(0x438);
         long dataOffset=header.getLong(0x440), dataLength=header.getLong(0x448);
-        if(dataLength>MAX_EXEFS) throw new IOException("ExeFS 超出 34 MiB 运行范围");
+        if(dataLength>MAX_EXEFS) throw new FullPackage("大型 ExeFS");
         require(dataLength>=16 && dataOffset>=0 && dataOffset<=end-start-dataLength);
         require(block>=512 && (block&(block-1))==0);
         require(hashLength==((dataLength+block-1)/block)*32 && hashOffset>=0 && hashOffset<=dataOffset-hashLength);
@@ -178,8 +192,8 @@ final class HorizonPackage {
         if(main==null || meta==null) throw new IOException("未找到可执行的 ExeFS 主程序");
         for(String name:files.keySet())
             if(name.equals("rtld") || name.equals("sdk") || name.startsWith("subsdk"))
-                throw new IOException("游戏依赖多个 NSO 模块，当前只支持独立 main");
-        if(main.length>MAX_NSO) throw new IOException("主程序超出 16 MiB 运行范围");
+                throw new FullPackage("游戏依赖多个 NSO 模块");
+        if(main.length>MAX_NSO) throw new FullPackage("大型主程序");
         require(main.length>=0x100 && meta.length>=0x80 && meta.length<=1024*1024);
         long cursor=0;
         if(meta.offset<main.offset) {

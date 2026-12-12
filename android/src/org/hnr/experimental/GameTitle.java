@@ -7,13 +7,17 @@ import java.io.*;
 import java.util.*;
 
 final class GameTitle {
-    // Selects artwork, turn-based input and the bundled package. Execution uses
-    // the same NSO loader for every title and never falls back to an asset.
+    // Only bundled homebrew uses these IDs and its own input profiles.
     static final String BUNDLED="029459b2493cf4197743adb6c76fad06888b696166f904280c3d10327cf10444";
     static final String PONG="d3a4ca0db6aeb05b364c64738944b141d0c18bbd0b13d3ff456b6b9507135d40";
     final String id, title, format;
     final boolean builtIn;
+    final android.net.Uri source;
     GameTitle(String id,String title,String format,boolean builtIn) {
+        this(id,title,format,builtIn,null);
+    }
+    GameTitle(String id,String title,String format,boolean builtIn,android.net.Uri source) {
+        this.source=source;
         this.id=id;
         this.title=title;
         this.format=format;
@@ -34,6 +38,7 @@ final class GameTitle {
         }
         if(!all.containsKey(PONG)) titles.add(new GameTitle(PONG,"Orbit Pong","XCI",true));
         if(!all.containsKey(BUNDLED)) titles.add(0,new GameTitle(BUNDLED,"2048","NSP",true));
+        RetailLibrary.restore(c,titles);
     }
     Bitmap cover(Context c) {
         if (BUNDLED.equals(id)) {

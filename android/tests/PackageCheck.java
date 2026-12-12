@@ -18,10 +18,19 @@ public final class PackageCheck {
         catch(IOException expected) { System.out.println("PASS rejected "+expected.getMessage()); return; }
         throw new AssertionError("Unexpected package accepted");
     }
+    static void fullPackage(byte[] prefix,long length,boolean card) throws Exception {
+        try { HorizonPackage.game(new ByteArrayInputStream(prefix),length,card); }
+        catch(HorizonPackage.FullPackage expected) {
+            System.out.println("PASS routed to complete-file loader: "+expected.getMessage());
+            return;
+        }
+        throw new AssertionError("Complete image reached the single-module loader");
+    }
     static void badGame(byte[] data,boolean card,String reason) throws Exception {
         try { HorizonPackage.game(new ByteArrayInputStream(data),data.length,card); }
         catch(IOException expected) {
             if(!expected.getMessage().contains(reason)) throw expected;
+            if(expected instanceof HorizonPackage.FullPackage) throw new AssertionError("Bad image forwarded");
             System.out.println("PASS game rejected "+expected.getMessage());
             return;
         }
@@ -116,7 +125,7 @@ public final class PackageCheck {
                 java.security.MessageDigest sha=java.security.MessageDigest.getInstance("SHA-256");
                 sha.update(data,archive+0x400,0x200);
                 System.arraycopy(sha.digest(),0,data,archive+0x280,32);
-                badGame(data,false,"加密");
+                fullPackage(data,data.length,false);
                 bytes.putInt(archive+0x244,-1);
                 badGame(data,false,"文件结构");
             }
@@ -139,10 +148,15 @@ public final class PackageCheck {
         System.arraycopy(nsp,64,multi,88,nsp.length-64);
         ByteBuffer.wrap(multi).order(ByteOrder.LITTLE_ENDIAN).putInt(4,3).putInt(80,16)
             .position(104).put(new byte[]{'r','t','l','d',0});
-        badGame(multi,false,"多个 NSO");
+        fullPackage(multi,multi.length,false);
         byte[] packed=Files.readAllBytes(Path.of(argv[1]));
         reject(packed,false);
-        badGame(packed,false,"加密");
+        fullPackage(packed,packed.length,false);
+        // An 8 GiB declared size with only the prefix readable verifies bounded routing.
+        fullPackage(Arrays.copyOf(packed,4),8L<<30,false);
+        byte[] head=new byte[0x104];
+        System.arraycopy(new byte[]{'H','E','A','D'},0,head,0x100,4);
+        fullPackage(head,8L<<30,true);
         try {
             HorizonPackage.inflate(new byte[]{(byte)0xf0,(byte)0xff,0},0,3,new byte[16],0,16);
             throw new AssertionError("LZ4 overflow accepted");
