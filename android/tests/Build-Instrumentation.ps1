@@ -24,11 +24,12 @@ function Run($cmd, [string[]]$arguments) {
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
     <application android:debuggable="true" android:label="HNR Emulator Smoke" />
     <instrumentation android:name="org.hnr.experimental.NativeIntegration" android:targetPackage="org.hnr.experimental" />
+    <instrumentation android:name="org.hnr.experimental.NszCheck" android:targetPackage="org.hnr.experimental" />
 </manifest>
 "@ | Set-Content -LiteralPath "$work/AndroidManifest.xml" -Encoding utf8
 
 Run "$javaBin/javac.exe" @('-encoding','UTF-8','--release','11','-classpath',"$androidJar;$targetClasses",
-    '-d',$classes,"$PSScriptRoot/NativeIntegration.java")
+    '-d',$classes,"$PSScriptRoot/NativeIntegration.java","$PSScriptRoot/NszCheck.java")
 Run "$javaBin/jar.exe" @('--create','--file',"$work/classes.jar",'-C',$classes,'.')
 Run "$javaBin/java.exe" @('-cp',"$bt/lib/d8.jar",'com.android.tools.r8.D8','--min-api','26','--lib',$androidJar,
     '--classpath',$targetClasses,'--output',$work,"$work/classes.jar")

@@ -30,10 +30,25 @@ public final class DocumentCheck {
         System.arraycopy(new byte[]{'H','E','A','D'},0,xci,256,4);
         System.arraycopy(new byte[]{'P','F','S','0'},0,nsp,0,4);
         System.arraycopy(new byte[]{'N','R','O','0'},0,nro,16,4);
-        for(String name:new String[]{"","file.bin","123","copy.xci (1)","test.nsp","test.xci"}) {
+        for(String name:new String[]{"","file.bin","123","copy.xci (1)","test.nsp","test.xci","test.nsz"}) {
             verify(xci,name,"XCI",17536620544L);
             verify(nsp,name,"NSP",332779456L);
             verify(nro,name,"NRO",-1);
+        }
+        byte[] table=java.nio.ByteBuffer.allocate(79).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .putInt(0x30534650).putInt(1).putInt(39).putInt(0).putLong(0).putLong(17536620544L)
+                .putLong(0).put("0123456789abcdef0123456789abcdef.nca".getBytes()).array();
+        for(String ext:new String[]{".nca",".ncz",".tik"}) {
+            byte[] entry=table.clone();
+            byte[] name=("0100f2c0115b6800"+"0".repeat(16)+ext).getBytes();
+            System.arraycopy(name,0,entry,40,name.length);
+            HorizonPackage.Pfs index=new HorizonPackage.Pfs(new ByteArrayInputStream(entry),-1);
+            if((index.compressed==1)!=ext.equals(".ncz") || index.updateOnly!=ext.equals(".tik"))
+                throw new AssertionError("misclassified package");
+            try {
+                new HorizonPackage.Pfs(new ByteArrayInputStream(entry),entry.length);
+                throw new AssertionError("truncated file accepted");
+            } catch(IOException truncated) { }
         }
         verify(new byte[]{'P','K',3,4},"firmware.zip","ZIP",-1);
         verify(new byte[]{1,2},"prod.keys","KEYS",-1);
@@ -51,11 +66,18 @@ public final class DocumentCheck {
                 String type=HorizonPackage.identify(source,"opaque.bin");
                 long size=Files.size(file);
                 if(!path.toLowerCase(Locale.ROOT).endsWith("."+type.toLowerCase(Locale.ROOT))) throw new AssertionError(type);
+                InputStream replay=source;
+                if(type.equals("NSP")) {
+                    HorizonPackage.Pfs index=new HorizonPackage.Pfs(source,size);
+                    System.out.println("PASS archive directory NCAs="+index.archives+" NCZs="+index.compressed+" updateOnly="+index.updateOnly);
+                    if(index.updateOnly) continue;
+                    replay=index.replay(source);
+                }
                 try {
-                    HorizonPackage.document(source,size,type.equals("XCI"));
+                    HorizonPackage.document(replay,size,type.equals("XCI"));
                     throw new AssertionError("full game in small image loader");
                 } catch(HorizonPackage.FullPackage expected) {
-                    if(stream.getChannel().position()!=260) throw new AssertionError("buffered too much");
+                    if(stream.getChannel().position()>1200000) throw new AssertionError("buffered too much");
                     System.out.println("PASS "+type+" "+size+" bytes -> full game");
                 }
             }

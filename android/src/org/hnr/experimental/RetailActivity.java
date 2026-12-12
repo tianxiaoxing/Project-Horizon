@@ -308,13 +308,17 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         },"HNR-Game").start();
     }
 
+    private String expanding;
     private void cacheProgress(String name,int percent) throws IOException {
         if(stopping) throw new IOException("已取消读取游戏");
-        if(percent==-2 || (percent>=0 && percent%25==0))
-            RunReport.event(this,"缓存"+name+(percent>=0?" "+percent+"%":" · 长度未知"));
-        if(percent!=-1) main.post(()->{
+        if(percent==-1) return;
+        if(percent==-3) expanding=name;
+        String step=(name.equals(expanding)?"解压 NSZ · ":"缓存")+name;
+        if(percent==-3 || percent==-2 || (percent>=0 && percent%25==0))
+            RunReport.event(this,step+(percent>=0?" "+percent+"%":percent==-2?" · 长度未知":""));
+        main.post(()->{
             if(!stopping && !finished)
-                status.setText("正在缓存"+name+(percent<0?"…":"   "+percent+"%"));
+                status.setText("正在"+step+(percent<0?"…":"   "+percent+"%"));
         });
     }
 

@@ -41,6 +41,10 @@ final class CoreDiagnosis {
 
     static String category(String message) {
         if(message==null) return "无返回信息";
+        if(message.contains("更新票据")) return "更新包应通过本体的带更新入口加载";
+        if(message.contains("XCZ")) return "尚不支持 XCZ 卡带";
+        if(message.contains("空间不足")) return "缓存空间不足";
+        if(message.contains("NCZ") || message.contains("NSZ")) return "NSZ 解压或内容校验失败";
         if(message.contains("分卷")) return "请选择完整游戏文件，分卷无法直接运行";
         if(message.contains("压缩游戏") || message.contains("压缩包")) return "请检查压缩格式";
         if(message.contains("文件为空")) return "文件为空，检查本地下载";
@@ -51,7 +55,6 @@ final class CoreDiagnosis {
         if(message.contains("prod.keys") || message.contains("头密钥")) return "检查本机密钥配置";
         if(message.contains("运行资料") || message.contains("title.keys")) return "本机配置不可用";
         if(message.contains("Vulkan")) return "Vulkan 检查未通过";
-        if(message.contains("空间不足")) return "缓存空间不足";
         if(message.contains("权限") || message.contains("读取")) return "文档读取失败或授权失效";
         if(message.contains("更新")) return "更新包错误";
         if(message.contains("截断") || message.contains("损坏")) return "文件不完整或格式不符";

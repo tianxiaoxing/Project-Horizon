@@ -26,7 +26,7 @@ final class RetailLibrary {
             Uri uri=Uri.parse(link.getKey());
             String label=String.valueOf(link.getValue());
             if("content".equals(uri.getScheme()) && label.length()>3 &&
-                    (label.startsWith("NSP") || label.startsWith("XCI")))
+                    (label.startsWith("NSP") || label.startsWith("NSZ") || label.startsWith("XCI")))
                 titles.add(0,entry(uri,label));
         }
     }

@@ -279,7 +279,7 @@ final class HorizonHome extends LinearLayout {
         info.setMaxLines(4);
         info.setPadding(dp(8),dp(10),dp(8),dp(12));
         list.addView(info,new LayoutParams(-1,-2));
-        AlertDialog panel=dialog().setTitle("系统设置    ·    HNR 0.25").setView(scroll)
+        AlertDialog panel=dialog().setTitle("系统设置    ·    HNR 0.26").setView(scroll)
                 .setNegativeButton("关闭",(d,i)->cue(HomeFeedback.BACK)).create();
         String[] captions={"菜单音效","按键触感","游戏震动","外观","导入密钥或固件","运行报告","开发工具"};
         String[] keys={"sound","haptic","rumble"};

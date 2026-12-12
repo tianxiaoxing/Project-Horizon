@@ -76,7 +76,7 @@ final class RunReport {
     }
 
     static void launch(Context c,String kind,boolean update) {
-        event(c,BEGIN+" · "+kind+(update?" + NSP 更新":"")+" · "+resources(c));
+        event(c,BEGIN+" · "+kind+(update?" + 更新包":"")+" · "+resources(c));
     }
 
     static void returned(Context c,boolean normal,boolean frame,boolean interrupted,long start) {

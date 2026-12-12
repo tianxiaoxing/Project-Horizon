@@ -1,5 +1,7 @@
 # Horizon Native Runtime
 
+[0.26-test](docs/HNR-0.26-test.md) inspects PFS0 contents independently of Android display names, detects update-only tickets and expands NSZ into a verified, private NSP cache on ARM64. Physical-device testing of the reported game remains open.
+
 [0.25-test](docs/HNR-0.25-test.md) probes game headers before choosing a loader, installs the supplied 23.5.0 firmware from either ZIP, and adds an experimental qlaunch entry, desktop sound and haptics. Native HOME and retail gameplay remain unverified.
 
 [0.24-test](docs/HNR-0.24-test.md) adds Android display reconnection, core timing negotiation and local session reports for phone testing. Retail gameplay on a physical device remains unverified.

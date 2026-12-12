@@ -17,7 +17,7 @@ final class HorizonPackage {
     static final class FullPackage extends IOException {
         FullPackage(String detail) { super(detail); }
     }
-    private static final class Entry {
+    static final class Entry {
         final long offset, length;
         final int hashed;
         final byte[] hash;
@@ -73,7 +73,7 @@ final class HorizonPackage {
             sha.update(header.array());
             verify(sha,table.array(),0,parent.hashed-16,parent.hash,0);
         }
-        Map<String,Entry> result=new HashMap<>();
+        Map<String,Entry> result=new LinkedHashMap<>();
         for (int i=0;i<count;i++) {
             int pos=i*stride;
             long start=table.getLong(pos), bytes=table.getLong(pos+8);
@@ -132,13 +132,14 @@ final class HorizonPackage {
         if(got==0) throw new IOException("文件为空，请确认已完整下载到手机");
         if(name.matches(".*\\.(?:xc[0-9]|ns[0-9]|(?:xci|nsp)\\.\\d{1,3})$"))
             throw new IOException("检测到游戏分卷，请选择完整的 XCI 或 NSP 文件");
-        if(name.endsWith(".nsz") || name.endsWith(".xcz"))
-            throw new IOException("当前不支持压缩游戏，请选择原始 XCI 或 NSP 文件");
         ByteBuffer head=ByteBuffer.wrap(header);
-        if(got==PREFIX && head.getInt(0x100)==0x48454144) return "XCI";
         if(got>=4 && head.getInt(0)==0x50465330) {
             if(got<16) throw new IOException("NSP 文件头已截断");
             return "NSP";
+        }
+        if(got==PREFIX && head.getInt(0x100)==0x48454144) {
+            if(name.endsWith(".xcz")) throw new IOException("检测到 XCZ 卡带文件，当前仅支持 XCI、NSP 和 NSZ");
+            return "XCI";
         }
         if(got>=20 && head.getInt(0x10)==0x4e524f30) {
             if(got<128) throw new IOException("NRO 文件头已截断");
@@ -151,6 +152,54 @@ final class HorizonPackage {
         if(name.endsWith(".xci") || name.endsWith(".nsp"))
             throw new IOException("游戏文件头不匹配，请检查是否已下载完整或仍为压缩包");
         throw new IOException("无法识别文件头，请选择完整的 XCI、NSP、NRO、本机密钥或固件 ZIP");
+    }
+
+    // NSP and NSZ both have PFS0 headers. The directory, not the provider's
+    // extension, tells us whether any payload needs the NCZ decoder.
+    static final class Pfs {
+        final byte[] header;
+        final Map<String,Entry> files;
+        final int archives,compressed;
+        final boolean updateOnly;
+        Pfs(InputStream source,long length) throws IOException {
+            DataInputStream in=new DataInputStream(source);
+            ByteBuffer h=read(in,16);
+            int count=h.getInt(4),names=h.getInt(8);
+            if(h.getInt(0)!=0x30534650 || count<=0 || count>4096 || names<=0 || names>1024*1024)
+                throw new IOException("NSP 文件头或目录大小无效，请确认文件完整");
+            int size=16+count*24+names;
+            if(length>=0 && length<size) throw new EOFException();
+            header=Arrays.copyOf(h.array(),size);
+            in.readFully(header,16,size-16);
+            files=entries(new DataInputStream(new ByteArrayInputStream(header)),false,
+                    length<0?Long.MAX_VALUE:length,null);
+            int raw=0,packed=0;
+            boolean update=false,other=false;
+            Set<String> outputs=new HashSet<>();
+            for(String item:files.keySet()) {
+                String n=item.toLowerCase(Locale.ROOT);
+                if(n.endsWith(".ncz")) {
+                    packed++;
+                    n=n.substring(0,n.length()-1)+"a";
+                } else if(n.endsWith(".nca")) raw++;
+                if(!outputs.add(n)) throw new IOException("NSP 中存在重复内容");
+                if(n.matches("01[0-9a-f]{30}\\.tik")) {
+                    if(n.regionMatches(13,"800",0,3)) update=true;
+                    else other=true;
+                }
+            }
+            archives=raw;
+            compressed=packed;
+            updateOnly=update && !other;
+        }
+        InputStream replay(InputStream tail) {
+            return new SequenceInputStream(new ByteArrayInputStream(header),tail);
+        }
+        String format() { return compressed>0?"NSZ":"NSP"; }
+        String summary() {
+            return "PFS0 · NCA "+archives+" · NCZ "+compressed+" · "+format()+
+                    (updateOnly?" · 仅发现更新票据":"");
+        }
     }
 
     static String gameName(String name,String format) {

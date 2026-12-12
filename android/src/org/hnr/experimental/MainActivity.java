@@ -203,7 +203,7 @@ public final class MainActivity extends Activity {
                 if(game.source!=null) dialog.setNeutralButton("带更新启动",(d,which)->{
                     updateFor=game.id;
                     pickDocument(PICK_UPDATE);
-                }).setMessage("可选择本次启动使用的 NSP 更新包。移除仅影响桌面，保留原文件和存档。");
+                }).setMessage("可选择本次启动使用的 NSP 或 NSZ 更新包。移除仅影响桌面，保留原文件和存档。");
                 dialog.setNegativeButton("取消",null).setPositiveButton("移除",(d,which)->{
                         RetailLibrary.forget(MainActivity.this,game);
                         games.remove(game);
@@ -647,7 +647,7 @@ public final class MainActivity extends Activity {
             if(result!=RESULT_OK || data==null || data.getData()==null) return;
             for(GameTitle game:games) {
                 if(game.id.equals(base) && game.source!=null) {
-                    if(game.source.equals(data.getData())) importFailure("请另选 NSP 更新包");
+                    if(game.source.equals(data.getData())) importFailure("请另选 NSP 或 NSZ 更新包");
                     else launchRetail(game,data.getData());
                     return;
                 }
@@ -707,10 +707,19 @@ public final class MainActivity extends Activity {
                 RunReport.event(this,"打开文档 · "+size);
                 kind=HorizonPackage.identify(input,name);
                 boolean game=kind.equals("XCI") || kind.equals("NSP");
-                RunReport.event(this,"文件头识别 · "+kind+(game && !name.endsWith("."+kind.toLowerCase(Locale.ROOT))
-                        ?" · 已按内容修正后缀":""));
                 if(game) {
-                    importGame(input,length,uri,HorizonPackage.gameName(filename,kind),kind.equals("XCI"),keep);
+                    InputStream source=input;
+                    if(kind.equals("NSP")) {
+                        HorizonPackage.Pfs pfs=new HorizonPackage.Pfs(input,length);
+                        RunReport.event(this,pfs.summary());
+                        if(pfs.updateOnly) throw new IOException("只检测到更新票据。请先导入游戏本体，再选中本体点“带更新”，选择这个文件。");
+                        kind=pfs.format();
+                        source=pfs.replay(input);
+                    }
+                    String reported=name.endsWith(".nsz")?"NSZ":name.endsWith(".nsp")?"NSP":
+                            name.endsWith(".xci")?"XCI":name.endsWith(".xcz")?"XCZ":"其他或无后缀";
+                    RunReport.event(this,"选择器后缀 "+reported+" · 实际内容 "+kind);
+                    importGame(source,length,uri,HorizonPackage.gameName(filename,kind),kind,keep);
                 } else if(kind.equals("ZIP")) {
                     runOnUiThread(()->home.notice("正在读取本机固件…"));
                     int count=RetailFirmware.install(RetailContent.system(this),input,
@@ -752,10 +761,11 @@ public final class MainActivity extends Activity {
     }
 
     private void importGame(InputStream source,long length,android.net.Uri uri,String filename,
-                            boolean card,boolean keep) throws IOException {
+                            String format,boolean keep) throws IOException {
         byte[] main;
         try {
-            main=HorizonPackage.document(source,length,card);
+            if("NSZ".equals(format)) throw new HorizonPackage.FullPackage("包含 NCZ 的完整游戏");
+            main=HorizonPackage.document(source,length,"XCI".equals(format));
         } catch(HorizonPackage.FullPackage full) {
             GameTitle game=RetailLibrary.remember(this,uri,filename,games,keep);
             RunReport.event(this,"进入完整游戏加载器 · "+game.format);

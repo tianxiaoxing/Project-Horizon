@@ -11,7 +11,6 @@ import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 import java.io.*;
-import java.util.Locale;
 
 /** The core reopens a normal file. Some Android providers grant only an
  * already-open descriptor. In that case retain one identical, private copy. */
@@ -43,19 +42,28 @@ final class RetailContent implements Closeable {
     // Some providers return an offset into another file or a pipe. The full
     // core must never see bytes outside the selected document. Cache only the
     // specified stream and only reuse a file with stable, matching metadata.
-    private static File copy(File dir,Uri uri,String ext,AssetFileDescriptor asset,Progress progress)
-            throws IOException,ErrnoException {
+    private static File copy(File dir,Uri uri,String ext,AssetFileDescriptor asset,InputStream stream,
+                             HorizonPackage.Pfs index,Progress progress) throws IOException,ErrnoException {
         StructStat stat=Os.fstat(asset.getFileDescriptor());
         long size=asset.getLength();
         boolean regular=OsConstants.S_ISREG(stat.st_mode);
+        boolean expand=index!=null && index.compressed!=0;
         String id=RuntimeCore.imageId(uri.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        File cache=new File(dir,id+"-"+stat.st_ino+"-"+stat.st_mtime+"-"+asset.getStartOffset()+"-"+size+ext);
+        File cache=new File(dir,id+"-"+stat.st_ino+"-"+stat.st_mtime+"-"+asset.getStartOffset()+"-"+size+
+                (expand?"-expanded":"")+ext);
         boolean reuse=regular && size>0 && stat.st_ino!=0 && stat.st_mtime>0;
-        if(reuse && cache.isFile() && cache.length()==size) return cache;
+        if(reuse && cache.isFile() && (expand?cache.length()>=index.header.length:cache.length()==size))
+            return cache;
         File part=new File(dir,"import.part");
         File[] previous=dir.listFiles();
-        try(InputStream stream=asset.createInputStream()) {
-            stage(stream,part,size,ext,previous,progress);
+        try {
+            if(expand) {
+                progress.update(-3);
+                reserve(part,previous,Math.max(16384,size));
+                Nsz.expand(index,stream,size,part,progress);
+            } else {
+                stage(index==null?stream:index.replay(stream),part,size,ext,previous,progress);
+            }
             if(regular) {
                 StructStat after=Os.fstat(asset.getFileDescriptor());
                 if(after.st_size!=stat.st_size || after.st_mtime!=stat.st_mtime)
@@ -66,6 +74,15 @@ final class RetailContent implements Closeable {
         } finally {
             java.nio.file.Files.deleteIfExists(part.toPath());
         }
+    }
+
+    private static void reserve(File part,File[] previous,long bytes) throws IOException {
+        long available=part.getParentFile().getUsableSpace();
+        if(previous!=null) for(File file:previous)
+            if(cached(file,part)) available+=file.length();
+        if(available-64L*1024*1024<bytes) throw new IOException("设备需要本机缓存，存储空间不足");
+        if(previous!=null) for(File file:previous)
+            if(cached(file,part)) java.nio.file.Files.deleteIfExists(file.toPath());
     }
 
     static void stage(InputStream source,File part,long size,String ext,File[] previous,Progress progress)
@@ -79,12 +96,7 @@ final class RetailContent implements Closeable {
         progress.update(size>0?0:-2);
         // Do not evict an intact cached game when opening a stale link, or
         // when the new game would not fit even with that cache removed.
-        long available=part.getParentFile().getUsableSpace();
-        if(previous!=null) for(File file:previous)
-            if(cached(file,part)) available+=file.length();
-        if(available-reserve<Math.max(size,prefix)) throw new IOException("设备无法直接重开原文件，缓存空间不足");
-        if(previous!=null) for(File file:previous)
-            if(cached(file,part)) java.nio.file.Files.deleteIfExists(file.toPath());
+        reserve(part,previous,Math.max(size,prefix));
         try(FileOutputStream out=new FileOutputStream(part)) {
             out.write(buffer,0,prefix);
             long pos=prefix, nextSpaceCheck=0;
@@ -122,7 +134,7 @@ final class RetailContent implements Closeable {
         String format=intent.getStringExtra("format");
         boolean home="QLaunch".equals(format) && uri==null && !intent.hasExtra("update");
         if (!home && (uri==null || !"content".equals(uri.getScheme()) ||
-            !("NSP".equals(format) || "XCI".equals(format))))
+            !("NSP".equals(format) || "NSZ".equals(format) || "XCI".equals(format))))
             throw new IOException("游戏来源无效，请重新导入");
         // Both direct and staged full packages use the same headless ARM64
         // core. Check its prerequisites before allocating any game cache.
@@ -170,7 +182,7 @@ final class RetailContent implements Closeable {
         }
         if (asset==null) throw new IOException("无法打开游戏文件");
         ParcelFileDescriptor fd=asset.getParcelFileDescriptor();
-        String ext="."+format.toLowerCase(Locale.ROOT);
+        String ext="XCI".equals(format)?".xci":".nsp";
         File link=new File(folder,"current"+ext);
         boolean linked=false,opened=false;
         File cleanup=null;
@@ -195,20 +207,46 @@ final class RetailContent implements Closeable {
                     linked=false;
                 }
             }
-            File source=linked?link:copy(folder,uri,ext,asset,progress);
+            File source=link;
+            boolean expanded=false;
+            if(!linked || ".nsp".equals(ext)) {
+                // A linked file gets a separate read handle so the document
+                // descriptor stays alive until the core has released it.
+                try(InputStream in=linked?new FileInputStream(link):asset.createInputStream()) {
+                    HorizonPackage.Pfs index=".nsp".equals(ext)?new HorizonPackage.Pfs(in,size):null;
+                    if(index!=null) {
+                        RunReport.local(context,(temporary?"更新包":"本体")+" · "+index.summary());
+                        if(!temporary && index.updateOnly) throw new IOException("只检测到更新票据，请从游戏本体选择带更新启动");
+                        expanded=index.compressed>0;
+                    }
+                    if(!linked || expanded) {
+                        source=copy(folder,uri,ext,asset,in,index,progress);
+                        if(linked) {
+                            java.nio.file.Files.deleteIfExists(link.toPath());
+                            linked=false;
+                        }
+                    }
+                }
+            }
             if(linked || temporary) cleanup=source;
             try (RandomAccessFile check=new RandomAccessFile(source,"r")) {
-                if(size>=0 && check.length()!=size) throw new IOException("游戏文件长度发生变化");
+                if(!expanded && size>=0 && check.length()!=size) throw new IOException("游戏文件长度发生变化");
                 check.seek(check.length()-1);
                 check.readByte();
                 check.seek(0);
                 byte[] prefix=new byte["XCI".equals(format)?260:16];
                 check.readFully(prefix);
+                if(expanded) {
+                    try(InputStream decoded=new FileInputStream(source)) {
+                        HorizonPackage.Pfs ready=new HorizonPackage.Pfs(decoded,check.length());
+                        if(ready.compressed!=0 || ready.archives==0) throw new IOException("NSZ 解压后目录校验未通过");
+                    }
+                }
                 if(!validPrefix(prefix,ext))
                     throw new IOException(temporary ? "请选择 NSP 格式的更新包" : "原游戏包已变化或损坏");
             }
             RunReport.event(context,(temporary?"更新包":"本体")+" · "+format+" · "+source.length()+
-                    " 字节 · "+(linked?"只读原文件":"本机缓存"));
+                    " 字节 · "+(expanded?"NSZ 已还原并校验":linked?"只读原文件":"本机缓存"));
             opened=true;
             return new RetailContent(asset,cleanup,source);
         } catch (ErrnoException | SecurityException e) {
