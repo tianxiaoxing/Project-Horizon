@@ -121,27 +121,39 @@ bool environment(unsigned command, void* data) {
     }
 }
 
-bool draw(const uint8_t* source, unsigned width, unsigned height, size_t pitch,
-          const ANativeWindow_Buffer& target, int left, int top, bool& has_content) {
-    if (!target.bits || target.stride < target.width ||
-        (target.format != WINDOW_FORMAT_RGBA_8888 && target.format != WINDOW_FORMAT_RGBX_8888) ||
-        target.width < int(width) + left || target.height < int(height) + top) return false;
+inline uint32_t rgba(uint32_t pixel) {
+    return 0xff000000u | ((pixel & 0xffu) << 16) | (pixel & 0xff00u) | ((pixel >> 16) & 0xffu);
+}
+
+// Surface consumers can pin their buffer size or resize during a frame.
+// Fit the Vulkan readback into the actual buffer, preserving the content
+// aspect ratio. Keep the common unscaled path vectorized.
+bool draw(const uint8_t* source, int width, int height, size_t pitch,
+          const ANativeWindow_Buffer& target, bool& has_content) {
+    if (!target.bits || target.width <= 0 || target.height <= 0 || target.stride < target.width ||
+        (target.format != WINDOW_FORMAT_RGBA_8888 && target.format != WINDOW_FORMAT_RGBX_8888)) return false;
+    int out_w = target.width, out_h = target.height;
+    if (int64_t(out_w) * height > int64_t(out_h) * width)
+        out_w = std::max(1, int((int64_t(out_h) * width + height / 2) / height));
+    else
+        out_h = std::max(1, int((int64_t(out_w) * height + width / 2) / width));
+    const int left = (target.width - out_w) / 2, top = (target.height - out_h) / 2;
     auto* line = static_cast<uint32_t*>(target.bits);
     uint32_t first = 0;
     if (!has_content) std::memcpy(&first, source, sizeof(first));
     for (int y = 0; y < target.height; ++y, line += target.stride) {
-        if (y < top || y >= top + int(height)) {
+        if (y < top || y >= top + out_h) {
             std::fill_n(line, target.width, 0xff000000u);
             continue;
         }
         std::fill_n(line, left, 0xff000000u);
-        std::fill(line + left + width, line + target.width, 0xff000000u);
-        const auto* row = source + (y - top) * pitch;
-        unsigned x = 0;
+        std::fill(line + left + out_w, line + target.width, 0xff000000u);
+        const auto* row = source + (int64_t(y - top) * height / out_h) * pitch;
+        int x = 0;
         // Once a non-uniform row has been seen, the remaining rows and
         // subsequent frames only need the BGRA to opaque RGBA conversion.
 #if defined(__aarch64__)
-        if (has_content) {
+        if (has_content && out_w == width) {
             for (; x + 16 <= width; x += 16) {
                 const auto bgra = vld4q_u8(row + x * 4);
                 const uint8x16x4_t rgba = {{bgra.val[2], bgra.val[1], bgra.val[0], vdupq_n_u8(255)}};
@@ -150,13 +162,13 @@ bool draw(const uint8_t* source, unsigned width, unsigned height, size_t pitch,
         }
 #endif
         uint32_t variation = 0;
-        for (; x < width; ++x) {
+        for (; x < out_w; ++x) {
+            const int src_x = out_w == width ? x : int(int64_t(x) * width / out_w);
             uint32_t pixel;
-            std::memcpy(&pixel, row + 4 * x, 4);
+            std::memcpy(&pixel, row + 4 * src_x, 4);
             if (!has_content) variation |= pixel ^ first;
             // Native little-endian XRGB8888 is B,G,R,X in memory.
-            line[left + x] = 0xff000000u | ((pixel & 0xffu) << 16) |
-                             (pixel & 0xff00u) | ((pixel >> 16) & 0xffu);
+            line[left + x] = rgba(pixel);
         }
         // Exclude the placeholder black frame, clears and alpha-only changes.
         has_content |= (variation & 0x00ffffffu) != 0;
@@ -180,8 +192,7 @@ void video(const void* frame, unsigned width, unsigned height, size_t pitch) {
     if (w != s.buffer_width || h != s.buffer_height) {
         if (w > 8192 || h > 8192 || int64_t(w) * h > 16 * 1024 * 1024 ||
             ANativeWindow_setBuffersGeometry(s.window, w, h, WINDOW_FORMAT_RGBA_8888) != 0) {
-            s.error = "无法设置游戏显示缓冲区";
-            return;
+            __android_log_write(ANDROID_LOG_WARN, "HNR.Retail", "Surface geometry fixed, fitting readback");
         }
         s.buffer_width = w;
         s.buffer_height = h;
@@ -192,8 +203,7 @@ void video(const void* frame, unsigned width, unsigned height, size_t pitch) {
         return;
     }
     bool has_content = s.visible;
-    const bool ok = draw(static_cast<const uint8_t*>(frame), width, height, pitch, buffer,
-                         (w - int(width)) / 2, (h - int(height)) / 2, has_content);
+    const bool ok = draw(static_cast<const uint8_t*>(frame), width, height, pitch, buffer, has_content);
     if (ANativeWindow_unlockAndPost(s.window) != 0 || !ok) s.error = "游戏画面提交失败";
     else if (has_content) {
         s.visible = true;
@@ -225,6 +235,8 @@ DriverCheck check_capabilities(uint32_t api, const VkExtensionProperties* extens
         "VK_KHR_sampler_mirror_clamp_to_edge", "VK_KHR_shader_float_controls"
     };
     for (const char* name : optional) {
+        // The three KHR extensions here were promoted to Vulkan 1.2.
+        if (api >= VK_API_VERSION_1_2 && std::strncmp(name, "VK_KHR_", 7) == 0) continue;
         size_t i = 0;
         while (i < count && std::strcmp(name, extensions[i].extensionName) != 0) ++i;
         if (i == count) return {nullptr, name};
@@ -240,6 +252,23 @@ DriverCheck check_driver(VkPhysicalDevice device) {
         VK_VERSION_MINOR(properties.apiVersion), properties.driverVersion);
     if (properties.apiVersion < VK_API_VERSION_1_1)
         return check_capabilities(properties.apiVersion, nullptr, 0);
+    // The core renders offscreen to BGRA8 and copies to a buffer. Surface
+    // presentation and swapchain extensions are not part of this path.
+    uint32_t queues = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(device, &queues, nullptr);
+    std::vector<VkQueueFamilyProperties> families(queues);
+    if (queues) vkGetPhysicalDeviceQueueFamilyProperties(device, &queues, families.data());
+    if (std::none_of(families.begin(), families.end(), [](const auto& f) {
+            return f.queueCount && (f.queueFlags & VK_QUEUE_GRAPHICS_BIT);
+        })) return {"Vulkan 设备缺少图形队列"};
+    VkImageFormatProperties image{};
+    const auto result = vkGetPhysicalDeviceImageFormatProperties(device, VK_FORMAT_B8G8R8A8_UNORM,
+        VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, 0, &image);
+    if (result == VK_ERROR_FORMAT_NOT_SUPPORTED) return {"Vulkan 不支持 BGRA8 离屏渲染和回读"};
+    if (result != VK_SUCCESS) return {"无法查询 Vulkan 离屏渲染能力"};
+    if (image.maxExtent.width < 1280 || image.maxExtent.height < 720)
+        return {"Vulkan 离屏缓冲区不支持 1280×720"};
     uint32_t count = 0;
     if (vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr) != VK_SUCCESS)
         return {nullptr, "extension enumeration unavailable"};
@@ -309,6 +338,7 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
     BIND(run);
 #undef BIND
     if (api_version() != RETRO_API_VERSION) return "运行核心版本不匹配";
+    if (const char* error = driver_check().blocker) return error;
     set_environment(environment);
     if (!session->accepted_format) return "运行核心没有协商 XRGB8888 画面";
     set_video_refresh(video);
@@ -323,25 +353,15 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
     set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
     for (unsigned i = 1; i < 4; ++i) set_controller_port_device(i, RETRO_DEVICE_NONE);
 
-    const bool configured = access((std::string(session->system) + "/suyu/keys/prod.keys").c_str(), R_OK) == 0;
-    const char* driver_error = driver_check().blocker;
     if (stop.load()) {
         deinit();
         return nullptr;
-    }
-    if (configured && driver_error) {
-        deinit();
-        return driver_error;
     }
     const retro_game_info game{path, nullptr, 0, nullptr};
     if (!load_game(&game)) {
         deinit();
         if (stop.load()) return nullptr;
-        // v14.1.0 Android stores its data under <system>/suyu, including
-        // NAND and keys. GET_SAVE_DIRECTORY does not override that root.
-        if (!configured) return driver_error ? "缺少本机运行资料，Vulkan 检查未通过"
-                                             : "缺少本机运行资料，未能打开游戏包";
-        return "核心未能启动游戏，请检查游戏本体、运行资料与设备的 Vulkan 支持";
+        return "游戏加载失败，请核对本体完整性及本机配置是否匹配";
     }
     __android_log_write(ANDROID_LOG_INFO, "HNR.Retail", "retro_load_game succeeded");
     if (!stop.load()) env->CallStaticVoidMethod(activity, loaded);
@@ -373,6 +393,7 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_hnr_experimental_RetailContent_driverBlocker(JNIEnv* env, jclass) {
     const char* error = driver_check().blocker;
+    if (error) __android_log_write(ANDROID_LOG_WARN, "HNR.Retail", error);
     return error ? env->NewStringUTF(error) : nullptr;
 }
 

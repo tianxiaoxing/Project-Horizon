@@ -1,5 +1,7 @@
 # Horizon Native Runtime
 
+[0.23-dev](docs/HNR-0.23-dev.md) adds local key validation, firmware ZIP import, explicit single-session updates and BGRA8 Vulkan checks. No commercial title has passed physical-device gameplay testing.
+
 [0.22-dev](docs/HNR-0.22-dev.md) changes Android document loading, Vulkan startup, ARM64 presentation and session shutdown. No commercial title has been verified on physical Android hardware.
 
 [0.21-dev](docs/HNR-0.21-dev.md) embeds an experimental ARM64 full-image loader in the same app. Commercial gameplay remains unverified. 0.20 remains the last tested homebrew release.

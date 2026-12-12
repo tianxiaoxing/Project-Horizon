@@ -70,6 +70,34 @@ void check_frame(AImageReader* reader, int width, int height, uint32_t solid, bo
     AImage_delete(image);
 }
 
+void test_fixed_buffers() {
+    const uint32_t src[] = {0x00ff0000,0x000000ff,0xff00ff00,0x00123456};
+    constexpr uint32_t sentinel = 0xdeadbeef;
+    std::vector<uint32_t> out(8 * 4, sentinel);
+    ANativeWindow_Buffer target{};
+    target.width = 6;
+    target.height = 4;
+    target.stride = 8;
+    target.format = WINDOW_FORMAT_RGBX_8888;
+    target.bits = out.data();
+    bool visible = false;
+    CHECK(draw(reinterpret_cast<const uint8_t*>(src), 2, 2, 8, target, visible) && visible);
+    for (int row = 0; row < 4; ++row) {
+        const auto* pixels = out.data() + 8 * row;
+        CHECK(pixels[0] == 0xff000000 && pixels[5] == 0xff000000);
+        CHECK(pixels[1] == pixels[2] && pixels[3] == pixels[4]);
+        CHECK(pixels[1] == (row < 2 ? 0xff0000ff : 0xff00ff00));
+        CHECK(pixels[3] == (row < 2 ? 0xffff0000 : 0xff563412));
+        CHECK(pixels[6] == sentinel && pixels[7] == sentinel);
+    }
+    target.width = 2;
+    target.height = 1;
+    visible = false;
+    CHECK(draw(reinterpret_cast<const uint8_t*>(src), 4, 1, 16, target, visible) && visible);
+    CHECK(out[0] == 0xff0000ff && out[1] == 0xff00ff00);
+    std::puts("PASS fixed-size Surface resampling, letterbox, RGBX and padded stride");
+}
+
 void test_input() {
     const auto send = Java_org_hnr_experimental_RetailActivity_controls;
     for (unsigned id = 0; id < 16; ++id) {
@@ -105,21 +133,24 @@ void test_vulkan(AImageReader* reader) {
     CHECK(check_capabilities(VK_API_VERSION_1_0, nullptr, 0).blocker);
     DriverCheck limited = check_capabilities(VK_API_VERSION_1_1, nullptr, 0);
     CHECK(!limited.blocker && limited.warning);
+    VkExtensionProperties divisor{};
+    std::strcpy(divisor.extensionName, "VK_EXT_vertex_attribute_divisor");
+    CHECK(check_capabilities(VK_API_VERSION_1_1, &divisor, 1).warning);
+    CHECK(!check_capabilities(VK_API_VERSION_1_2, &divisor, 1).warning);
     const DriverCheck& gpu = driver_check();
     std::printf("GPU blocker: %s, advisory: %s\n", gpu.blocker ? gpu.blocker : "none",
                 gpu.warning ? gpu.warning : "none");
+    if (gpu.blocker) {
+        std::puts("SKIP Vulkan presentation: headless device unavailable");
+        return;
+    }
     for (unsigned key : {0u, 1u << RETRO_DEVICE_ID_JOYPAD_RIGHT}) {
         Java_org_hnr_experimental_RetailActivity_controls(nullptr, nullptr, key, 0, 0, 0, 0);
         poll();
         unsigned x = input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT) ? 840 : 60;
         hnr::GraphicsFrame frame{W, H, 0xff082450u, {{x, 70, 120, 120, 0xffff9220u}}};
         std::vector<uint32_t> pixels;
-        // The simpler HNR render pass can work without the core extensions.
-        if (!hnr::render_vulkan(frame, pixels)) {
-            CHECK(gpu.blocker && key == 0);
-            std::puts("SKIP Vulkan presentation: no usable render target");
-            return;
-        }
+        CHECK(hnr::render_vulkan(frame, pixels, true));
         CHECK(pixels.size() == W * H);
         video(pixels.data(), W, H, W * 4);
         CHECK(!session->error && session->visible);
@@ -137,12 +168,13 @@ void test_vulkan(AImageReader* reader) {
         }
         AImage_delete(image);
     }
-    std::puts("PASS Vulkan 1280x720 to Surface: Right moves the colored region");
+    std::puts("PASS GPU0 Vulkan BGRA8 1280x720 to Surface: Right moves the colored region");
 }
 } // namespace
 
 int main() {
     test_input();
+    test_fixed_buffers();
     AImageReader* reader = nullptr;
     CHECK(AImageReader_new(W, H, AIMAGE_FORMAT_RGBA_8888, 2, &reader) == AMEDIA_OK);
     ANativeWindow* window = nullptr;

@@ -22,5 +22,5 @@ struct GraphicsFrame {
 
 bool parse_graphics_frame(const uint8_t* bytes, size_t size, GraphicsFrame& frame);
 std::vector<uint32_t> render_software(const GraphicsFrame& frame);
-bool render_vulkan(const GraphicsFrame& frame, std::vector<uint32_t>& argb);
+bool render_vulkan(const GraphicsFrame& frame, std::vector<uint32_t>& argb, bool headless_bgra = false);
 }

@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
-    private static final int PICK = 1, RETAIL = 2;
+    private static final int PICK = 1, RETAIL = 2, PICK_UPDATE = 3;
     static final int CAPACITY = 12;
     private static final int BYTE_CAPACITY = 33 * 1024 * 1024;
     private final List<String> sampleAssets = new ArrayList<>(Arrays.asList("save42.nro", "save7.nro", "horizon-frame.nro", NativeRuntime.LOADER_SAMPLE, NativeRuntime.GRAPHICS_SAMPLE));
@@ -54,7 +54,7 @@ public final class MainActivity extends Activity {
     private final List<GameTitle> games=new ArrayList<>();
     private GameTitle playing, pendingGame;
     private byte[] pendingMain;
-    private String retailId, retailOutcome;
+    private String retailId, retailOutcome, updateFor;
     private boolean onHome;
     private int quickLaunch=-1;
     private byte[] originalMenu, bootstrap;
@@ -68,7 +68,10 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        if(state!=null) retailId=state.getString("retailId");
+        if(state!=null) {
+            retailId=state.getString("retailId");
+            updateFor=state.getString("updateFor");
+        }
         ScrollView scroll = new ScrollView(this);
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
@@ -186,9 +189,14 @@ public final class MainActivity extends Activity {
             }
             public void forget(GameTitle game) {
                 if(operationInProgress) return;
-                new android.app.AlertDialog.Builder(MainActivity.this).setTitle("移除 "+game.title+"？")
-                    .setMessage("仅从桌面移除，保留原文件和存档。")
-                    .setNegativeButton("取消",null).setPositiveButton("移除",(d,which)->{
+                android.app.AlertDialog.Builder dialog=new android.app.AlertDialog.Builder(MainActivity.this)
+                    .setTitle(game.title)
+                    .setMessage("移除仅影响桌面，保留原文件和存档。");
+                if(game.source!=null) dialog.setNeutralButton("带更新启动",(d,which)->{
+                    updateFor=game.id;
+                    pickDocument(PICK_UPDATE);
+                }).setMessage("可选择本次启动使用的 NSP 更新包。移除仅影响桌面，保留原文件和存档。");
+                dialog.setNegativeButton("取消",null).setPositiveButton("移除",(d,which)->{
                         RetailLibrary.forget(MainActivity.this,game);
                         games.remove(game);
                         desktop();
@@ -590,17 +598,33 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void pickDocument() {
+    private void pickDocument() { pickDocument(PICK); }
+
+    private void pickDocument(int request) {
         graphicsPreview = false;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*");
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        try { startActivityForResult(intent, PICK); }
+        try { startActivityForResult(intent, request); }
         catch (android.content.ActivityNotFoundException error) { event("fault", "", "NO_DOCUMENT_PICKER"); }
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if(request==PICK_UPDATE) {
+            String base=updateFor;
+            updateFor=null;
+            if(result!=RESULT_OK || data==null || data.getData()==null) return;
+            for(GameTitle game:games) {
+                if(game.id.equals(base) && game.source!=null) {
+                    if(game.source.equals(data.getData())) importFailure("请另选 NSP 更新包");
+                    else launchRetail(game,data.getData());
+                    return;
+                }
+            }
+            importFailure("未找到要更新的游戏，请重新选择");
+            return;
+        }
         if(request==RETAIL && menu!=null) {
             boolean returned=result==RESULT_OK && data!=null && data.getStringExtra("outcome")!=null;
             retailOutcome=returned ? data.getStringExtra("outcome") : "游戏进程异常中止";
@@ -620,14 +644,37 @@ public final class MainActivity extends Activity {
                     if(names!=null && names.moveToFirst() && !names.isNull(0)) filename=names.getString(0);
                 }
                 String name=String.valueOf(filename).toLowerCase(Locale.ROOT);
-                if(name.equals("prod.keys") || name.equals("title.keys")) {
-                    try {
-                        importLocalConfig(uri,name);
+                if(name.endsWith(".zip")) {
+                    runOnUiThread(()->home.notice("正在读取本机固件…"));
+                    try(InputStream input=getContentResolver().openInputStream(uri)) {
+                        if(input==null) throw new IOException("无法打开固件包");
+                        int count=RetailFirmware.install(RetailContent.system(this),input,
+                            percent->runOnUiThread(()->home.notice("正在校验固件   "+percent+"%")));
                         runOnUiThread(()->{
                             toolsOpen=false;
                             desktop();
-                            lastOutcome="本机运行资料已保存，兼容性将在游戏启动时检查";
+                            lastOutcome="已安装本机固件，共 "+count+" 个 NCA";
                         });
+                    } catch(RetailFirmware.Invalid invalid) {
+                        importFailure(invalid.getMessage());
+                    } catch(IOException | SecurityException e) {
+                        importFailure("未能完成固件安装，请检查固件 ZIP 和剩余空间");
+                    }
+                    return;
+                }
+                if(name.equals(RetailKeys.PROD) || name.equals(RetailKeys.TITLE)) {
+                    try(InputStream input=getContentResolver().openInputStream(uri)) {
+                        if(input==null) throw new IOException("无法打开文件");
+                        RetailKeys.install(RetailContent.system(this),name,input);
+                        runOnUiThread(()->{
+                            toolsOpen=false;
+                            desktop();
+                            lastOutcome=name.equals(RetailKeys.PROD)
+                                    ? "NCA 头密钥格式已检查，实际匹配性将在启动时验证"
+                                    : "已保存本机标题配置";
+                        });
+                    } catch(RetailKeys.Invalid invalid) {
+                        importFailure(invalid.getMessage()+"。未修改本机配置。");
                     } catch(IOException | SecurityException e) {
                         importFailure("无法保存本机运行资料，请检查所选文件");
                     }
@@ -741,41 +788,18 @@ public final class MainActivity extends Activity {
         });
     }
 
-    // Only the two explicitly selected filenames reach this path. Keep local
-    // configuration in private, non-backed-up storage. Never log its contents.
-    private void importLocalConfig(android.net.Uri uri,String name) throws IOException {
-        try(InputStream input=getContentResolver().openInputStream(uri)) {
-            if(input==null) throw new IOException("无法打开文件");
-            File keys=new File(RetailContent.system(this),"suyu/keys");
-            if(!keys.isDirectory() && !keys.mkdirs()) throw new IOException("无法创建运行资料目录");
-            writeAtomic(new File(keys,name),out->{
-                byte[] block=new byte[8192];
-                int size=0;
-                boolean assignment=false;
-                for(int n;(n=input.read(block))!=-1;) {
-                    size+=n;
-                    if(size>4*1024*1024) throw new IOException("文件过大");
-                    for(int i=0;i<n;i++) {
-                        if(block[i]==0) throw new IOException("文件格式错误");
-                        if(block[i]=='=') assignment=true;
-                    }
-                    out.write(block,0,n);
-                }
-                if(!assignment || size<32) throw new IOException("运行资料不完整");
-            });
-        }
-    }
-
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString("retailId",retailId);
+        state.putString("updateFor",updateFor);
         super.onSaveInstanceState(state);
     }
 
-    private void launchRetail(GameTitle game) {
+    private void launchRetail(GameTitle game,android.net.Uri update) {
         if(retailId!=null) return;
         retailId=game.id;
         Intent request=new Intent(this,RetailActivity.class).setData(game.source)
                 .putExtra("format",game.format).putExtra("title",game.title);
+        if(update!=null) request.putExtra("update",update.toString());
         try {
             startActivityForResult(request,RETAIL);
         } catch(android.content.ActivityNotFoundException | SecurityException error) {
@@ -821,7 +845,7 @@ public final class MainActivity extends Activity {
         menu.cancel();
         resetInput();
         toolsOpen=graphicsPreview=false;
-        if(game.source!=null) { launchRetail(game); return; }
+        if(game.source!=null) { launchRetail(game,null); return; }
         mediaPreview=true;
         lastOutcome="";
         playing=game;

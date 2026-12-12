@@ -20,11 +20,11 @@ final class RetailContent implements Closeable {
     interface Progress { void update(int percent) throws IOException; }
     final String path;
     private final AssetFileDescriptor descriptor;
-    private final File link;
+    private final File cleanup;
 
-    private RetailContent(AssetFileDescriptor descriptor, File link, File source) {
+    private RetailContent(AssetFileDescriptor descriptor, File cleanup, File source) {
         this.descriptor=descriptor;
-        this.link=link;
+        this.cleanup=cleanup;
         path=source.getAbsolutePath();
     }
 
@@ -42,19 +42,11 @@ final class RetailContent implements Closeable {
     // Some providers return an offset into another file or a pipe. The full
     // core must never see bytes outside the selected document. Cache only the
     // specified stream and only reuse a file with stable, matching metadata.
-    private static File copy(Context context,Uri uri,String ext,AssetFileDescriptor asset,Progress progress)
+    private static File copy(File dir,Uri uri,String ext,AssetFileDescriptor asset,Progress progress)
             throws IOException,ErrnoException {
-        File dir=folder(context);
         StructStat stat=Os.fstat(asset.getFileDescriptor());
         long size=asset.getLength();
         boolean regular=OsConstants.S_ISREG(stat.st_mode);
-        if(size<0 || size>HorizonPackage.MAX_EXEFS) {
-            if(!"aarch64".equals(Os.uname().machine)) throw new IOException("完整游戏需要 ARM64 安卓设备");
-            if(!new File(system(context),"suyu/keys/prod.keys").isFile())
-                throw new IOException("缺少本机运行资料，尚未缓存游戏");
-            String error=driverBlocker();
-            if(error!=null) throw new IOException(error);
-        }
         String id=RuntimeCore.imageId(uri.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
         File cache=new File(dir,id+"-"+stat.st_ino+"-"+stat.st_mtime+"-"+asset.getStartOffset()+"-"+size+ext);
         boolean reuse=regular && size>0 && stat.st_ino!=0 && stat.st_mtime>0;
@@ -130,6 +122,36 @@ final class RetailContent implements Closeable {
         if (uri==null || !"content".equals(uri.getScheme()) ||
             !("NSP".equals(format) || "XCI".equals(format)))
             throw new IOException("游戏来源无效，请重新导入");
+        // Both direct and staged full packages use the same headless ARM64
+        // core. Check its prerequisites before allocating any game cache.
+        if(!java.util.Arrays.asList(android.os.Build.SUPPORTED_64_BIT_ABIS).contains("arm64-v8a"))
+            throw new IOException("完整游戏需要 ARM64 安卓设备");
+        String gpu=driverBlocker();
+        try {
+            RetailKeys.prepare(system(context));
+            RetailFirmware.recover(system(context));
+        } catch(RetailKeys.Invalid e) {
+            throw new IOException(gpu==null ? e.getMessage() : e.getMessage()+" · "+gpu,e);
+        } catch(IOException | SecurityException e) {
+            throw new IOException("无法读取或更新本机运行资料",e);
+        }
+        if(gpu!=null) throw new IOException(gpu);
+        return openDocument(context,uri,format,folder(context),false,progress);
+    }
+
+    static RetailContent openUpdate(Context context,Intent intent,Progress progress) throws IOException {
+        String value=intent.getStringExtra("update");
+        if(value==null) return null;
+        Uri uri=Uri.parse(value);
+        if(!"content".equals(uri.getScheme()) || uri.equals(intent.getData()))
+            throw new IOException("请选择与游戏匹配的 NSP 更新包");
+        // Opening an update must never evict or retarget the active base NSP.
+        File dir=new File(context.getCacheDir(),"game-update");
+        return openDocument(context,uri,"NSP",dir,true,progress);
+    }
+
+    private static RetailContent openDocument(Context context,Uri uri,String format,File folder,
+                                              boolean temporary,Progress progress) throws IOException {
         AssetFileDescriptor asset;
         try {
             asset=context.getContentResolver().openAssetFileDescriptor(uri,"r");
@@ -138,10 +160,10 @@ final class RetailContent implements Closeable {
         }
         if (asset==null) throw new IOException("无法打开游戏文件");
         ParcelFileDescriptor fd=asset.getParcelFileDescriptor();
-        File folder=folder(context);
         String ext="."+format.toLowerCase(Locale.ROOT);
         File link=new File(folder,"current"+ext);
         boolean linked=false,opened=false;
+        File cleanup=null;
         try {
             if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("无法建立游戏读取目录");
             StructStat stat=Os.fstat(fd.getFileDescriptor());
@@ -163,7 +185,8 @@ final class RetailContent implements Closeable {
                     linked=false;
                 }
             }
-            File source=linked?link:copy(context,uri,ext,asset,progress);
+            File source=linked?link:copy(folder,uri,ext,asset,progress);
+            if(linked || temporary) cleanup=source;
             try (RandomAccessFile check=new RandomAccessFile(source,"r")) {
                 if(size>=0 && check.length()!=size) throw new IOException("游戏文件长度发生变化");
                 check.seek(check.length()-1);
@@ -171,22 +194,26 @@ final class RetailContent implements Closeable {
                 check.seek(0);
                 byte[] prefix=new byte["XCI".equals(format)?260:16];
                 check.readFully(prefix);
-                if(!validPrefix(prefix,ext)) throw new IOException("原游戏包已变化或损坏");
+                if(!validPrefix(prefix,ext))
+                    throw new IOException(temporary ? "请选择 NSP 格式的更新包" : "原游戏包已变化或损坏");
             }
             opened=true;
-            return new RetailContent(asset,linked?link:null,source);
+            return new RetailContent(asset,cleanup,source);
         } catch (ErrnoException | SecurityException e) {
             throw new IOException("系统未允许直接读取，请从本机存储选择文件",e);
         } finally {
             if (!opened) {
-                try { if (linked) java.nio.file.Files.deleteIfExists(link.toPath()); }
+                try {
+                    if(cleanup!=null) java.nio.file.Files.deleteIfExists(cleanup.toPath());
+                    else if(linked) java.nio.file.Files.deleteIfExists(link.toPath());
+                }
                 finally { asset.close(); }
             }
         }
     }
 
     @Override public void close() throws IOException {
-        try { if(link!=null) java.nio.file.Files.deleteIfExists(link.toPath()); }
+        try { if(cleanup!=null) java.nio.file.Files.deleteIfExists(cleanup.toPath()); }
         finally { descriptor.close(); }
     }
 }

@@ -194,7 +194,7 @@ final class HorizonHome extends LinearLayout {
         int id=ids.get(current);
         if (id<=-2) {
             GameTitle game=games.get(-2-id);
-            detail.setText(game.format+(game.source!=null?"   /   原文件   ·   长按移除":game.builtIn?"   /   内置自制游戏":"   /   本机自制程序"));
+            detail.setText(game.format+(game.source!=null?"   /   原文件   ·   长按更新或移除":game.builtIn?"   /   内置自制游戏":"   /   本机自制程序"));
         } else detail.setText(id==-1?"hbl.nsp   /   hbmenu 3.6.1":"由原版 hbmenu 启动");
         for(int i=0;i<tiles.size();i++) {
             ImageView v=tiles.get(i);

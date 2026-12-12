@@ -192,18 +192,20 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         Surface target=surface;
         new Thread(()->{
             String error;
-            try(RetailContent file=RetailContent.open(this,getIntent(),percent->{
-                if(stopping) throw new IOException("已取消读取游戏");
-                if(percent!=-1) main.post(()->{
-                    if(!stopping && !finished) status.setText(percent<0?"正在缓存原文件…":"正在缓存原文件   "+percent+"%");
-                });
-            })) {
+            try(RetailContent file=RetailContent.open(this,getIntent(),n->cacheProgress("原文件",n));
+                RetailContent update=stopping ? null :
+                    RetailContent.openUpdate(this,getIntent(),n->cacheProgress("更新包",n))) {
+                // Only this dedicated process sees the explicit update. The
+                // core verifies the base and update before it boots the pair.
+                if(update!=null) android.system.Os.setenv("SUYU_LIBRETRO_UPDATE_PATH",update.path,true);
                 main.post(()->{
                     if(!stopping && !finished) status.setText("正在启动游戏…");
                 });
                 String system=directory(RetailContent.system(this));
                 String save=directory(new File(getFilesDir(),"switch/save"));
                 error=stopping ? null : runCore(file.path,system,save,target);
+            } catch(android.system.ErrnoException e) {
+                error="无法配置游戏更新包";
             } catch(IOException | SecurityException e) {
                 error=e.getMessage()==null ? "无法读取游戏文件" : e.getMessage();
             } catch(RuntimeException | LinkageError e) {
@@ -218,6 +220,14 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
                 else report(receivedFrame ? "游戏已结束" : "游戏已结束，未显示画面",receivedFrame);
             });
         },"HNR-Game").start();
+    }
+
+    private void cacheProgress(String name,int percent) throws IOException {
+        if(stopping) throw new IOException("已取消读取游戏");
+        if(percent!=-1) main.post(()->{
+            if(!stopping && !finished)
+                status.setText("正在缓存"+name+(percent<0?"…":"   "+percent+"%"));
+        });
     }
 
     private String directory(File dir) throws IOException {

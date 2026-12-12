@@ -5,7 +5,6 @@
 
 namespace hnr {
 namespace {
-constexpr VkFormat kColorFormat = VK_FORMAT_R8G8B8A8_UNORM;
 
 VkClearValue color(uint32_t argb) {
     VkClearValue value{};
@@ -18,6 +17,8 @@ VkClearValue color(uint32_t argb) {
 
 class VulkanDraw {
 public:
+    explicit VulkanDraw(bool headless_bgra)
+        : format(headless_bgra ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM) {}
     ~VulkanDraw() {
         if (device) {
             if (submitted) vkDeviceWaitIdle(device);
@@ -42,6 +43,7 @@ public:
     }
 
 private:
+    const VkFormat format;
     VkInstance instance{};
     VkPhysicalDevice physical{};
     VkDevice device{};
@@ -63,7 +65,7 @@ private:
         VkApplicationInfo app{};
         app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         app.pApplicationName = "Horizon Native Runtime";
-        app.apiVersion = VK_API_VERSION_1_0;
+        app.apiVersion = format == VK_FORMAT_B8G8R8A8_UNORM ? VK_API_VERSION_1_1 : VK_API_VERSION_1_0;
         VkInstanceCreateInfo ic{};
         ic.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
         ic.pApplicationInfo = &app;
@@ -73,9 +75,12 @@ private:
         if (vkEnumeratePhysicalDevices(instance, &count, nullptr) != VK_SUCCESS || count == 0) return false;
         std::vector<VkPhysicalDevice> devices(count);
         if (vkEnumeratePhysicalDevices(instance, &count, devices.data()) != VK_SUCCESS) return false;
+        if (!count) return false;
+        // The retail core uses GPU 0 for its BGRA8 readback.
+        if (format == VK_FORMAT_B8G8R8A8_UNORM) devices.resize(1);
         for (const auto candidate : devices) {
             VkFormatProperties props{};
-            vkGetPhysicalDeviceFormatProperties(candidate, kColorFormat, &props);
+            vkGetPhysicalDeviceFormatProperties(candidate, format, &props);
             if ((props.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) == 0) continue;
             uint32_t queues = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(candidate, &queues, nullptr);
@@ -135,7 +140,7 @@ private:
         VkImageCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         info.imageType = VK_IMAGE_TYPE_2D;
-        info.format = kColorFormat;
+        info.format = format;
         info.extent = {frame.width, frame.height, 1};
         info.mipLevels = 1;
         info.arrayLayers = 1;
@@ -154,7 +159,7 @@ private:
         v.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
         v.image = image;
         v.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        v.format = kColorFormat;
+        v.format = format;
         v.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         return vkCreateImageView(device, &v, nullptr, &view) == VK_SUCCESS;
     }
@@ -175,7 +180,7 @@ private:
 
     bool create_pass(const GraphicsFrame& frame) {
         VkAttachmentDescription attachment{};
-        attachment.format = kColorFormat;
+        attachment.format = format;
         attachment.samples = VK_SAMPLE_COUNT_1_BIT;
         attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -295,9 +300,10 @@ private:
             }
         }
         const auto* bytes = static_cast<const uint8_t*>(mapped);
+        const unsigned red = format == VK_FORMAT_B8G8R8A8_UNORM ? 2 : 0;
         for (size_t i = 0; i < pixels; ++i, bytes += 4) {
-            result[i] = (uint32_t(bytes[3]) << 24) | (uint32_t(bytes[0]) << 16) |
-                        (uint32_t(bytes[1]) << 8) | uint32_t(bytes[2]);
+            result[i] = (uint32_t(bytes[3]) << 24) | (uint32_t(bytes[red]) << 16) |
+                        (uint32_t(bytes[1]) << 8) | uint32_t(bytes[2 - red]);
         }
         vkUnmapMemory(device, buffer_memory);
         return true;
@@ -305,8 +311,8 @@ private:
 };
 }
 
-bool render_vulkan(const GraphicsFrame& frame, std::vector<uint32_t>& argb) {
-    VulkanDraw draw;
+bool render_vulkan(const GraphicsFrame& frame, std::vector<uint32_t>& argb, bool headless_bgra) {
+    VulkanDraw draw(headless_bgra);
     return draw.run(frame, argb);
 }
 }
