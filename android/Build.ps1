@@ -70,8 +70,8 @@ $manifest = [xml](Get-Content (Join-Path $PSScriptRoot 'AndroidManifest.xml') -R
 $manifest.DocumentElement.SetAttribute('package', 'org.hnr.experimental')
 if ($Compatibility) {
     $androidNs = 'http://schemas.android.com/apk/res/android'
-    $manifest.DocumentElement.SetAttribute('versionCode', $androidNs, '18')
-    $manifest.DocumentElement.SetAttribute('versionName', $androidNs, '0.17-homebrew-compat')
+    $manifest.DocumentElement.SetAttribute('versionCode', $androidNs, '19')
+    $manifest.DocumentElement.SetAttribute('versionName', $androidNs, '0.18-homebrew-compat')
     $manifest.SelectSingleNode('/manifest/application/activity').SetAttribute('screenOrientation', $androidNs, 'sensorLandscape')
 }
 $manifest.Save("$build/AndroidManifest.xml")

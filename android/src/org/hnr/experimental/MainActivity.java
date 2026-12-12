@@ -50,6 +50,7 @@ public final class MainActivity extends Activity {
     private LinearLayout libraryPage, sessionPage, toolsColumn;
     private TextView libraryStatus, sessionTitle;
     private HbMenuView menu;
+    private byte[] originalMenu;
     private boolean inSession, toolsOpen;
     private String lastOutcome = "";
     private int hatDirection;
@@ -134,7 +135,7 @@ public final class MainActivity extends Activity {
         log.setTextIsSelectable(true);
         column.addView(log);
         try {
-            if (Arrays.asList(getAssets().list("")).contains("hnr-hbmenu.nro")) buildLibrary();
+            if (Arrays.asList(getAssets().list("")).contains("hbmenu.nro")) buildLibrary();
         } catch (IOException error) { throw new IllegalStateException("无法读取安装包资源", error); }
         submit(this::restore);
     }
@@ -171,11 +172,11 @@ public final class MainActivity extends Activity {
         libraryPage.addView(libraryStatus);
         LinearLayout bar = new LinearLayout(this);
         libraryPage.addView(bar);
-        menuButton(bar,"◀",v -> menu.action(1,-1));
-        menuButton(bar,"▶",v -> menu.action(2,-1));
-        menuButton(bar,"启动",v -> menu.action(16,-1));
+        menuButton(bar,"◀",v -> menu.action(1));
+        menuButton(bar,"▶",v -> menu.action(2));
+        menuButton(bar,"启动",v -> menu.action(16));
         menuButton(bar,"导入 NRO",v -> { if (!operationInProgress) pickDocument(); });
-        menuButton(bar,"工具",v -> { if (!operationInProgress) { toolsOpen=true; showPage(toolsPage); } });
+        menuButton(bar,"工具",v -> { if (!operationInProgress) { menu.cancel(); toolsOpen=true; showPage(toolsPage); } });
         sessionPage = new LinearLayout(this);
         sessionPage.setOrientation(LinearLayout.VERTICAL);
         sessionPage.setFocusableInTouchMode(true);
@@ -247,11 +248,10 @@ public final class MainActivity extends Activity {
     private void refreshLibrary() {
         List<String> titles=new ArrayList<>();
         for (int i=0;i<labels.getCount();i++) titles.add(labels.getItem(i));
-        int index=selection.getSelectedItemPosition();
-        if (index<0) index=0;
+        int index=-1;
         String preferred=getSharedPreferences("menu",MODE_PRIVATE).getString("focus","");
         for(int i=0;i<choices.size();i++) if(choices.get(i).id.equals(preferred)) { index=i; break; }
-        menu.catalogue(titles,choices,index);
+        menu.catalogue(titles,choices,index,originalMenu);
         libraryStatus.setText(lastOutcome.isEmpty() ? "点选程序卡片，再点启动" : lastOutcome);
     }
 
@@ -349,7 +349,11 @@ public final class MainActivity extends Activity {
         return new File(directory, filename);
     }
 
-    private void register(CatalogProgram program) {
+    private void register(CatalogProgram program) throws IOException {
+        if (menu != null && HbMenuView.ORIGINAL.equals(program.id)) {
+            originalMenu = program.menuImage();
+            return;
+        }
         programs.put(program.id, program);
         totalImageBytes += program.imageSize();
         String label = sampleLabels.getOrDefault(program.id,
@@ -426,7 +430,14 @@ public final class MainActivity extends Activity {
                     if (c!=null && c.moveToFirst() && !c.isNull(0)) getSharedPreferences("titles",MODE_PRIVATE)
                         .edit().putString(item.id,c.getString(0)).apply();
                 }
-                install(item);
+                if (menu != null && HbMenuView.ORIGINAL.equals(item.id)) {
+                    originalMenu = item.menuImage();
+                    runOnUiThread(() -> {
+                        toolsOpen = false;
+                        lastOutcome = "已载入原版 hbmenu 3.6.1";
+                        showPage(libraryPage);
+                    });
+                } else install(item);
             }
         });
     }
@@ -532,7 +543,7 @@ public final class MainActivity extends Activity {
             int mask=key==KeyEvent.KEYCODE_DPAD_LEFT?LEFT:key==KeyEvent.KEYCODE_DPAD_RIGHT?RIGHT:
                 key==KeyEvent.KEYCODE_BUTTON_A || key==KeyEvent.KEYCODE_ENTER || key==KeyEvent.KEYCODE_DPAD_CENTER?16:0;
             if (mask!=0) {
-                if (event.getAction()==KeyEvent.ACTION_DOWN && (mask!=16 || event.getRepeatCount()==0)) menu.action(mask,-1);
+                if (event.getAction()==KeyEvent.ACTION_DOWN && (mask!=16 || event.getRepeatCount()==0)) menu.action(mask);
                 return true;
             }
         }
@@ -554,7 +565,7 @@ public final class MainActivity extends Activity {
             float axis=event.getAxisValue(MotionEvent.AXIS_HAT_X);
             if (Math.abs(axis)<0.5f) axis=event.getAxisValue(MotionEvent.AXIS_X);
             int dir=axis<-.5f?LEFT:axis>.5f?RIGHT:0;
-            if (dir!=hatDirection && dir!=0) menu.action(dir,-1);
+            if (dir!=hatDirection && dir!=0) menu.action(dir);
             hatDirection=dir;
             return true;
         }

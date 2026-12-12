@@ -85,6 +85,7 @@ struct Request {
     Buffer output;
     Buffer path;
     Buffer second_path;
+    Buffer additional[2];
     bool domain_close = false;
     uint32_t object = 0;
     uint32_t command = 0;
@@ -93,7 +94,7 @@ struct Request {
     size_t payload_size = 0;
 };
 
-bool parse(const uint8_t* page, size_t size, Request& request, bool fs_domain = false) {
+bool parse(const uint8_t* page, size_t size, Request& request, bool fs_domain = false, bool system = false) {
     if (!page || size < 0x40) return false;
     const auto type_word = read32(page, 0);
     request.type = type_word & 0xffff;
@@ -102,15 +103,15 @@ bool parse(const uint8_t* page, size_t size, Request& request, bool fs_domain = 
     const unsigned input_count = (type_word >> 20) & 15;
     const unsigned output_count = (type_word >> 24) & 15;
     const unsigned static_count = (type_word >> 16) & 15;
-    if ((type_word & 0xf0000000) != 0 || input_count > 1 || output_count > 1 || static_count > (fs_domain ? 2u : 1u) ||
+    if ((type_word & 0xf0000000) != 0 || input_count > 1 || output_count > (system ? 3u : 1u) || static_count > (fs_domain ? 2u : 1u) ||
         (request.type == kControl && type_word != kControl)) return false;
     const uint32_t header = read32(page, 4);
     const unsigned receive_mode = (header >> 10) & 15;
     if ((header & ~(kSpecialHeader | 0x3fffu)) != 0 || (receive_mode != 0 && receive_mode != 3)) return false;
     request.auto_input = static_count == 1 && input_count == 1;
     request.auto_output = receive_mode == 3;
-    if ((static_count && !request.auto_input && !fs_domain) ||
-        (request.auto_output && output_count != 1)) return false;
+    if (!system && ((static_count && !request.auto_input && !fs_domain) ||
+        (request.auto_output && output_count != 1))) return false;
     const size_t words = header & 0x3ff;
     size_t data_offset = 8;
     if (header & kSpecialHeader) {
@@ -145,14 +146,21 @@ bool parse(const uint8_t* page, size_t size, Request& request, bool fs_domain = 
         if (!parse_buffer(page, data_offset, request.input, fs_domain)) return false;
         data_offset += 12;
     }
-    if (output_count) {
-        if (!parse_buffer(page, data_offset, request.output, fs_domain)) return false;
+    for (unsigned i = 0; i < output_count; ++i) {
+        auto& buffer = i == 0 ? request.output : request.additional[i-1];
+        if (data_offset + 12 > size || !parse_buffer(page, data_offset, buffer, fs_domain)) return false;
         data_offset += 12;
     }
     const size_t data_end = data_offset + words * 4;
     size_t cmif = (data_offset + 15) & ~size_t(15);
     if (data_end > size || data_end < cmif + 16) return false;
-    if (request.auto_output && (size - data_end < 8 || read64(page, data_end) != 0)) return false;
+    if (request.auto_output) {
+        if (size - data_end < 8) return false;
+        const auto descriptor = read64(page, data_end);
+        if (system && !output_count) {
+            request.output = {descriptor & 0xffffffffffffull, descriptor >> 48};
+        } else if (descriptor) return false;
+    }
     size_t cmif_end = data_end;
     if (fs_domain && request.type == kRequest) {
         const auto descriptor = read32(page, cmif);
@@ -316,6 +324,7 @@ uint32_t IpcSession::poll_events(const uint64_t* handles, size_t count, IpcPort&
     index = UINT64_MAX;
     for (size_t i = 0; i < count; ++i) {
         const auto* entry = lookup(handles[i]);
+        if (entry && entry->endpoint == Endpoint::applet_event && count == 1) return kWaitTimedOut;
         if (!entry || entry->endpoint != Endpoint::audio_event) return kInvalidHandle;
     }
     const uint64_t played = port.audio_played_frames();
@@ -545,7 +554,8 @@ uint32_t IpcSession::send_fs(Entry& entry, uint8_t* page, size_t size, IpcPort& 
             const uint32_t option = read32(arguments, 0);
             const auto offset = read64(arguments, 8);
             const auto length = read64(arguments, 16);
-            if (offset > kFsFileLimit || length > kFsFileLimit || (!reading && length > kFsFileLimit - offset) ||
+            const size_t limit = menu_ && reading ? 16 * 1024 * 1024 : kFsFileLimit;
+            if (offset > limit || length > limit || (!reading && length > kFsFileLimit - offset) ||
                 option > (reading ? 0u : 1u)) return send(fs_result(6001));
             if (reading) {
                 if ((object.mode & 1u) == 0) return send(fs_result(6202));
@@ -742,6 +752,126 @@ uint32_t IpcSession::send_vi(Entry& entry, uint8_t* page, size_t size, IpcPort& 
     return send(0);
 }
 
+uint8_t* IpcSession::shared_region(uint64_t handle, uint64_t size) {
+    auto* entry = lookup(handle);
+    if (!menu_ || !entry) return nullptr;
+    if (entry->endpoint == Endpoint::hid_memory && size == menu_->hid.size()) return menu_->hid.data();
+    if (entry->endpoint == Endpoint::font_memory && size == menu_->fonts.size()) return menu_->fonts.data();
+    return nullptr;
+}
+
+void MenuSession::input(uint64_t buttons) {
+    // libnx HidSharedMemory.npad.entries[0], FullKey, 17-slot atomic LIFO.
+    auto* npad = hid.data() + 0x9a00;
+    write32(npad, 0, 1);
+    auto* lifo = npad + 0x28;
+    const auto tail = ++sample % 17;
+    auto* slot = lifo + 32 + tail * 48;
+    write64(slot, 0, sample);
+    write64(slot, 8, sample);
+    write64(slot, 16, buttons);
+    write32(slot, 40, 1);
+    write64(lifo, 8, 17);
+    write64(lifo, 16, tail);
+    write64(lifo, 24, std::min<uint64_t>(sample, 17));
+}
+
+uint32_t IpcSession::send_menu(Entry& entry, uint8_t* page, size_t size, IpcPort& port) {
+    Request r;
+    const auto ep = entry.endpoint;
+    const bool domain = ep == Endpoint::applet && entry.initialized;
+    last_request_ = "service " + std::to_string(static_cast<int>(ep));
+    if (!parse(page, size, r, domain, true)) return kInvalidUserBuffer;
+    last_request_ += " object " + std::to_string(r.object) + " command " + std::to_string(r.command);
+    const auto cmd = r.command;
+    if (r.type == kClose) {
+        entry.disconnected = true;
+        std::fill_n(page, size, uint8_t{0});
+        return 0;
+    }
+    if (r.type == kControl) {
+        if (cmd == 0 && ep == Endpoint::applet && !domain) {
+            entry.initialized = true;
+            reply(page, size, 0, 0, 1, 4);
+        } else if (cmd == 3) reply(page, size, 0, 0, 0x400, 2);
+        else reply(page, size, kNotImplemented);
+        return 0;
+    }
+    auto send = [&](uint32_t result, uint64_t value=0, unsigned bytes=0, uint32_t child=0) {
+        if (domain) domain_reply(page, size, result, value, bytes, child);
+        else reply(page, size, result, 0, value, bytes);
+        return 0u;
+    };
+    auto handle = [&](Endpoint endpoint, ReplyHandle kind) {
+        uint64_t h = 0;
+        auto result = open(endpoint, h);
+        if (domain) {
+            domain_reply(page, size, result);
+            if (!result) {
+                write32(page, 4, kSpecialHeader | 12);
+                write32(page, 8, 2);
+                write32(page, 12, h);
+            }
+        } else reply(page, size, result, h, 0, 0, 0, kind);
+        return 0u;
+    };
+    if (domain) {
+        if (r.domain_close) return send(0);
+        if (r.object == 1 && cmd == 300 && r.copy_process && r.send_pid) return send(0,0,0,2);
+        if (r.object == 2 && (cmd <= 4 || cmd == 11 || cmd == 20 || cmd == 1000))
+            return send(0,0,0,10+cmd);
+        if (r.object == 10) {
+            if (cmd == 0) return handle(Endpoint::applet_event, ReplyHandle::copy);
+            if (cmd == 1) return send(0x680);
+            if (cmd == 5 || cmd == 6 || cmd == 9) return send(0, cmd == 9, 4);
+        }
+        if (r.object == 11 && (cmd == 1 || cmd == 2 || (cmd >= 10 && cmd <= 12))) return send(0);
+        if (r.object == 12 && cmd == 1) return send(0,0,8);
+    }
+    if (ep == Endpoint::hid && r.send_pid) {
+        if (cmd == 0) return handle(Endpoint::hid_resource, ReplyHandle::move);
+        if (cmd == 103) {
+            menu_->activated = true;
+            menu_->input(0);
+            return send(0);
+        }
+        if (cmd == 102 && r.path.size && r.path.size <= 40 && port.read(r.path.address,r.path.size)) return send(0);
+        if (cmd == 11 || cmd == 100 || cmd == 128) return send(0);
+    }
+    if (ep == Endpoint::hid_resource && cmd == 0) return handle(Endpoint::hid_memory, ReplyHandle::copy);
+    if (ep == Endpoint::settings && cmd == 23) return send(0,0,4);
+    if (ep == Endpoint::set) {
+        if (cmd == 0) return send(0,kLanguage,8);
+        if (cmd == 3 || cmd == 6) return send(0,2,4);
+        if ((cmd == 1 || cmd == 5) && r.output.size >= 16) {
+            auto* out = port.write(r.output.address,16);
+            if (!out) return kInvalidUserBuffer;
+            write64(out,0,0x616a);
+            write64(out,8,kLanguage);
+            return send(0,2,4);
+        }
+    }
+    if (ep == Endpoint::pl) {
+        if (cmd == 4) return handle(Endpoint::font_memory, ReplyHandle::copy);
+        if (cmd == 1) return send(0,1,4);
+        if (cmd == 5 && menu_->font_size) {
+            for (unsigned i=0;i<3;++i) {
+                const auto& b = i == 0 ? r.output : r.additional[i-1];
+                if (b.size < 8) return kInvalidUserBuffer;
+                auto* p = port.write(b.address,8);
+                if (!p) return kInvalidUserBuffer;
+                if (menu_->keys_size) {
+                    write32(p,0,i == 0 ? 5 : i == 1 ? MenuSession::keys_offset : menu_->keys_size);
+                    p += 4;
+                }
+                write32(p,0,i == 2 ? menu_->font_size : 0);
+            }
+            return send(0,menu_->keys_size ? 0x200000001ull : 0x100000001ull,8);
+        }
+    }
+    return send(kNotImplemented);
+}
+
 uint32_t IpcSession::send(uint64_t handle, uint8_t* page, size_t size, IpcPort& port) {
     auto* entry = lookup(handle);
     if (!entry) {
@@ -753,6 +883,8 @@ uint32_t IpcSession::send(uint64_t handle, uint8_t* page, size_t size, IpcPort& 
         }
         return kInvalidHandle;
     }
+    if (menu_ && (entry->endpoint >= Endpoint::applet || entry->endpoint == Endpoint::set))
+        return send_menu(*entry, page, size, port);
     if (entry->endpoint == Endpoint::audio_event) return kInvalidHandle;
     if (entry->disconnected) return kernel_result(123);
     if (entry->endpoint == Endpoint::vi_root || entry->endpoint == Endpoint::vi_app ||
@@ -792,7 +924,11 @@ uint32_t IpcSession::send(uint64_t handle, uint8_t* page, size_t size, IpcPort& 
         }
         uint32_t result = kernel_result(125);
         if (entry->initialized) {
-            if (name == kSetName) result = open(Endpoint::set, out_handle);
+            if (menu_ && name == 0x454174656c707061) result = open(Endpoint::applet, out_handle);
+            else if (menu_ && name == 0x646968) result = open(Endpoint::hid, out_handle);
+            else if (menu_ && name == 0x7379733a746573) result = open(Endpoint::settings, out_handle);
+            else if (menu_ && name == 0x753a6c70) result = open(Endpoint::pl, out_handle);
+            else if (name == kSetName) result = open(Endpoint::set, out_handle);
             else if (name == kAudoutName) result = open(Endpoint::audio_manager, out_handle);
             else if (name == 0x753a6976) result = open(Endpoint::vi_root, out_handle); // vi:u
             else if (name == kFsName) result = open(Endpoint::fs, out_handle);

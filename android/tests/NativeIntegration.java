@@ -198,20 +198,38 @@ public final class NativeIntegration extends Instrumentation {
 
     private String checkUpstream() throws Exception {
         if (!java.util.Arrays.asList(getContext().getAssets().list("")).contains("hbmenu.nro")) return "";
-        CatalogProgram program;
-        try (InputStream nro = getContext().getAssets().open("hbmenu.nro")) {
-            program = CatalogProgram.load(nro);
+        byte[] original, bundled, maze, journal;
+        try (InputStream in = getContext().getAssets().open("hbmenu.nro")) {
+            original = RuntimeCore.readImage(in);
         }
-        File volume = new File(getTargetContext().getCacheDir(), "upstream-probe");
-        try {
-            NativeRuntime.Result result = program.runImported(new AtomicBoolean(), null, volume);
-            if (!result.compatibilityMode) throw new AssertionError("Upstream NRO selected the wrong engine");
-            return "Upstream nx-hbmenu v3.6.1 compatibility exit " + result.code;
-        } catch (RuntimeCore.Fault fault) {
-            final String detail = fault.getMessage();
-            if (detail == null || !detail.contains("VI producer connected")) throw fault;
-            return "Upstream nx-hbmenu v3.6.1 compatibility stopped / " + detail;
+        try (InputStream in = getTargetContext().getAssets().open("hbmenu.nro")) {
+            bundled = RuntimeCore.readImage(in);
         }
+        if (!java.util.Arrays.equals(original,bundled)) throw new AssertionError("Bundled menu differs from upstream");
+        try (InputStream in = getTargetContext().getAssets().open("pocket-maze.nro")) {
+            maze = RuntimeCore.readImage(in);
+        }
+        try (InputStream in = getTargetContext().getAssets().open("display-journal.nro")) {
+            journal = RuntimeCore.readImage(in);
+        }
+        int[] frames = {0};
+        String next = HbMenuView.execute(getTargetContext(),original,new String[]{"PocketMaze.nro","DisplayJournal.nro"},
+            new byte[][]{maze,journal},(pixels,path,position,scroll) -> {
+                int step = frames[0]++;
+                String expected = step==0 ? "DisplayJournal.nro" : "PocketMaze.nro";
+                if (step>1 || position!=step || !path.equals("sdmc:/switch/"+expected))
+                    throw new AssertionError("HID navigation failed " + path + " / " + position);
+                int ink=0;
+                for (int y=25;y<75;y++) for(int x=30;x<180;x++) {
+                    int p = (y*1280+x)*4;
+                    if ((pixels.get(p)&255)<100 && (pixels.get(p+1)&255)<100) ink++;
+                }
+                if (pixels.remaining()!=1280*720*4 || ink<200) throw new AssertionError("Missing guest logo");
+                return step==0 ? 1<<14 : 1;
+            });
+        if (frames[0]!=2 || !"sdmc:/switch/PocketMaze.nro".equals(next))
+            throw new AssertionError("Guest NextLoadPath mismatch " + next);
+        return "PASS original hbmenu 3.6.1: 1280x720, Npad Right and A, NextLoadPath " + next;
     }
 
     private String checkStorage() throws Exception {

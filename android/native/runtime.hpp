@@ -21,12 +21,11 @@ struct SessionResult {
     std::string diagnostic;
 };
 
-// Optional host-owned, page-sized exchange used by the bundled menu guest.
-struct GuestExchange { uint8_t* bytes; size_t size; };
+struct MenuSession;
 
 const char* fault_name(Fault fault);
 Fault inspect_nro(const uint8_t* image, size_t size);
 Fault inspect_compat_nro(const uint8_t* image, size_t size);
 Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& result,
-              uint32_t buttons = 0, SessionPort* port = nullptr, GuestExchange* exchange = nullptr);
+              uint32_t buttons = 0, SessionPort* port = nullptr, MenuSession* menu = nullptr);
 }

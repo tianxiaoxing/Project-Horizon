@@ -41,7 +41,7 @@ constexpr size_t kTlsSize = 0x200;
 constexpr uint64_t kGuestConfig = kGuestTls + kGuestPage;
 constexpr uint64_t kGuestLoaderReturn = kGuestConfig + kGuestPage - 16;
 constexpr uint64_t kGuestStack = kGuestConfig + kGuestPage;
-constexpr size_t kStackSize = 0x4000;
+constexpr size_t kStackSize = 0x40000;
 constexpr uint64_t kGuestHeap = kGuestBase + 0x02000000;
 constexpr size_t kHeapUnit = 0x200000;
 constexpr size_t kHeapMax = 0x1000000;
@@ -133,7 +133,7 @@ public:
         return writable(address, count);
     }
 
-    void init_config(uint64_t syscall_hints) {
+    void init_config(uint64_t syscall_hints, bool menu) {
         struct Entry { ConfigKey key; uint64_t first; uint64_t second; };
         constexpr size_t entry_size = 24;
         constexpr size_t argv_offset = 6 * entry_size;
@@ -155,6 +155,20 @@ public:
             store_config(pos + 8, entry.first, 8);
             store_config(pos + 16, entry.second, 8);
             pos += entry_size;
+        }
+        if (menu) {
+            store_config(4 * entry_size + 8, 3, 8); // AppletType_OverlayApplet
+            store_config(5 * entry_size, 2, 4); // NextLoadPath
+            store_config(5 * entry_size + 8, MenuSession::next_load, 8);
+            store_config(5 * entry_size + 16, MenuSession::next_load + 1024, 8);
+            store_config(6 * entry_size, 0, 4);
+            store_config(6 * entry_size + 8, kGuestConfig + 208, 8);
+            store_config(6 * entry_size + 16, sizeof(kLoaderInfo), 8);
+            store_config(2 * entry_size + 16, kGuestConfig + 176, 8);
+            constexpr char path[] = "sdmc:/hbmenu.nro";
+            std::copy_n(path, sizeof(path), config_.begin() + 176);
+            std::copy_n(kLoaderInfo, sizeof(kLoaderInfo), config_.begin() + 208);
+            return;
         }
         std::copy_n(kGuestArgv, sizeof(kGuestArgv), config_.begin() + argv_offset);
         std::copy_n(kLoaderInfo, sizeof(kLoaderInfo), config_.begin() + info_offset);
@@ -348,7 +362,7 @@ private:
 #endif
     alignas(kGuestPage) std::array<uint8_t, kGuestPage> tls_{};
     alignas(kGuestPage) std::array<uint8_t, kGuestPage> config_{};
-    std::array<uint8_t, kStackSize> stack_{};
+    std::vector<uint8_t> stack_ = std::vector<uint8_t>(kStackSize);
 };
 class RuntimeIpcPort final : public IpcPort {
 public:
@@ -742,7 +756,7 @@ Fault wait_synchronization(const GuestMemory& memory, IpcSession& ipc, RuntimeIp
 void get_info(const GuestMemory& memory, Registers& regs) {
     const auto type = regs[1];
     regs[1] = 0;
-    if (regs[2] != kCurrentProcess) {
+    if (regs[2] != kCurrentProcess && !(type == 11 && regs[2] == 0)) {
         regs[0] = kernel_result(114);
         return;
     }
@@ -839,7 +853,7 @@ Fault inspect_compat_nro(const uint8_t* image, size_t size) {
 }
 
 Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& result,
-              uint32_t buttons, SessionPort* port, [[maybe_unused]] GuestExchange* exchange) {
+              uint32_t buttons, SessionPort* port, MenuSession* menu) {
     result = {};
     Layout layout;
     std::vector<Instruction> program;
@@ -851,9 +865,10 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
     auto fault = portable ? read_layout(image, size, layout, true) : prepare_nro(image, size, layout, program, fixups);
     if (fault != Fault::none) return fault;
     GuestMemory memory(image, layout, portable);
-    memory.init_config(syscall_hints());
+    memory.init_config(syscall_hints(), menu != nullptr);
     for (const auto& fixup : fixups) memory.apply(fixup);
-    IpcSession ipc(portable);
+    IpcSession ipc(portable, menu);
+    if (menu) ipc.mount_menu(image, size);
     RuntimeIpcPort ipc_port(memory, port);
     Cpu cpu;
     auto& registers = cpu.regs;
@@ -1034,17 +1049,16 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
                                    waiting_for_button = false;
                                    frames = 0;
                                    return Fault::none;
-                               }};
+                               }, menu, [&](uint64_t h, uint64_t n) { return ipc.shared_region(h, n); }};
         auto regions = memory.cpu_regions();
-        if (exchange) {
-            if (!exchange->bytes || !exchange->size || exchange->size % kGuestPage ||
-                    exchange->size > kMaxImage) return Fault::map;
-            const uint64_t address = kAliasStart;
-            regions.push_back({address, exchange->size, cpu_read | cpu_write, nullptr, exchange->bytes});
-            registers[2] = address;
-            execution.instruction_budget = 64000000;
+        if (menu) {
+            regions.push_back({MenuSession::surface, menu->framebuffer.size(), cpu_read | cpu_write,
+                               nullptr, menu->framebuffer.data()});
+            regions.push_back({MenuSession::next_load, menu->launch.size(), cpu_read | cpu_write,
+                               nullptr, menu->launch.data()});
         }
         fault = run_compat_cpu(regions, execution);
+        if (fault != Fault::none && menu) result.diagnostic += " / " + ipc.last_request();
         if (fault != Fault::none && ipc.connected_vi_producer()) result.diagnostic += " / VI producer connected";
         if (fault != Fault::none || exited) return fault;
         return finish();

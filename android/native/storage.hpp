@@ -31,6 +31,7 @@ public:
         uint64_t created = 0, modified = 0, accessed = 0;
     };
     struct DirectoryEntry { std::string name; bool directory; size_t size; };
+    void mount_menu(const uint8_t* image, size_t size, const std::map<std::string,std::vector<uint8_t>>& programs);
     static bool valid_path(std::string_view path);
 
     explicit Volume(uint64_t system_id = 0) : system_id_(system_id) {}

@@ -1,6 +1,6 @@
 # Horizon Native Runtime
 
-0.17 opens the bundled ARM64 HNR port of hbmenu and runs Pocket Maze offline. Build with `android/Build.ps1 -Compatibility`. See the [menu implementation](samples/hbmenu/README.md) and the [Android round-trip test](android/tests/HbMenu-RoundTrip.ps1).
+0.18 boots the unmodified Switchbrew nx-hbmenu 3.6.1 release as an ARM64 guest. The menu reads Npad input, draws its own frames and passes the selected NRO back through NextLoadPath. HNR restarts the original menu after the program exits. Build with `android/Build.ps1 -Compatibility`. See the [menu implementation](samples/hbmenu/README.md) and the [Android round-trip test](android/tests/HbMenu-RoundTrip.ps1).
 
 0.16 compatibility APK, Display Journal and private system saves: [build instructions, source mapping and runtime status](docs/ATMOSPHERE-INTEGRATION-0.16.md).
 

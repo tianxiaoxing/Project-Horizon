@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "compat_cpu.hpp"
+#include "menu_session.hpp"
+#include <map>
 #include <unicorn/unicorn.h>
 #include <unicorn/arm64.h>
 #include <new>
@@ -21,6 +23,31 @@ private:
     CpuExecution& exec_;
     Fault fault_ = Fault::none;
     size_t mapped_heap_ = 0;
+    std::map<uint64_t, size_t> shared_;
+    uint64_t library_call_ = 0;
+    uint64_t buttons_ = 0;
+    struct Context {
+        uc_context* ptr = nullptr;
+        Context() = default;
+        Context(const Context&) = delete;
+        ~Context() { if (ptr) uc_context_free(ptr); }
+    };
+    struct Worker {
+        Context context;
+        uint64_t condition = 0, mutex = 0, resume = 0;
+        bool signaled = false;
+    };
+    std::map<uint64_t,Worker> workers_;
+    Context caller_;
+    uint64_t active_worker_ = 0, caller_pc_ = 0, join_result_ = 0;
+    Fault schedule(uint64_t offset, uint64_t& pc, uint64_t x0, uint64_t x1);
+    Fault worker_return(uint64_t& pc);
+    Fault menu_call(uint64_t& pc);
+    int present_menu();
+    static void on_library(uc_engine* engine, uint64_t pc, uint32_t, void* data) {
+        static_cast<Cpu*>(data)->library_call_ = pc;
+        uc_emu_stop(engine);
+    }
     std::array<std::pair<unsigned, uint64_t>, 8> recent_{};
     size_t calls_ = 0;
     bool failed(uc_err code);
@@ -68,7 +95,25 @@ void Cpu::interrupt() {
             }
         }
         const unsigned svc = (code >> 5) & 0xffff;
-        const auto fault = exec_.service(svc);
+        Fault fault = Fault::none;
+        if (exec_.menu && (svc == 0x13 || svc == 0x14)) {
+            const auto address = regs[1], size = regs[2];
+            auto* bytes = exec_.shared_region(regs[0], size);
+            if (!bytes || address < 0x8000000 || address > 0x8000000000 - size || (address & 4095)) {
+                return stop(Fault::map);
+            }
+            if (svc == 0x13) {
+                if (regs[3] != 1 || failed(uc_mem_map_ptr(cpu_, address, size, UC_PROT_READ, bytes)))
+                    return stop(Fault::map);
+                shared_.emplace(address,size);
+            } else {
+                auto it = shared_.find(address);
+                if (it == shared_.end() || it->second != size || failed(uc_mem_unmap(cpu_,address,size)))
+                    return stop(Fault::map);
+                shared_.erase(it);
+            }
+            regs[0] = 0;
+        } else fault = exec_.service(svc);
         if (fault == Fault::none) recent_[calls_++ % recent_.size()] = {svc, regs[0]};
         if (fault != Fault::none || exec_.exited()) {
             if (fault != Fault::none) {
@@ -113,6 +158,157 @@ void Cpu::interrupt() {
     }
 }
 
+// Read the active entry for accessibility and focus restoration. Actual dispatch
+// uses only the loader NextLoadPath buffer after normal guest process exit.
+int Cpu::present_menu() {
+    uint8_t active = 0;
+    const uint64_t menus = exec_.entry - 0x80 + 0x246f18;
+    if (failed(uc_mem_read(cpu_, menus, &active, 1)) || active > 1) return -2;
+    struct List {
+        uint64_t first, last;
+        int32_t count, focus, scroll;
+    } list{};
+    if (failed(uc_mem_read(cpu_, menus + 8 + active * 0x428, &list, sizeof(list)))) return -2;
+    if (list.focus < 0 || list.focus >= list.count || list.count > 32) return -2;
+    auto node = list.first;
+    for (int i = 0; i < list.focus; ++i) {
+        if (failed(uc_mem_read(cpu_, node + 8, &node, 8))) return -2;
+    }
+    char path[256]{};
+    if (failed(uc_mem_read(cpu_, node + 20, path, sizeof(path)-1))) return -2;
+    return exec_.menu->present(path, list.focus, list.scroll);
+}
+
+// Cooperative C11 support for hbmenu's two idle workers. Run the original
+// entry routines until their condition wait, then resume them on signal/join.
+// Neither worker needs timer or network polling in an offline session.
+Fault Cpu::schedule(uint64_t offset, uint64_t& pc, uint64_t x0, uint64_t x1) {
+    const uint64_t base = exec_.entry - 0x80;
+    constexpr uint64_t success = 4; // newlib thrd_success
+    if (offset == 0x191460) { // cnd_signal
+        for (auto& item : workers_) {
+            if (item.second.condition == x0) item.second.signaled = true;
+        }
+        return failed(uc_reg_write(cpu_, UC_ARM64_REG_X0, &success)) ? Fault::instruction : Fault::none;
+    }
+    if (offset == 0x191520 || offset == 0x1914c0) { // cnd_wait / cnd_timedwait
+        auto it = workers_.find(active_worker_);
+        if (it == workers_.end() || it->second.condition) return Fault::syscall;
+        auto& worker = it->second;
+        worker.condition = x0;
+        worker.mutex = x1;
+        worker.resume = pc;
+        if (failed(uc_context_alloc(cpu_, &worker.context.ptr)) ||
+            failed(uc_context_save(cpu_,worker.context.ptr)) ||
+            failed(uc_reg_write(cpu_, UC_ARM64_REG_X0, &x1)) ||
+            failed(uc_reg_write(cpu_, UC_ARM64_REG_LR, &exec_.return_address))) return Fault::instruction;
+        pc = base + 0x191640; // guest mtx_unlock
+        return Fault::none;
+    }
+    if (active_worker_) return Fault::syscall;
+    if (!caller_.ptr && failed(uc_context_alloc(cpu_, &caller_.ptr))) return Fault::map;
+    caller_pc_ = pc;
+    if (failed(uc_context_save(cpu_,caller_.ptr))) return Fault::instruction;
+    if (offset == 0x1916a0) { // thrd_create
+        if (workers_.size() >= 2 || (x1 != base+0x9190 && x1 != base+0xb6f0)) return Fault::syscall;
+        active_worker_ = workers_.size()+1;
+        workers_.try_emplace(active_worker_);
+        uint64_t arg = 0, sp = exec_.stack - active_worker_ * 0x10000;
+        if (failed(uc_mem_write(cpu_, x0, &active_worker_, 8)) ||
+            failed(uc_reg_read(cpu_, UC_ARM64_REG_X2, &arg)) ||
+            failed(uc_reg_write(cpu_, UC_ARM64_REG_X0, &arg)) ||
+            failed(uc_reg_write(cpu_, UC_ARM64_REG_SP, &sp)) ||
+            failed(uc_reg_write(cpu_, UC_ARM64_REG_LR, &exec_.return_address))) return Fault::instruction;
+        pc = x1;
+    } else { // thrd_join
+        auto it = workers_.find(x0);
+        if (it == workers_.end() || !it->second.signaled) return Fault::syscall;
+        auto& worker = it->second;
+        active_worker_ = x0;
+        join_result_ = x1;
+        if (failed(uc_context_restore(cpu_,worker.context.ptr)) ||
+            failed(uc_reg_write(cpu_, UC_ARM64_REG_X0, &worker.mutex)) ||
+            failed(uc_reg_write(cpu_, UC_ARM64_REG_LR, &worker.resume))) return Fault::instruction;
+        pc = base + 0x1915e0; // guest mtx_lock before resuming the waiter
+    }
+    return Fault::none;
+}
+
+Fault Cpu::worker_return(uint64_t& pc) {
+    auto it = workers_.find(active_worker_);
+    if (it == workers_.end() || !it->second.condition) return Fault::syscall;
+    if (it->second.signaled) {
+        uint32_t result = 0;
+        if (failed(uc_reg_read(cpu_,UC_ARM64_REG_W0,&result)) ||
+            (join_result_ && failed(uc_mem_write(cpu_,join_result_,&result,4)))) return Fault::guest_memory;
+        workers_.erase(it);
+    }
+    active_worker_ = 0;
+    pc = caller_pc_;
+    constexpr uint64_t success = 4;
+    if (failed(uc_context_restore(cpu_,caller_.ptr)) ||
+        failed(uc_reg_write(cpu_,UC_ARM64_REG_X0,&success))) return Fault::instruction;
+    return Fault::none;
+}
+
+// Host implementations of the offline worker and graphics backends in the
+// pinned 3.6.1 build. The guest owns the UI, filesystem scan and next-load ABI.
+Fault Cpu::menu_call(uint64_t& pc) {
+    auto& menu = *exec_.menu;
+    const uint64_t offset = library_call_ - (exec_.entry - 0x80);
+    library_call_ = 0;
+    uint64_t x0 = 0, x1 = 0;
+    if (failed(uc_reg_read(cpu_, UC_ARM64_REG_X0, &x0)) ||
+        failed(uc_reg_read(cpu_, UC_ARM64_REG_X1, &x1)) ||
+        failed(uc_reg_read(cpu_, UC_ARM64_REG_LR, &pc))) return Fault::instruction;
+    switch (offset) {
+        case 0x213b0: {
+            char message[256]{};
+            uint64_t sp = 0;
+            if (uc_reg_read(cpu_,UC_ARM64_REG_SP,&sp) == UC_ERR_OK &&
+                uc_mem_read(cpu_,sp+0x140,message,255) == UC_ERR_OK) exec_.diagnostic = message;
+            return Fault::guest_break;
+        }
+        case 0x1916a0:
+        case 0x191720:
+        case 0x191460:
+        case 0x191520:
+        case 0x1914c0:
+            return schedule(offset,pc,x0,x1);
+        case 0x8f30: // Offline netloader backend, no socket or listener is created.
+            x0 = 0;
+            break;
+        case 0xba30: // graphicsInit
+            if (!menu.activated || x0 != 1280 || x1 != 720) return Fault::map;
+            menu.graphics = true;
+            break;
+        case 0xbcb0: // graphicsExit
+            menu.graphics = false;
+            break;
+        case 0xbd10: { // graphicsFrameBegin
+            const uint32_t stride = 1280 * 4;
+            if (!menu.graphics || failed(uc_mem_write(cpu_,x0,&stride,sizeof(stride)))) return Fault::map;
+            x0 = MenuSession::surface;
+            break;
+        }
+        case 0xbd60: { // graphicsFrameEnd
+            if (!menu.graphics) return Fault::map;
+            ++menu.frames;
+            if (buttons_) buttons_ = 0;
+            else {
+                const int event = present_menu();
+                if (event == -2) return Fault::guest_memory;
+                if (event < 0 || menu.stopped()) return Fault::stopped;
+                buttons_ = static_cast<unsigned>(event);
+            }
+            menu.input(buttons_);
+            break;
+        }
+        default: return Fault::instruction;
+    }
+    return failed(uc_reg_write(cpu_, UC_ARM64_REG_X0, &x0)) ? Fault::instruction : Fault::none;
+}
+
 Fault Cpu::run(const std::vector<CpuRegion>& regions) {
     if (failed(uc_open(UC_ARCH_ARM64, UC_MODE_ARM, &cpu_))) return Fault::map;
     for (const auto& region : regions) {
@@ -126,15 +322,34 @@ Fault Cpu::run(const std::vector<CpuRegion>& regions) {
     }
     uc_hook interrupt_hook{}, block_hook{};
     if (failed(uc_hook_add(cpu_, &interrupt_hook, UC_HOOK_INTR, reinterpret_cast<void*>(on_interrupt), this, 1, 0)) ||
-        failed(uc_hook_add(cpu_, &block_hook, UC_HOOK_BLOCK, reinterpret_cast<void*>(on_block), this, 1, 0))) return Fault::map;
+        (!exec_.menu && failed(uc_hook_add(cpu_, &block_hook, UC_HOOK_BLOCK, reinterpret_cast<void*>(on_block), this, 1, 0)))) return Fault::map;
+    if (exec_.menu) {
+        for (unsigned offset : {0x213b0,0x8f30,0x1916a0,0x191720,0x191460,0x191520,0x1914c0,
+                                0xba30,0xbcb0,0xbd10,0xbd60}) {
+            uc_hook hook{};
+            const auto address = exec_.entry - 0x80 + offset;
+            if (failed(uc_hook_add(cpu_, &hook, UC_HOOK_CODE, reinterpret_cast<void*>(on_library),
+                                   this, address, address))) return Fault::map;
+        }
+    }
     uint64_t pc = exec_.entry;
     for (;;) {
-        const auto result = uc_emu_start(cpu_, pc, exec_.return_address, kWallBudgetMicros, exec_.instruction_budget);
+        const auto result = uc_emu_start(cpu_, pc, exec_.return_address, kWallBudgetMicros, exec_.menu ? 0 : 4000000);
         if (fault_ != Fault::none || exec_.exited()) return fault_;
         if (failed(uc_reg_read(cpu_, UC_ARM64_REG_PC, &pc))) return Fault::instruction;
         if (failed(result)) {
             exec_.diagnostic += " at guest PC " + std::to_string(pc);
             return Fault::instruction;
+        }
+        if (library_call_) {
+            const auto status = menu_call(pc);
+            if (status != Fault::none) return status;
+            continue;
+        }
+        if (active_worker_ && pc == exec_.return_address) {
+            const auto status = worker_return(pc);
+            if (status != Fault::none) return status;
+            continue;
         }
         if (!exec_.waiting_for_button) break;
         // Waiting for a player is outside the guest CPU slice. Only a real input starts another slice.
@@ -142,7 +357,10 @@ Fault Cpu::run(const std::vector<CpuRegion>& regions) {
         if (resumed != Fault::none) return resumed;
         if (failed(uc_reg_write(cpu_, UC_ARM64_REG_X0, &exec_.registers[0]))) return Fault::instruction;
     }
-    if (pc != exec_.return_address) return Fault::budget;
+    if (pc != exec_.return_address) {
+        exec_.diagnostic += " at guest PC " + std::to_string(pc);
+        return Fault::budget;
+    }
     return failed(uc_reg_read(cpu_, UC_ARM64_REG_X0, &exec_.registers[0])) ? Fault::instruction : Fault::none;
 }
 }

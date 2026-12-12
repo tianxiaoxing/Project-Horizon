@@ -28,7 +28,8 @@ struct CpuExecution {
     std::string& diagnostic;
     bool& waiting_for_button;
     std::function<Fault()> resume_button;
-    size_t instruction_budget = 4000000;
+    MenuSession* menu;
+    std::function<uint8_t*(uint64_t, uint64_t)> shared_region;
 };
 
 Fault run_compat_cpu(const std::vector<CpuRegion>& regions, CpuExecution& execution);

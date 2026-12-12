@@ -34,22 +34,11 @@ final class CatalogProgram {
         return new CatalogProgram(legacy.id, legacy, null);
     }
 
-    android.graphics.Bitmap icon() {
-        if (nroImage==null) return null;
-        ByteBuffer b=ByteBuffer.wrap(nroImage).order(ByteOrder.LITTLE_ENDIAN);
-        int base=b.getInt(0x18);
-        if (base<0x80 || base>nroImage.length-56 || b.getInt(base)!=0x54455341) return null;
-        long offset=b.getLong(base+8), size=b.getLong(base+16);
-        if (size<=0 || size>1024*1024 || offset<56 || offset>nroImage.length-base-size) return null;
-        android.graphics.BitmapFactory.Options options=new android.graphics.BitmapFactory.Options();
-        options.inJustDecodeBounds=true;
-        int start=base+(int)offset;
-        android.graphics.BitmapFactory.decodeByteArray(nroImage,start,(int)size,options);
-        if (options.outWidth<=0 || options.outHeight<=0 || options.outWidth>8192 || options.outHeight>8192) return null;
-        options.inJustDecodeBounds=false;
-        options.inSampleSize=1;
-        while (Math.max(options.outWidth,options.outHeight)/options.inSampleSize>512) options.inSampleSize*=2;
-        return android.graphics.BitmapFactory.decodeByteArray(nroImage,start,(int)size,options);
+    byte[] menuImage() throws IOException {
+        if (nroImage != null) return nroImage;
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream(imageSize());
+        writeImage(bytes);
+        return bytes.toByteArray();
     }
 
     int imageSize() { return nroImage == null ? fixture.imageSize() : nroImage.length; }

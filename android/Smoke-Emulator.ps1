@@ -109,7 +109,7 @@ try {
         if ($CompatibilityApk -and !$text.Contains('PASS display-journal.nro: libnx CMIF, Default 192x108, committed visits 1 and 2')) {
             throw 'Display Journal failed its two-run save check'
         }
-        if ($CompatibilityApk -and $text -notmatch 'Upstream nx-hbmenu v3\.6\.1 compatibility (exit|stopped)') {
+        if ($CompatibilityApk -and !$text.Contains('PASS original hbmenu 3.6.1: 1280x720, Npad Right and A, NextLoadPath sdmc:/switch/PocketMaze.nro')) {
             throw 'The unchanged upstream NRO did not reach the APK compatibility backend'
         }
         $png = [regex]::Match($text,'(?m)^INSTRUMENTATION_RESULT: frame_png=([a-zA-Z0-9+/=]+)\s*$')

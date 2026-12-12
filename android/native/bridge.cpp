@@ -207,24 +207,99 @@ Java_org_hnr_experimental_NativeRuntime_faultName(JNIEnv* env, jclass, jint inde
     return env->NewStringUTF(hnr::fault_name(static_cast<hnr::Fault>(index)));
 }
 
-extern "C" JNIEXPORT jint JNICALL
-Java_org_hnr_experimental_HbMenuView_step(JNIEnv* env, jclass, jbyteArray guest, jobject buffer) {
+#if defined(HNR_ENABLE_COMPAT_CPU)
+#include "menu_session.hpp"
+#include <fstream>
+#include <cstring>
+namespace {
+class AndroidMenu final : public hnr::MenuSession {
+    JNIEnv* env_;
+    jobject sink_;
+    jmethodID present_;
+public:
+    AndroidMenu(JNIEnv* env, jobject sink) : env_(env), sink_(sink) {
+        auto cls = env->GetObjectClass(sink);
+        present_ = env->GetMethodID(cls, "present", "(Ljava/nio/ByteBuffer;Ljava/lang/String;II)I");
+        env->DeleteLocalRef(cls);
+    }
+    bool stopped() override { return env_->ExceptionCheck(); }
+    int present(const std::string& path, int position, int scroll) override {
+        if (path.rfind("sdmc:/switch/", 0) != 0 || !programs.count(path.substr(13))) return -2;
+        auto frame = env_->NewDirectByteBuffer(framebuffer.data(), framebuffer.size());
+        if (!frame) return -1;
+        auto name = env_->NewStringUTF(path.c_str());
+        if (!name) return -1;
+        int input = env_->CallIntMethod(sink_, present_, frame, name, position, scroll);
+        env_->DeleteLocalRef(name);
+        env_->DeleteLocalRef(frame);
+        return input;
+    }
+    bool load_font() {
+        for (const char* path : {"/system/fonts/Roboto-Regular.ttf", "/system/fonts/RobotoStatic-Regular.ttf",
+                                 "/system/fonts/RobotoFlex-Regular.ttf", "/system/fonts/NotoSans-Regular.ttf"}) {
+            std::ifstream file(path, std::ios::binary | std::ios::ate);
+            if (!file) continue;
+            auto size = file.tellg();
+            if (size <= 0 || size > static_cast<std::streamoff>(keys_offset)) continue;
+            if (file.seekg(0).read(reinterpret_cast<char*>(fonts.data()), size)) {
+                font_size = static_cast<uint32_t>(size);
+                return true;
+            }
+        }
+        return false;
+    }
+};
+}
+#endif
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_hnr_experimental_HbMenuView_runOriginal(JNIEnv* env, jclass, jbyteArray guest, jobjectArray names,
+                                                jobjectArray images, jbyteArray keys, jobject sink) {
 #if defined(HNR_ENABLE_COMPAT_CPU)
     try {
-        constexpr size_t size = 8192 + 1280 * 720 * 4 + 12 * 262144;
-        if (env->GetDirectBufferCapacity(buffer) != size) return -static_cast<jint>(hnr::Fault::map);
-        hnr::GuestExchange exchange{static_cast<uint8_t*>(env->GetDirectBufferAddress(buffer)), size};
+        AndroidMenu menu(env, sink);
+        if (env->ExceptionCheck()) return nullptr;
         std::vector<uint8_t> bytes;
-        auto fault = read_image(env, guest, bytes);
+        if (read_image(env, guest, bytes) != hnr::Fault::none) return nullptr;
+        auto count = env->GetArrayLength(names);
+        if (count <= 0 || count > 12 || env->GetArrayLength(images) != count) return nullptr;
+        for (int i = 0; i < count; ++i) {
+            auto name = static_cast<jstring>(env->GetObjectArrayElement(names, i));
+            const char* raw = env->GetStringUTFChars(name, nullptr);
+            if (!raw) return nullptr;
+            std::string key(raw);
+            env->ReleaseStringUTFChars(name, raw);
+            env->DeleteLocalRef(name);
+            if (key.empty() || key.size() > 128 || key.find('/') != std::string::npos ||
+                !hnr::Volume::valid_path("/switch/" + key) || menu.programs.count(key)) return nullptr;
+            auto data = static_cast<jbyteArray>(env->GetObjectArrayElement(images, i));
+            auto rc = read_image(env, data, menu.programs[key]);
+            env->DeleteLocalRef(data);
+            if (rc != hnr::Fault::none) return nullptr;
+        }
+        const auto length = env->GetArrayLength(keys);
+        if (length <= 0 || static_cast<size_t>(length) > menu.fonts.size() - menu.keys_offset) return nullptr;
+        env->GetByteArrayRegion(keys, 0, length, reinterpret_cast<jbyte*>(menu.fonts.data() + menu.keys_offset));
+        if (env->ExceptionCheck()) return nullptr;
+        menu.keys_size = length;
+        if (!menu.load_font()) return env->NewStringUTF("Android font unavailable");
         hnr::SessionResult result;
-        if (fault == hnr::Fault::none)
-            fault = hnr::run_nro(bytes.data(), bytes.size(), hnr::Engine::compatibility, result, 0, nullptr, &exchange);
-        return fault == hnr::Fault::none ? static_cast<jint>(result.exit_value) : -static_cast<jint>(fault);
+        auto fault = hnr::run_nro(bytes.data(), bytes.size(), hnr::Engine::compatibility, result, 0, nullptr, &menu);
+        if (env->ExceptionCheck() || fault == hnr::Fault::stopped) return nullptr;
+        if (fault != hnr::Fault::none || result.exit_value || !menu.frames || !menu.activated || menu.graphics) {
+            std::string message = std::string(hnr::fault_name(fault)) + " / " + result.diagnostic;
+            return env->NewStringUTF(message.c_str());
+        }
+        const auto* path = reinterpret_cast<const char*>(menu.launch.data());
+        const std::string next(path, strnlen(path, 1024));
+        if (next.rfind("sdmc:/switch/", 0) != 0 || !menu.programs.count(next.substr(13)))
+            return env->NewStringUTF("Invalid NextLoadPath");
+        return env->NewStringUTF(next.c_str());
     } catch (const std::bad_alloc&) {
-        return -static_cast<jint>(hnr::Fault::map);
+        return env->NewStringUTF("NATIVE_MAP");
     }
 #else
-    (void)env; (void)guest; (void)buffer;
-    return -static_cast<jint>(hnr::Fault::instruction);
+    (void)env; (void)guest; (void)names; (void)images; (void)keys; (void)sink;
+    return nullptr;
 #endif
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "media.hpp"
+#include "menu_session.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -22,7 +23,9 @@ public:
 
 class IpcSession {
 public:
-    explicit IpcSession(bool trace = false) : trace_(trace) {}
+    explicit IpcSession(bool trace = false, MenuSession* menu = nullptr) : trace_(trace), menu_(menu) {}
+    void mount_menu(const uint8_t* image, size_t size) { volume_.mount_menu(image, size, menu_->programs); }
+    uint8_t* shared_region(uint64_t handle, uint64_t size);
     const std::string& last_request() const { return last_request_; }
     bool connected_vi_producer() const { return connected_vi_producer_; }
     static constexpr unsigned page_size = 0x1000;
@@ -34,7 +37,8 @@ public:
 
 private:
     enum class Endpoint { closed, sm, set, audio_manager, audio_out, audio_event, fs,
-                          time, system_clock, steady_clock, timezone, vi_root, vi_app, vi_relay };
+                          time, system_clock, steady_clock, timezone, vi_root, vi_app, vi_relay,
+                          applet, applet_event, hid, hid_resource, hid_memory, settings, pl, font_memory };
     struct AudioBuffer { uint64_t tag = 0; uint64_t end_frame = 0; };
     struct AudioStream {
         bool started = false;
@@ -83,6 +87,8 @@ private:
     Volume volume_;
     std::map<uint64_t, Volume> system_saves_;
     bool trace_;
+    MenuSession* menu_;
+    uint32_t send_menu(Entry& entry, uint8_t* page, size_t size, IpcPort& port);
     bool connected_vi_producer_ = false;
     std::string last_request_;
     uint32_t send_vi(Entry& entry, uint8_t* page, size_t size, IpcPort& port);

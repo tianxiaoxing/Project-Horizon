@@ -119,6 +119,15 @@ uint32_t Volume::create_system(VolumeStore& store, uint64_t capacity) {
     return result;
 }
 
+void Volume::mount_menu(const uint8_t* image, size_t size,
+                        const std::map<std::string,std::vector<uint8_t>>& programs) {
+    mounted_ = true;
+    capacity_ = 48 * 1024 * 1024;
+    entries_["/hbmenu.nro"].data.assign(image, image + size);
+    entries_["/switch"].directory = true;
+    for (const auto& program : programs) entries_["/switch/" + program.first].data = program.second;
+}
+
 uint32_t Volume::mount(VolumeStore& store) {
     if (mounted_) return 0;
     std::vector<uint8_t> image;
