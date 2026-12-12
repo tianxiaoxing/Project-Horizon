@@ -17,6 +17,7 @@ final class GameFolder {
     private static final String[] FIELDS={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,
             Document.COLUMN_MIME_TYPE,Document.COLUMN_SIZE};
     private static final int READ=Intent.FLAG_GRANT_READ_URI_PERMISSION;
+    private static final int WRITE=Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
     private static final String PREF="game-folder";
     final List<GameTitle> found=new ArrayList<>();
     int updates, skipped, duplicates, covers, invalidCovers;
@@ -36,11 +37,16 @@ final class GameFolder {
         return DocumentsContract.isDocumentUri(c,uri)
                 ? uri.getAuthority()+"/"+DocumentsContract.getDocumentId(uri):uri.toString();
     }
+    static boolean writable(Context c,Uri root) {
+        for(android.content.UriPermission grant:c.getContentResolver().getPersistedUriPermissions())
+            if(grant.getUri().equals(root) && grant.isWritePermission()) return true;
+        return false;
+    }
     static void release(Context c,Uri uri) {
-        try { c.getContentResolver().releasePersistableUriPermission(uri,READ); }
+        try { c.getContentResolver().releasePersistableUriPermission(uri,writable(c,uri)?READ|WRITE:READ); }
         catch(SecurityException e) { android.util.Log.i("HNR","Folder permission already revoked"); }
     }
-    static GameFolder scan(Context c,Uri root,List<GameTitle> games,boolean picked) throws IOException {
+    static GameFolder scan(Context c,Uri root,List<GameTitle> games,int grantFlags) throws IOException {
         Uri old=current(c);
         boolean change=!Objects.equals(old,root);
         GameFolder result=new GameFolder();
@@ -48,8 +54,8 @@ final class GameFolder {
         try {
             if(root!=null) {
                 if(!DocumentsContract.isTreeUri(root)) throw new IOException("Invalid tree");
-                if(change || picked) {
-                    c.getContentResolver().takePersistableUriPermission(root,READ);
+                if(change || grantFlags!=0) {
+                    c.getContentResolver().takePersistableUriPermission(root,READ|(grantFlags&WRITE));
                     acquired=change;
                 }
                 result.read(c,root,games);
@@ -120,14 +126,50 @@ final class GameFolder {
             }
             if(limited) break;
         }
+        covers=embeddedCovers(c,found);
         for(Map.Entry<GameTitle,Uri> entry:artwork.entrySet()) {
+            if(entry.getKey().cover!=null) continue;
             try {
-                entry.getKey().folderCover=cover(c,entry.getValue(),found.size()>48?160:384);
+                entry.getKey().cover=cover(c,entry.getValue(),found.size()>48?160:384);
                 covers++;
             } catch(IOException | SecurityException e) { invalidCovers++; }
         }
         found.sort(Comparator.comparing(g->g.title,String.CASE_INSENSITIVE_ORDER));
     }
+    // Seek just the metadata partition on regular files. Do not spool a
+    // forward-only cloud stream to find a cover, and never block launch on art.
+    static int embeddedCovers(Context c,List<GameTitle> games) {
+        int loaded=0, failures=0;
+        TitleIcon reader;
+        try { reader=new TitleIcon(new File(RetailContent.system(c),"suyu/keys/prod.keys")); }
+        catch(IOException e) { RunReport.event(c,"封面 · 读取本机配置失败"); return 0; }
+        if(!reader.available()) return 0;
+        for(GameTitle game:games) {
+            if(game.source==null) continue;
+            try(android.content.res.AssetFileDescriptor asset=c.getContentResolver().openAssetFileDescriptor(game.source,"r")) {
+                if(asset==null || asset.getLength()<3072) continue;
+                try(FileInputStream in=asset.createInputStream()) {
+                    byte[] bytes=reader.read(in.getChannel(),asset.getStartOffset(),asset.getLength(),"XCI".equals(game.format));
+                    if(bytes==null) continue;
+                    BitmapFactory.Options opt=new BitmapFactory.Options();
+                    opt.inJustDecodeBounds=true;
+                    BitmapFactory.decodeByteArray(bytes,0,bytes.length,opt);
+                    if(opt.outWidth!=256 || opt.outHeight!=256) { failures++; continue; }
+                    opt.inJustDecodeBounds=false;
+                    opt.inSampleSize=games.size()>48?2:1;
+                    Bitmap image=BitmapFactory.decodeByteArray(bytes,0,bytes.length,opt);
+                    if(image==null) { failures++; continue; }
+                    game.cover=image;
+                    loaded++;
+                }
+            } catch(IOException | SecurityException | java.security.GeneralSecurityException | UnsupportedOperationException error) {
+                failures++;
+            }
+        }
+        if(loaded+failures>0) RunReport.event(c,"游戏内嵌封面 "+loaded+" · 读取异常 "+failures);
+        return loaded;
+    }
+
     // Decode only a same-stem sibling of a recognized game, on the scan worker.
     private static Bitmap cover(Context c,Uri pic,int side) throws IOException {
         BitmapFactory.Options options=new BitmapFactory.Options();

@@ -1,5 +1,7 @@
 # Horizon Native Runtime
 
+[0.28-test](docs/HNR-0.28-test.md) adds an Android document-provider game library with on-demand downloads to a chosen folder, plus embedded Control icons for supported local titles. A live cloud account and physical phone remain untested.
+
 [0.27-test](docs/HNR-0.27-test.md) adds a persistent game folder, user-supplied menu resources, media-volume playback, background Surface pause and frame diagnostics. The Android desktop remains the recovery UI. Physical Adreno 840 graphics verification is pending.
 
 [0.26-test](docs/HNR-0.26-test.md) inspects PFS0 contents independently of Android display names, detects update-only tickets and expands NSZ into a verified, private NSP cache on ARM64. Physical-device testing of the reported game remains open.

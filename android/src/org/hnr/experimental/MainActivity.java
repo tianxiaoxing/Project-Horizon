@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
-    private static final int PICK = 1, RETAIL = 2, PICK_UPDATE = 3, PICK_FOLDER = 4;
+    private static final int PICK = 1, RETAIL = 2, PICK_UPDATE = 3, PICK_FOLDER = 4, PICK_CLOUD = 5, PICK_REMOTE_FILE = 6;
     static final int CAPACITY = 12;
     private static final int BYTE_CAPACITY = 33 * 1024 * 1024;
     private final List<String> sampleAssets = new ArrayList<>(Arrays.asList("save42.nro", "save7.nro", "horizon-frame.nro", NativeRuntime.LOADER_SAMPLE, NativeRuntime.GRAPHICS_SAMPLE));
@@ -53,6 +53,8 @@ public final class MainActivity extends Activity {
     private HorizonHome home;
     private final List<GameTitle> games=new ArrayList<>();
     private GameTitle playing, pendingGame;
+    private CloudLibrary.Item pendingDownload;
+    private final AtomicBoolean cancelTransfer=new AtomicBoolean();
     private byte[] pendingMain;
     private String retailId, retailOutcome, updateFor;
     private long retailStart;
@@ -221,6 +223,7 @@ public final class MainActivity extends Activity {
                         desktop();
                     }).show();
             }
+            public void cloud() { if(!operationInProgress) openCloud(); }
             public void folder() { if(!operationInProgress) manageFolder(); }
             public void document() { if (!operationInProgress) pickDocument(); }
             public void update(GameTitle game) {
@@ -599,8 +602,9 @@ public final class MainActivity extends Activity {
     private void restore() throws IOException {
         if(menu!=null) {
             GameTitle.restore(this,games);
+            GameFolder.embeddedCovers(this,games);
             android.net.Uri root=GameFolder.current(this);
-            if(root!=null) scanFolder(root,false);
+            if(root!=null) scanFolder(root,false,0);
         }
         List<String> assets=Arrays.asList(getAssets().list(""));
         if (assets.contains("display-journal.nro")) sampleAssets.add("display-journal.nro");
@@ -647,6 +651,127 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void openCloud() {
+        android.net.Uri tree=CloudLibrary.current(this);
+        if(tree==null) { cloudOptions(); return; }
+        browseCloud(CloudLibrary.folder(tree),"网盘游戏",null);
+    }
+
+    private void cloudOptions() {
+        boolean connected=CloudLibrary.current(this)!=null;
+        android.app.AlertDialog.Builder dialog=new android.app.AlertDialog.Builder(this)
+                .setTitle("网盘游戏")
+                .setMessage("先在手机上登录网盘，再从系统文件选择器侧栏选择网盘目录。只浏览文件名和大小，点选后才下载到本机游戏目录。\n\n如果网盘只支持选文件，请用“单个文件”。没有出现在系统选择器中的网盘暂不支持。")
+                .setPositiveButton(connected?"更换网盘目录":"连接网盘目录",(d,i)->{
+                    Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|
+                                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                    try { startActivityForResult(intent,PICK_CLOUD); }
+                    catch(android.content.ActivityNotFoundException e) { importFailure("没有系统文件选择器"); }
+                })
+                .setNegativeButton("单个文件",(d,i)->pickDocument(PICK_REMOTE_FILE));
+        if(connected) dialog.setNeutralButton("断开网盘",(d,i)->{
+            try { CloudLibrary.connect(this,null);home.notice("已断开网盘，保留本机游戏"); }
+            catch(IOException | RuntimeException e) { home.notice("无法断开网盘"); }
+        });
+        dialog.show();
+    }
+
+    private void browseCloud(android.net.Uri parent,String title,Runnable back) {
+        home.notice("正在读取网盘目录…");
+        submit(()->{
+            try {
+                List<CloudLibrary.Item> items=CloudLibrary.list(this,parent);
+                String[] labels=new String[items.size()];
+                for(int i=0;i<items.size();i++) labels[i]=items.get(i).label();
+                runOnUiThread(()->{
+                    if(closed) return;
+                    Runnable again=()->browseCloud(parent,title,back);
+                    android.app.AlertDialog.Builder panel=new android.app.AlertDialog.Builder(this)
+                            .setTitle(title).setNeutralButton("管理", (d,k)->cloudOptions())
+                            .setPositiveButton("刷新",(d,k)->again.run())
+                            .setNegativeButton(back==null?"关闭":"上一级",(d,k)->{if(back!=null) back.run();});
+                    if(items.isEmpty()) panel.setMessage("此目录没有 XCI、NSP 或 NSZ 游戏。");
+                    else panel.setItems(labels,(d,k)->{
+                        CloudLibrary.Item selected=items.get(k);
+                        if(selected.directory) browseCloud(selected.uri,selected.name,again);
+                        else confirmDownload(selected);
+                    });
+                    if(back!=null) panel.setOnCancelListener(d->back.run());
+                    panel.show();
+                });
+            } catch(IOException | RuntimeException error) {
+                RunReport.event(this,"网盘目录暂不可用 · "+error.getClass().getSimpleName());
+                runOnUiThread(()->{
+                    if(!closed) new android.app.AlertDialog.Builder(this).setTitle("网盘目录暂不可用")
+                        .setMessage("可能正在同步，请检查网盘登录状态、网络及目录权限。")
+                        .setNeutralButton("管理",(d,k)->cloudOptions())
+                        .setPositiveButton("重试",(d,k)->browseCloud(parent,title,back)).setNegativeButton("关闭",null).show();
+                });
+            }
+        });
+    }
+
+    private void confirmDownload(CloudLibrary.Item game) {
+        android.net.Uri target=GameFolder.current(this);
+        if(target==null || !GameFolder.writable(this,target)) {
+            new android.app.AlertDialog.Builder(this).setTitle("设置本机游戏目录")
+                    .setMessage("请选择允许写入的本机文件夹，随后确认下载此游戏。")
+                    .setNegativeButton("取消",null).setPositiveButton("选择目录",(d,i)->{ pendingDownload=game; chooseFolder(); }).show();
+            return;
+        }
+        new android.app.AlertDialog.Builder(this).setTitle("下载到游戏目录")
+                .setMessage(game.label()+"\n\n"+android.provider.DocumentsContract.getTreeDocumentId(target)+
+                    "\n\n下载时请保持 HNR 在前台。已有同名文件会保留。")
+                .setNegativeButton("取消",null).setPositiveButton("下载",(d,i)->downloadGame(game,target)).show();
+    }
+
+    private void downloadGame(CloudLibrary.Item game,android.net.Uri target) {
+        cancelTransfer.set(false);
+        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        bar.setIndeterminate(true);
+        bar.setPadding(dp(24),dp(8),dp(24),dp(8));
+        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle(game.name)
+                .setMessage("正在连接网盘…").setView(bar).setCancelable(false).setNegativeButton("取消下载",null).show();
+        dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        dialog.getButton(-2).setOnClickListener(v->{
+            cancelTransfer.set(true);
+            v.setEnabled(false);
+            dialog.setMessage("正在取消，等待网盘响应…");
+        });
+        RunReport.event(this,"开始网盘下载");
+        submit(()->{
+            String problem=null;
+            try {
+                long bytes=CloudLibrary.download(this,game,target,cancelTransfer,(written,total)->runOnUiThread(()->{
+                    if(closed || cancelTransfer.get() || !dialog.isShowing()) return;
+                    String status=CloudLibrary.size(written);
+                    if(total>0) {
+                        int percent=(int)(100.0*written/total);
+                        bar.setIndeterminate(false);
+                        bar.setProgress(percent);
+                        status+=" / "+CloudLibrary.size(total)+"     "+percent+"%";
+                    }
+                    dialog.setMessage(status);
+                }));
+                RunReport.event(this,"网盘文件写入完成 · "+bytes+" 字节");
+                scanFolder(target,true,0);
+            } catch(CloudLibrary.Problem e) { problem=e.getMessage(); }
+            catch(IOException | RuntimeException e) {
+                problem=cancelTransfer.get()?"已取消下载":"网盘下载未完成，请检查连接、授权和本机剩余空间";
+            }
+            String message=problem;
+            if(message!=null) RunReport.event(this,"网盘 · "+message);
+            runOnUiThread(()->{
+                if(closed) return;
+                dialog.dismiss();
+                if(message!=null) lastOutcome=message;
+                else lastOutcome="已下载 · "+lastOutcome;
+                home.cue(message==null?HomeFeedback.OK:cancelTransfer.get()?HomeFeedback.BACK:HomeFeedback.ERROR);
+            });
+        });
+    }
+
     private void manageFolder() {
         android.net.Uri root=GameFolder.current(this);
         if(root==null) { chooseFolder(); return; }
@@ -660,7 +785,7 @@ public final class MainActivity extends Activity {
 
     private void chooseFolder() {
         Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
-                Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|
+                Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|
                 Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
         try { startActivityForResult(pick,PICK_FOLDER); }
         catch(android.content.ActivityNotFoundException e) { importFailure("系统没有可用的文件夹选择器"); }
@@ -668,12 +793,12 @@ public final class MainActivity extends Activity {
 
     private void refreshFolder(android.net.Uri root) {
         home.notice(root==null?"正在断开目录…":"正在扫描游戏目录…");
-        submit(()->scanFolder(root,true));
+        submit(()->scanFolder(root,true,0));
     }
 
-    private void scanFolder(android.net.Uri root,boolean manual) {
+    private boolean scanFolder(android.net.Uri root,boolean manual,int grants) {
         try {
-            GameFolder result=GameFolder.scan(this,root,games,manual);
+            GameFolder result=GameFolder.scan(this,root,games,grants);
             String summary=root==null?"已断开游戏目录":result.summary();
             RunReport.event(this,summary);
             runOnUiThread(()->{
@@ -682,9 +807,11 @@ public final class MainActivity extends Activity {
                 games.addAll(0,result.found);
                 if(manual || result.skipped>0 || result.invalidCovers>0 || result.limited) lastOutcome=summary;
             });
+            return true;
         } catch(IOException | RuntimeException e) {
             RunReport.event(this,"游戏目录读取失败 · "+e.getClass().getSimpleName());
             runOnUiThread(()->lastOutcome="目录不可用，请在游戏目录中重新选择本机文件夹");
+            return false;
         }
     }
 
@@ -724,8 +851,32 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if(request==PICK_CLOUD || request==PICK_REMOTE_FILE) {
+            if(result!=RESULT_OK || data==null || data.getData()==null) return;
+            android.net.Uri uri=data.getData();
+            if(request==PICK_REMOTE_FILE) {
+                confirmDownload(new CloudLibrary.Item(uri,documentName(uri),-1,false));
+            } else {
+                if(uri.equals(GameFolder.current(this))) { importFailure("网盘来源和本机游戏目录应分开选择"); return; }
+                try { CloudLibrary.connect(this,uri); openCloud(); }
+                catch(IOException | RuntimeException e) { importFailure("无法保留网盘目录访问权限，可尝试选择单个文件"); }
+            }
+            return;
+        }
         if(request==PICK_FOLDER) {
-            if(result==RESULT_OK && data!=null && data.getData()!=null) refreshFolder(data.getData());
+            CloudLibrary.Item selected=pendingDownload;
+            pendingDownload=null;
+            if(result==RESULT_OK && data!=null && data.getData()!=null) {
+                if(data.getData().equals(CloudLibrary.current(this))) { importFailure("请另选本机目录作为下载位置"); return; }
+                home.notice("正在扫描游戏目录…");
+                submit(()->{
+                    if(scanFolder(data.getData(),true,data.getFlags()) && selected!=null) runOnUiThread(()->{
+                        if(closed) return;
+                        if(GameFolder.writable(this,data.getData())) confirmDownload(selected);
+                        else lastOutcome="目录只允许读取，请更换可写的本机目录";
+                    });
+                });
+            }
             return;
         }
         if(request==PICK_UPDATE) {
@@ -819,6 +970,7 @@ public final class MainActivity extends Activity {
                     });
                 } else if(kind.equals("KEYS")) {
                     RetailKeys.install(RetailContent.system(this),name,input);
+                    if(name.equals(RetailKeys.PROD)) GameFolder.embeddedCovers(this,games);
                     RunReport.event(this,name.equals(RetailKeys.PROD)?"本机配置格式通过 · 尚未验证游戏匹配":"标题配置已导入");
                     runOnUiThread(()->{
                         toolsOpen=false;
@@ -855,6 +1007,7 @@ public final class MainActivity extends Activity {
             main=HorizonPackage.document(source,length,"XCI".equals(format));
         } catch(HorizonPackage.FullPackage full) {
             GameTitle game=RetailLibrary.remember(this,uri,filename,games,keep);
+            GameFolder.embeddedCovers(this,Collections.singletonList(game));
             RunReport.event(this,"进入完整游戏加载器 · "+game.format);
             runOnUiThread(()->{
                 if(closed) return;
@@ -1335,6 +1488,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        cancelTransfer.set(true);
         closed = true;
         if (menu!=null) menu.close();
         if(home!=null) home.close();

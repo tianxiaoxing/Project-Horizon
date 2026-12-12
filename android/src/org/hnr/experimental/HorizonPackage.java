@@ -100,7 +100,7 @@ final class HorizonPackage {
         return result;
     }
 
-    private static Map<String,Entry> index(DataInputStream in,long length,boolean card,boolean verifyCard) throws IOException {
+    static Map<String,Entry> index(DataInputStream in,long length,boolean card,boolean verifyCard) throws IOException {
         if (length<0) length=Long.MAX_VALUE;
         if (!card) return entries(in,false,length,null);
         ByteBuffer head=read(in,0x200);

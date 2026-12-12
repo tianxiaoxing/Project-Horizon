@@ -20,6 +20,7 @@ final class HorizonHome extends LinearLayout {
         void open(int index);
         void document();
         void folder();
+        void cloud();
         void forget(GameTitle game);
         void update(GameTitle game);
         void systemMenu();
@@ -108,7 +109,7 @@ final class HorizonHome extends LinearLayout {
                 group.startAnimation(resources.motion("RdtBtnSet_DecideTouch",false));
             run.run();
         });
-        dock.addView(group,new LayoutParams(Math.min(u(127),getResources().getDisplayMetrics().widthPixels/7),u(126)));
+        dock.addView(group,new LayoutParams(Math.min(u(127),getResources().getDisplayMetrics().widthPixels/8),u(126)));
         return group;
     }
     private View command(LinearLayout foot,String key,String caption,Runnable action) {
@@ -208,6 +209,7 @@ final class HorizonHome extends LinearLayout {
         shortcut(dock,"全部软件",HomeArt.GRID,0xffea5269,this::library);
         shortcut(dock,"导入",HomeArt.ADD,0xfff6a323,actions::document);
         shortcut(dock,"游戏目录",HomeArt.FOLDER,0xff0cb2a0,actions::folder);
+        shortcut(dock,"网盘游戏",HomeArt.CLOUD,0xff3284ef,actions::cloud);
         shortcut(dock,"原生桌面",HomeArt.PAD,0xff189fdd,actions::systemMenu);
         update=shortcut(dock,"带更新",HomeArt.UPDATE,0xff1baf8d,()->{
             GameTitle g=original();
@@ -306,7 +308,7 @@ final class HorizonHome extends LinearLayout {
         info.setMaxLines(4);
         info.setPadding(dp(8),dp(10),dp(8),dp(12));
         list.addView(info,new LayoutParams(-1,-2));
-        AlertDialog panel=dialog().setTitle("系统设置    ·    HNR 0.27").setView(scroll)
+        AlertDialog panel=dialog().setTitle("系统设置    ·    HNR 0.28").setView(scroll)
                 .setNegativeButton("关闭",(d,i)->cue(HomeFeedback.BACK)).create();
         String[] captions={"菜单音效","按键触感","游戏震动","试听菜单音效","游戏图形","外观","导入密钥或固件","运行报告","开发工具"};
         String[] keys={"sound","haptic","rumble"};

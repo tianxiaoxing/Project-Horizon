@@ -10,7 +10,7 @@ final class GameTitle {
     static final String PONG="d3a4ca0db6aeb05b364c64738944b141d0c18bbd0b13d3ff456b6b9507135d40";
     final String id, title, format;
     final boolean builtIn;
-    android.graphics.Bitmap folderCover;
+    android.graphics.Bitmap cover;
     final android.net.Uri source;
     GameTitle(String id,String title,String format,boolean builtIn) {
         this(id,title,format,builtIn,null);
