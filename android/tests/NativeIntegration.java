@@ -236,7 +236,7 @@ public final class NativeIntegration extends Instrumentation {
     private String checkPong() throws Exception {
         File dir=new File(getTargetContext().getCacheDir(),"hnr-pong-"+UUID.randomUUID());
         byte[] main;
-        try(InputStream input=getTargetContext().getAssets().open("Orbit Pong.xci")) {
+        try(InputStream input=getContext().getAssets().open("Orbit Pong.xci")) {
             main=HorizonPackage.game(input,-1,true);
         }
         String id=RuntimeCore.imageId(main);
@@ -274,7 +274,7 @@ public final class NativeIntegration extends Instrumentation {
         for(boolean card:new boolean[]{false,true}) {
             byte[] main;
             try(InputStream input=card ? getContext().getAssets().open("2048.xci")
-                                       : getTargetContext().getAssets().open("2048.nsp")) {
+                                       : getContext().getAssets().open("2048.nsp")) {
                 main=HorizonPackage.game(input,-1,card);
             }
             String digest=RuntimeCore.imageId(main);

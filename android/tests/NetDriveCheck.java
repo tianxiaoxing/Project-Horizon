@@ -73,7 +73,7 @@ public final class NetDriveCheck extends Instrumentation {
         String tag="hnr-"+UUID.randomUUID().toString();
         String folder="Download/HNR/Test/"+tag+"/";
         String name=tag+".nsp";
-        byte[] data=read(c.getAssets().open("2048.nsp"));
+        byte[] data=read(getContext().getAssets().open("2048.nsp"));
         Uri downloads=MediaStore.Downloads.EXTERNAL_CONTENT_URI;
         try {
             long count=CloudLibrary.transfer(c,name,data.length,null,folder,new ByteArrayInputStream(data),

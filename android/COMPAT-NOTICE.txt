@@ -25,6 +25,7 @@ HNR UI derives from Noto Sans CJK SC. See hnr-ui-OFL.txt.
 
 HNR 0.20 private compatibility test
 
+As of 0.31, the Orbit Pong and 2048 games are only in the separate test APK.
 Orbit Pong 1.0.0 (Helio contributors in the game metadata) is original
 NEXARC project code per its THIRD-PARTY.md. Source and binary revision:
 https://github.com/jzc9307/NEXARC-Emulator/tree/51ea42526b562c8e0f2b955d389b062d4c37d272

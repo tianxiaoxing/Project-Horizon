@@ -12,7 +12,6 @@ import android.view.*;
 import android.widget.*;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 
 /** Android entry and recovery screen. NRO selection still uses the original hbmenu. */
 final class HorizonHome extends LinearLayout {
@@ -22,8 +21,7 @@ final class HorizonHome extends LinearLayout {
         void folder();
         void cloud();
         void forget(GameTitle game);
-        void update(GameTitle game);
-        void systemMenu();
+        boolean available();
         void tools();
         void report();
     }
@@ -35,9 +33,11 @@ final class HorizonHome extends LinearLayout {
     void close() { feedback.close(); }
     private LinearLayout row;
     private HorizontalScrollView rail;
-    private TextView title,detail,battery;
+    private TextView title,detail,battery,acceptCaption;
     private ImageView chargeIcon;
-    private View update;
+    private View optionHint;
+    private final Runnable clearNotice=()->detail.setText("");
+    private static final int ADD_GAME=Integer.MAX_VALUE;
     private final List<ImageView> tiles=new ArrayList<>();
     private final List<String> names=new ArrayList<>();
     private final List<Integer> ids=new ArrayList<>();
@@ -109,7 +109,7 @@ final class HorizonHome extends LinearLayout {
                 group.startAnimation(resources.motion("RdtBtnSet_DecideTouch",false));
             run.run();
         });
-        dock.addView(group,new LayoutParams(Math.min(u(127),getResources().getDisplayMetrics().widthPixels/8),u(126)));
+        dock.addView(group,new LayoutParams(Math.min(u(135),getResources().getDisplayMetrics().widthPixels/6),u(126)));
         return group;
     }
     private View command(LinearLayout foot,String key,String caption,Runnable action) {
@@ -122,6 +122,7 @@ final class HorizonHome extends LinearLayout {
             box.addView(picture(resources.mask("IcoBtnPlusRev_24",ink),null),new LayoutParams(u(29),u(29)));
         else box.addView(k,new LayoutParams(u(29),u(29)));
         TextView text=label(caption,22,ink,true);
+        if("A".equals(key)) acceptCaption=text;
         text.setPadding(u(11),0,0,0);
         box.addView(text);
         tap(box,action);
@@ -142,6 +143,14 @@ final class HorizonHome extends LinearLayout {
         side=u(264);
         build();
     }
+    private void profiles() {
+        if(!actions.available()) return;
+        cue(HomeFeedback.OK);
+        new PlayerPanel(getContext(),dark,()->{
+            build();
+            cue(HomeFeedback.OK);
+        });
+    }
     private void build() {
         removeAllViews();
         tiles.clear();
@@ -153,14 +162,16 @@ final class HorizonHome extends LinearLayout {
         setBackgroundColor(paper);
         LinearLayout head=line();
         head.setPadding(gap,0,gap,0);
-        ImageView avatar=picture(HomeArt.profile(),"系统信息");
+        int player=Players.current(getContext());
+        ImageView avatar=picture(Players.avatar(Players.portrait(getContext(),player)),"用户资料");
         avatar.setSoundEffectsEnabled(false);
         avatar.setBackground(shape(button,u(35)));
         avatar.setClipToOutline(true);
         avatar.setElevation(u(2));
-        avatar.setOnClickListener(v->{cue(HomeFeedback.OK);settings();});
+        avatar.setOnClickListener(v->profiles());
         head.addView(avatar,new LayoutParams(u(58),u(58)));
-        TextView name=label("HNR",23,ink,true);
+        TextView name=label(Players.name(getContext(),player),23,ink,true);
+        name.setOnClickListener(v->profiles());
         name.setLetterSpacing(.055f);
         name.setPadding(u(15),0,0,0);
         head.addView(name,new LayoutParams(0,-2,1));
@@ -176,12 +187,6 @@ final class HorizonHome extends LinearLayout {
         head.addView(battery);
         chargeIcon=new ImageView(getContext());
         head.addView(chargeIcon,new LayoutParams(u(42),u(22)));
-        ImageView theme=picture(HomeArt.glyph(dark?HomeArt.SUN:HomeArt.MOON,ink),dark?"切换浅色":"切换深色");
-        theme.setPadding(u(15),u(15),u(15),u(15));
-        tap(theme,this::switchTheme);
-        LayoutParams themeSize=new LayoutParams(u(60),u(60));
-        themeSize.setMarginStart(u(15));
-        head.addView(theme,themeSize);
         addView(head,new LayoutParams(-1,u(111)));
         addView(new View(getContext()),new LayoutParams(-1,0,1));
         title=label("",28,aqua,true);
@@ -193,6 +198,7 @@ final class HorizonHome extends LinearLayout {
         addView(heading,new LayoutParams(-1,u(51)));
         rail=new HorizontalScrollView(getContext());
         rail.setHorizontalScrollBarEnabled(false);
+        rail.setFillViewport(true);
         rail.setSoundEffectsEnabled(false);
         rail.setOnScrollChangeListener((v,x,y,oldX,oldY)->alignTitle());
         rail.setOverScrollMode(OVER_SCROLL_NEVER);
@@ -200,6 +206,7 @@ final class HorizonHome extends LinearLayout {
         rail.setFocusableInTouchMode(true);
         rail.setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
         row=line();
+        row.setGravity(Gravity.CENTER);
         row.setPadding(gap,0,gap,0);
         rail.addView(row,new FrameLayout.LayoutParams(-2,-1));
         addView(rail,new LayoutParams(-1,side+u(16)));
@@ -207,15 +214,9 @@ final class HorizonHome extends LinearLayout {
         LinearLayout dock=line();
         dock.setGravity(Gravity.CENTER);
         shortcut(dock,"全部软件",HomeArt.GRID,0xffea5269,this::library);
-        shortcut(dock,"导入",HomeArt.ADD,0xfff6a323,actions::document);
+        shortcut(dock,"导入游戏",HomeArt.ADD,0xffed9e20,actions::document);
         shortcut(dock,"游戏目录",HomeArt.FOLDER,0xff0cb2a0,actions::folder);
         shortcut(dock,"网盘游戏",HomeArt.CLOUD,0xff3284ef,actions::cloud);
-        shortcut(dock,"原生桌面",HomeArt.PAD,0xff189fdd,actions::systemMenu);
-        update=shortcut(dock,"带更新",HomeArt.UPDATE,0xff1baf8d,()->{
-            GameTitle g=original();
-            if(g!=null) actions.update(g);
-        });
-        shortcut(dock,"报告",HomeArt.REPORT,0xff7975df,actions::report);
         shortcut(dock,"系统设置",HomeArt.SETTINGS,neutral,this::settings);
         addView(dock,new LayoutParams(-1,u(132)));
         addView(new View(getContext()),new LayoutParams(-1,0,.65f));
@@ -226,12 +227,14 @@ final class HorizonHome extends LinearLayout {
         addView(rule,margins);
         LinearLayout foot=line();
         foot.setPadding(gap,0,gap,0);
-        foot.addView(picture(HomeArt.glyph(HomeArt.PAD,ink),null),new LayoutParams(u(47),u(47)));
-        detail=label("正在读取程序库…",19,neutral,false);
+        ImageView pad=picture(HomeArt.glyph(HomeArt.PAD,ink),"虚拟手柄");
+        pad.setPadding(u(10),u(10),u(10),u(10));
+        tap(pad,()->{cue(HomeFeedback.OK);VirtualPad.practice(getContext(),dark);});
+        foot.addView(pad,new LayoutParams(u(67),u(67)));
+        detail=label("",19,neutral,false);
         detail.setPadding(u(17),0,u(8),0);
-        detail.setOnClickListener(v->actions.report());
         foot.addView(detail,new LayoutParams(0,-2,1));
-        command(foot,"+","选项",this::options);
+        optionHint=command(foot,"+","选项",this::options);
         command(foot,"A","启动",this::launch);
         addView(foot,new LayoutParams(-1,u(80)));
         rail.setOnKeyListener((v,key,event)->{
@@ -246,6 +249,7 @@ final class HorizonHome extends LinearLayout {
             }
             return move || accept || more;
         });
+        if(!ids.isEmpty() && ids.get(0)==ADD_GAME) art.set(0,addIcon());
         for(int i=0;i<art.size();i++) tile(i);
         refreshStatus();
         select(current);
@@ -296,62 +300,60 @@ final class HorizonHome extends LinearLayout {
             }).setNegativeButton("取消",null).show();
     }
     private void settings() {
-        String config=RunReport.configuration(getContext());
         ScrollView scroll=new ScrollView(getContext());
-        LinearLayout list=line();
-        list.setOrientation(VERTICAL);
-        list.setPadding(dp(19),dp(6),dp(19),dp(10));
-        list.setBackgroundColor(paper);
-        scroll.addView(list);
-        TextView info=label(config+"\n当前桌面    HNR     ·     qlaunch 为试运行入口",20,neutral,false);
-        info.setSingleLine(false);
-        info.setMaxLines(4);
-        info.setPadding(dp(8),dp(10),dp(8),dp(12));
-        list.addView(info,new LayoutParams(-1,-2));
-        AlertDialog panel=dialog().setTitle("系统设置    ·    HNR 0.30").setView(scroll)
+        LinearLayout list=line();list.setOrientation(VERTICAL);
+        list.setPadding(dp(17),dp(6),dp(17),dp(6));scroll.addView(list);
+        AlertDialog panel=dialog().setTitle("系统设置").setView(scroll)
                 .setNegativeButton("关闭",(d,i)->cue(HomeFeedback.BACK)).create();
-        String[] captions={"菜单音效","按键触感","游戏震动","试听菜单音效","游戏图形","外观","导入密钥或固件","运行报告","开发工具"};
-        String[] keys={"sound","haptic","rumble"};
+        String[] captions={"外观","菜单音效","按键触感","游戏震动","游戏图形","游戏目录","开发者设置"};
+        String[] keys={"","sound","haptic","rumble"};
         for(int i=0;i<captions.length;i++) {
             final int choice=i;
-            LinearLayout item=line();
-            item.setPadding(dp(9),0,dp(9),0);
+            LinearLayout item=line();item.setPadding(dp(9),0,dp(9),0);
             item.addView(label(captions[i],22,ink,true),new LayoutParams(0,-2,1));
-            TextView value=label(i<3?(feedback.enabled(keys[i])?"开启":"关闭"):i==5?(dark?"深色":"浅色"):
-                    i==4?MODES[getContext().getSharedPreferences("desktop",0).getInt("graphics",0)]:
-                    i==3?(resources.available?"qlaunch":"HNR"):"›",22,aqua,true);
-            item.addView(value);
+            String value=i==0?(dark?"深色":"浅色"):i<4?(feedback.enabled(keys[i])?"开启":"关闭"):
+                    i==4?MODES[getContext().getSharedPreferences("desktop",0).getInt("graphics",0)]:"›";
+            TextView state=label(value,21,aqua,true);item.addView(state);
             tap(item,()->{
-                if(choice<3) {
-                    String key=keys[choice];
-                    feedback.toggle(key);
-                    value.setText(feedback.enabled(key)?"开启":"关闭");
-                    return;
-                }
-                if(choice==3) {
-                    Toast.makeText(getContext(),feedback.preview(),Toast.LENGTH_SHORT).show();
+                if(choice>=1 && choice<=3) {
+                    feedback.toggle(keys[choice]);
+                    state.setText(feedback.enabled(keys[choice])?"开启":"关闭");
                     return;
                 }
                 panel.dismiss();
-                cue(HomeFeedback.DIALOG);
                 switch(choice) {
+                    case 0:switchTheme();break;
                     case 4:graphics();break;
-                    case 5:switchTheme();break;
-                    case 6:actions.document();break;
-                    case 7:actions.report();break;
-                    case 8:actions.tools();break;
+                    case 5:actions.folder();break;
+                    case 6:developer();break;
                 }
             });
             list.addView(item,new LayoutParams(-1,Math.max(dp(43),u(61))));
             View rule=new View(getContext());
-            rule.setBackgroundColor(dark?0xff46484c:0xffd7dbdf);
-            list.addView(rule,new LayoutParams(-1,1));
+            rule.setBackgroundColor(dark?0xff46484c:0xffd7dbdf);list.addView(rule,-1,1);
         }
-        panel.show();
-        panel.getWindow().setBackgroundDrawable(shape(paper,dp(14)));
+        panel.show();panel.getWindow().setBackgroundDrawable(shape(paper,dp(14)));
+    }
+    private void developer() {
+        dialog().setTitle("开发者设置    ·    HNR 0.31").setItems(new String[]{"运行报告","导入密钥或固件",
+                "原版 hbmenu","开发工具","试听菜单音效"},(d,i)->{
+            switch(i) {
+                case 0:actions.report();break;
+                case 1:actions.document();break;
+                case 2:actions.open(-1);break;
+                case 3:actions.tools();break;
+                case 4:Toast.makeText(getContext(),feedback.preview(),Toast.LENGTH_SHORT).show();break;
+            }
+        }).setNegativeButton("返回",(d,i)->settings()).show();
+    }
+    private void addGame() {
+        dialog().setTitle("添加游戏").setItems(new String[]{"导入游戏文件","选择本机游戏目录","浏览网盘游戏"},(d,i)->{
+            if(i==0) actions.document();else if(i==1) actions.folder();else actions.cloud();
+        }).setNegativeButton("取消",null).show();
     }
     private void library() {
-        if(ids.isEmpty()) return;
+        if(games==null || games.isEmpty()) {addGame();return;}
+        List<GameTitle> all=new ArrayList<>(games);
         GridView grid=new GridView(getContext());
         grid.setNumColumns(GridView.AUTO_FIT);
         grid.setColumnWidth(Math.max(dp(90),u(142)));
@@ -360,44 +362,62 @@ final class HorizonHome extends LinearLayout {
         grid.setHorizontalSpacing(space);
         grid.setVerticalSpacing(space);
         grid.setAdapter(new BaseAdapter() {
-            public int getCount() {return art.size();}
-            public Object getItem(int i){return names.get(i);}
+            public int getCount() {return all.size();}
+            public Object getItem(int i){return all.get(i);}
             public long getItemId(int i){return i;}
             public View getView(int i,View old,ViewGroup parent) {
                 LinearLayout cell=line();
                 cell.setOrientation(VERTICAL);
                 cell.setGravity(Gravity.CENTER);
                 int s=Math.max(dp(84),u(130));
-                cell.addView(picture(art.get(i),names.get(i)),new LayoutParams(s,s));
-                cell.addView(label(names.get(i),17,ink,false));
+                GameTitle g=all.get(i);
+                cell.addView(picture(HomeArt.game(g,true),g.title),new LayoutParams(s,s));
+                cell.addView(label(g.title,17,ink,false));
+                cell.addView(label(hidden(g)?"已从桌面移除":"",15,aqua,false));
                 return cell;
             }
         });
         AlertDialog panel=dialog().setTitle("全部软件").setView(grid).setNegativeButton("返回",null).create();
-        grid.setOnItemClickListener((p,v,i,id)->{panel.dismiss(); select(i); launch();});
+        grid.setOnItemClickListener((p,v,i,id)->{
+            panel.dismiss();
+            int at=games.indexOf(all.get(i));
+            if(at>=0) actions.open(-2-at);
+        });
+        grid.setOnItemLongClickListener((p,v,i,id)->{panel.dismiss();actions.forget(all.get(i));return true;});
         panel.show();
         panel.getWindow().setBackgroundDrawable(shape(paper,dp(14)));
         panel.getWindow().setLayout((int)(getWidth()*.86f),(int)(getHeight()*.92f));
     }
 
-    void populate(List<CatalogProgram> programs,ArrayAdapter<String> labels,Set<String> bundled,List<GameTitle> games) {
+    private boolean hidden(GameTitle game) {
+        return getContext().getSharedPreferences("home-hidden",0).getBoolean(game.id,false);
+    }
+    private Bitmap addIcon() {
+        Bitmap icon=Bitmap.createBitmap(320,320,Bitmap.Config.ARGB_8888);
+        Canvas c=new Canvas(icon);Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(dark?0xff33383e:0xffe6eaed);c.drawRoundRect(0,0,320,320,9,9,p);
+        p.setColor(dark?0xffa4b7bd:0xff899ba5);p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(8);c.drawLine(128,160,192,160,p);c.drawLine(160,128,160,192,p);
+        return icon;
+    }
+    void populate(List<GameTitle> games) {
         row.removeAllViews();
-        names.clear(); ids.clear(); tiles.clear(); art.clear();
+        names.clear();ids.clear();tiles.clear();art.clear();
         this.games=games;
         for(int i=0;i<games.size();i++) {
             GameTitle game=games.get(i);
-            addTile(-2-i,game.title,HomeArt.game(game,games.size()>48));
+            if(!hidden(game)) addTile(-2-i,game.title,HomeArt.game(game,games.size()>48));
         }
-        addTile(-1,"Homebrew Menu",HomeArt.menuCover());
-        for(boolean priority:new boolean[]{true,false}) for(int i=0;i<programs.size();i++) {
-            CatalogProgram program=programs.get(i);
-            if(priority!=HbMenuView.EDIZON.equals(program.id)) continue;
-            String title=labels.getItem(i);
-            addTile(i,title,HbMenuView.homeIcon(program,title,bundled.contains(program.id)));
-        }
+        if(ids.isEmpty()) addTile(ADD_GAME,"添加游戏",addIcon());
         refreshStatus();
         select(current);
         rail.requestFocus();
+        rail.setAlpha(0.35f);rail.setTranslationY(u(10));
+        rail.animate().translationY(0).alpha(1).setDuration(210).start();
+    }
+    void selectGame(int index) {
+        int tile=ids.indexOf(-2-index);
+        if(tile>=0) select(tile);
     }
     private void addTile(int index,String name,Bitmap icon) {
         ids.add(index); names.add(name); art.add(icon);
@@ -418,6 +438,7 @@ final class HorizonHome extends LinearLayout {
     private void launch() { launch(false); }
     private void launch(boolean key) {
         if(ids.isEmpty() || deciding) return;
+        if(ids.get(current)==ADD_GAME) {cue(HomeFeedback.OK);addGame();return;}
         cue(HomeFeedback.LAUNCH);
         if(!resources.available) { actions.open(ids.get(current)); return; }
         deciding=true;
@@ -432,6 +453,8 @@ final class HorizonHome extends LinearLayout {
     }
     private void move(int index) {
         if(index<0 || index>=tiles.size() || index==current) return;
+        title.setTranslationY(u(4));title.setAlpha(.32f);
+        title.animate().translationY(0).alpha(1).setDuration(160).start();
         select(index);
         cue(HomeFeedback.MOVE);
         ImageView active=tiles.get(current);
@@ -445,29 +468,22 @@ final class HorizonHome extends LinearLayout {
         float left=Math.max(gap,Math.min(center-title.getWidth()/2f,getWidth()-gap-title.getWidth()));
         title.setTranslationX(left-gap);
     }
-    private GameTitle original() {
-        if(ids.isEmpty() || ids.get(current)>-2) return null;
-        GameTitle game=games.get(-2-ids.get(current));
-        return game.source==null?null:game;
-    }
     private void options() {
+        if(ids.isEmpty()) return;
         cue(HomeFeedback.OK);
-        GameTitle game=original();
-        if(game!=null) actions.forget(game);
-        else if(!ids.isEmpty()) dialog().setTitle(names.get(current))
-                .setItems(new String[]{"启动","查看运行报告"},(d,i)->{if(i==0) launch();else actions.report();}).show();
+        int id=ids.get(current);
+        if(id==ADD_GAME) addGame();
+        else if(-2-id<games.size()) actions.forget(games.get(-2-id));
     }
     void select(int index) {
         if(tiles.isEmpty()) return;
         current=Math.max(0,Math.min(tiles.size()-1,index));
         title.setText(names.get(current));
         title.post(this::alignTitle);
-        int id=ids.get(current);
-        if(id<=-2) {
-            GameTitle game=games.get(-2-id);
-            detail.setText(game.format+(GameFolder.scanned(game)?"   游戏目录":game.source!=null?"   原始文件":game.builtIn?"   内置游戏":"   本机自制程序"));
-        } else detail.setText(id==-1?"hbmenu 3.6.1":"由原版 hbmenu 启动");
-        update.setVisibility(original()==null?GONE:VISIBLE);
+        boolean empty=ids.get(current)==ADD_GAME;
+        optionHint.setVisibility(empty?GONE:VISIBLE);
+        acceptCaption.setText(empty?"添加":"启动");
+        detail.setText("");
         for(int i=0;i<tiles.size();i++) {
             ImageView v=tiles.get(i);
             boolean focus=i==current;
@@ -486,5 +502,9 @@ final class HorizonHome extends LinearLayout {
         });
     }
     void step(int delta) { move(current+delta); }
-    void notice(String text) { detail.setText(text); }
+    void notice(String text) {
+        removeCallbacks(clearNotice);
+        detail.setText(text);
+        postDelayed(clearNotice,4000);
+    }
 }

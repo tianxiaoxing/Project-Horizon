@@ -18,7 +18,7 @@ final class RetailLibrary {
 
     private static GameTitle entry(Uri uri,String label) {
         String id=RuntimeCore.imageId(uri.toString().getBytes(StandardCharsets.UTF_8));
-        return new GameTitle(id,label.substring(3),label.substring(0,3),false,uri);
+        return new GameTitle(id,label.substring(3),label.substring(0,3),uri);
     }
 
     static void restore(Context c,List<GameTitle> titles) {

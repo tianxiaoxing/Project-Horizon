@@ -112,6 +112,7 @@ final class GameFolder {
                             format=pfs.format();
                         } else if(!"XCI".equals(format)) { skipped++; continue; }
                         GameTitle game=RetailLibrary.document(uri,HorizonPackage.gameName(filename,format));
+                        if(c.getSharedPreferences("excluded-games",0).getBoolean(game.id,false)) continue;
                         found.add(game);
                         stems.put(game,name.substring(0,name.length()-4));
                     } catch(IOException | SecurityException invalid) { skipped++; }

@@ -27,11 +27,13 @@ function Run($cmd, [string[]]$arguments) {
     <instrumentation android:name="org.hnr.experimental.NszCheck" android:targetPackage="org.hnr.experimental" />
     <instrumentation android:name="org.hnr.experimental.NetDriveCheck" android:targetPackage="org.hnr.experimental" />
     <instrumentation android:name="org.hnr.experimental.DriveResumeCheck" android:targetPackage="org.hnr.experimental" />
+    <instrumentation android:name="org.hnr.experimental.PlayersCheck" android:targetPackage="org.hnr.experimental" />
+    <instrumentation android:name="org.hnr.experimental.VirtualPadCheck" android:targetPackage="org.hnr.experimental" />
 </manifest>
 "@ | Set-Content -LiteralPath "$work/AndroidManifest.xml" -Encoding utf8
 
 Run "$javaBin/javac.exe" @('-encoding','UTF-8','--release','11','-classpath',"$androidJar;$targetClasses",
-    '-d',$classes,"$PSScriptRoot/NativeIntegration.java","$PSScriptRoot/NszCheck.java","$PSScriptRoot/NetDriveCheck.java","$PSScriptRoot/DriveResumeCheck.java")
+    '-d',$classes,"$PSScriptRoot/NativeIntegration.java","$PSScriptRoot/NszCheck.java","$PSScriptRoot/NetDriveCheck.java","$PSScriptRoot/DriveResumeCheck.java","$PSScriptRoot/PlayersCheck.java","$PSScriptRoot/VirtualPadCheck.java")
 Run "$javaBin/jar.exe" @('--create','--file',"$work/classes.jar",'-C',$classes,'.')
 Run "$javaBin/java.exe" @('-cp',"$bt/lib/d8.jar",'com.android.tools.r8.D8','--min-api','26','--lib',$androidJar,
     '--classpath',$targetClasses,'--output',$work,"$work/classes.jar")
@@ -44,6 +46,19 @@ if ($CompatibilityApk) {
     }
     Copy-Item -LiteralPath $hbmenu -Destination "$assets/hbmenu.nro"
     Copy-Item -LiteralPath "$root/work/020/2048.xci" -Destination "$assets/2048.xci"
+    # Locally rebuilt, unsigned homebrew package. See android/tests/package_games.py.
+    $checksums=@{
+        'Orbit Pong.xci'='223d9380b7a7ee519bfb1da58cce039cd1d542e0fdb3fb172897fdc8091a583a'
+        '2048.nsp'='8a9a5adc2194d8018cfd3fbff7ee2bf71d3ed73694c6ba92ad28852d96a337c7'
+        '2048.jpg'='8911b2abf93f7929199b16d5f0e6fcbf43b012e61f1355a69c041dd4c7bba3df'
+        '2048-LICENSE.txt'='0be31ab7d370ec84e0228ea77bc8222764e2ae7ce3d7dc4b5c2ee66411b089d8'
+    }
+    foreach($file in $checksums.Keys) {
+        if ((Get-FileHash -LiteralPath "$root/work/020/$file").Hash -ne $checksums[$file]) {
+            throw "Unexpected $file. Rebuild the local homebrew test package per android/tests/package_games.py"
+        }
+        Copy-Item -LiteralPath "$root/work/020/$file" -Destination "$assets/"
+    }
     $link += @('-A',$assets)
 }
 Run "$bt/aapt2.exe" $link

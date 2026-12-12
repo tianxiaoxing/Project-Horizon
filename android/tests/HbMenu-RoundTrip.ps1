@@ -81,7 +81,7 @@ if ($Game) {
         Tap "//*[contains(@text,'导入')]"
         Tap "//*[@text='2048.$suffix']"
     }
-    $null=WaitNode "//*[@content-desc='2048']"
+    $null=WaitNode "//*[@text='导入游戏']"
     Capture '00-home'
     OpenGuest 'nsp'
     ConfirmGame 'NSP' '01-nsp'
@@ -119,11 +119,12 @@ if ($Game) {
     return
 }
 if ($ThirdParty) {
-    $null=WaitNode "//*[@content-desc='Homebrew Menu']"
+    $null=WaitNode "//*[@text='系统设置']"
     Capture '00-home'
 }
-Tap "//*[@content-desc='Homebrew Menu']"
-Tap "//*[@text='启动']"
+Tap "//*[@text='系统设置']"
+Tap "//*[@text='开发者设置']"
+Tap "//*[@text='原版 hbmenu']"
 if ($ThirdParty) {
     SelectProgram 'EdiZon SE'
     Capture '01-original-menu'
@@ -158,7 +159,7 @@ if ($ThirdParty) {
     CheckReturn 'EdiZon SE 已退出' 'EdiZon SE'
     Capture '10-library'
     Tap "//*[@text='桌面']"
-    $null=WaitNode "//*[@content-desc='Homebrew Menu']"
+    $null=WaitNode "//*[@text='系统设置']"
     'PASS desktop, hbl.nsp, original hbmenu, EdiZon SE, touch L X R A, relaunch, About, gamepad B, library and desktop'
     return
 }
@@ -194,7 +195,8 @@ foreach ($i in @(1,2)) {
 if ($counts[1] -ne $counts[0]+1) { throw 'Visit counter did not persist' }
 Device @('shell','am','force-stop','org.hnr.experimental') | Out-Null
 Device @('shell','am','start','-W','-n','org.hnr.experimental/.MainActivity') | Out-Null
-Tap "//*[@content-desc='Homebrew Menu']"
-Tap "//*[@text='启动']"
+Tap "//*[@text='系统设置']"
+Tap "//*[@text='开发者设置']"
+Tap "//*[@text='原版 hbmenu']"
 if ((Focus) -ne 'hbmenu 程序库 · 显示与存档手记') { throw 'Focus lost on application restart' }
 'PASS hbmenu touch, D-pad, idle guest resume, maze completion, guest exit, Android back, save and focus restoration'

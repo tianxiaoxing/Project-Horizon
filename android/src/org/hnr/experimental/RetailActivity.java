@@ -5,11 +5,9 @@ import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.Application;
 import android.content.Intent;
-import android.graphics.Canvas;
+import static org.hnr.experimental.VirtualPad.*;
 import android.graphics.Color;
-import android.graphics.Paint;
 import android.graphics.PixelFormat;
-import android.graphics.drawable.GradientDrawable;
 import android.hardware.input.InputManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -43,14 +41,15 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     private static volatile RetailActivity current;
     private final Handler main=new Handler(Looper.getMainLooper());
     private volatile boolean receivedFrame, stopping;
-    private boolean resumed, started, loaded, finished, userExit, visible=true;
+    private boolean resumed, started, loaded, finished, userExit;
     private final Runnable firstFrameTimeout=()->{
         if(!receivedFrame) stopSession("等待游戏首帧超时");
     };
     private String stopMessage;
     private Surface surface;
     private TextView status;
-    private View waitIcon;
+    private LaunchScreen launch;
+    private TextView warningLabel;
     private long lastFrameTime, lastPulseTime, frames, black, repeats;
     private String waitingReason="";
     private boolean warning;
@@ -62,11 +61,19 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             a.lastPulseTime=android.os.SystemClock.elapsedRealtime();
             if(frames!=a.frames) {
                 a.lastFrameTime=a.lastPulseTime;
+                if(a.receivedFrame) {
+                    a.launch.reveal();
+                    a.overlay.setVisibility(View.VISIBLE);
+                }
                 if(a.warning) {
                     a.warning=false;
-                    a.status.setVisibility(View.GONE);
+                    a.warningLabel.setVisibility(View.GONE);
                     RunReport.event(a,"已恢复提交非黑画面");
                 }
+            }
+            if(a.receivedFrame && frames==a.frames && black>a.black && a.lastPulseTime-a.lastFrameTime>=1200) {
+                a.launch.showAgain(shaders>0?"正在准备着色器…":"正在等待游戏画面…");
+                a.overlay.setVisibility(View.VISIBLE);
             }
             a.waitingReason=black>a.black?"核心持续输出纯黑画面":repeats>a.repeats?"核心重复上一帧":"尚无新画面";
             if(shaders>0) a.waitingReason+=" · 编译着色器 "+shaders;
@@ -85,23 +92,22 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
                     RunReport.event(RetailActivity.this,"画面等待 · "+reason);
                     warning=true;
                 }
-                status.setText(reason+"   "+(now-lastFrameTime)/1000+" 秒    ·    可按返回退出");
-                status.setVisibility(View.VISIBLE);
+                long seconds=(now-lastFrameTime)/1000;
+                if(launch.getVisibility()==View.VISIBLE) {
+                    status.setText((reason.contains("着色器")?"正在准备着色器":"正在等待游戏画面")+"   ·   "+seconds+" 秒");
+                } else if(seconds>=10 && !reason.contains("重复")) {
+                    warningLabel.setText("等待游戏响应   ·   "+seconds+" 秒");
+                    warningLabel.setVisibility(View.VISIBLE);
+                }
             }
             main.postDelayed(this,1000);
         }
     };
-    private FrameLayout overlay;
-    private int keys, touch, axes, hardwareLx, hardwareLy, hardwareRx, hardwareRy;
+    private VirtualPad overlay;
+    private int keys, axes, hardwareLx, hardwareLy, hardwareRx, hardwareRy;
     private int keyDevice=-1, stickDevice=-1;
-    private Stick left, right;
-
-    // RETRO_DEVICE_ID_JOYPAD_* positions (X/Y analog axes point right/down).
-    private static final int B=1, Y=2, MINUS=4, PLUS=8, UP=16, DOWN=32, LEFT=64, RIGHT=128,
-            A=256, X=512, L=1024, R=2048, ZL=4096, ZR=8192, LS=16384, RS=32768;
 
     private android.os.Vibrator motor;
-    private boolean touchFeedback;
     private volatile boolean allowMotor;
 
     private static boolean hasMotor() {
@@ -129,7 +135,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     private final Runnable slowLoad=new Runnable() {
         @Override public void run() {
             if(stopping || finished || loaded) return;
-            status.setText("核心仍在加载…  可点上方退出");
+            status.setText("正在加载游戏资源…");
             RunReport.event(RetailActivity.this,"等待核心载入 · "+RunReport.resources(RetailActivity.this));
             main.postDelayed(this,45_000);
         }
@@ -160,15 +166,17 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         activity.main.post(()->{
             if(activity.finished || activity.stopping || activity.loaded) return;
             activity.loaded=true;
+            activity.launch.usePadExit();
             activity.lastFrameTime=activity.lastPulseTime=android.os.SystemClock.elapsedRealtime();
             activity.main.postDelayed(activity.checkFrames,1000);
             activity.main.removeCallbacks(activity.slowLoad);
             activity.main.removeCallbacks(activity.loadTimeout);
             activity.targetHz=hz;
             activity.refreshRate();
-            if(!activity.receivedFrame && activity.surface!=null) {
+            if(!activity.receivedFrame) {
                 activity.status.setText("游戏已载入，正在等待画面…");
-                activity.main.postDelayed(activity.firstFrameTimeout,120_000);
+                activity.overlay.setVisibility(View.VISIBLE);
+                if(activity.surface!=null) activity.main.postDelayed(activity.firstFrameTimeout,120_000);
             }
         });
     }
@@ -180,11 +188,10 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         RunReport.local(activity,"首个非纯色画面已提交 · "+RunReport.resources(activity));
         activity.main.post(()->{
             activity.main.removeCallbacks(activity.firstFrameTimeout);
-            if(activity.waitIcon!=null) {
-                activity.waitIcon.clearAnimation();
-                activity.waitIcon.setVisibility(View.GONE);
+            if(!activity.stopping && !activity.finished) {
+                activity.overlay.setVisibility(View.VISIBLE);
+                activity.launch.reveal();
             }
-            if(!activity.stopping && !activity.finished) activity.status.setVisibility(View.GONE);
         });
     }
 
@@ -212,30 +219,24 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         video.getHolder().setFormat(PixelFormat.RGBA_8888);
         video.getHolder().addCallback(this);
         root.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
-        MenuResources resources=new MenuResources(this);
-        if(resources.available) {
-            android.widget.ImageView spinner=new android.widget.ImageView(this);
-            spinner.setImageBitmap(resources.mask("waiticon_00",Color.WHITE));
-            int size=Math.round(getResources().getDisplayMetrics().density*42);
-            spinner.setTranslationY(-size*1.45f);
-            root.addView(spinner,new FrameLayout.LayoutParams(size,size,Gravity.CENTER));
-            spinner.startAnimation(resources.motion("Waiticon_Wait",true));
-            waitIcon=spinner;
-        }
-        status=label("",16);
-        String title=getIntent().getStringExtra("title");
-        status.setText((title==null ? "" : title+"\n")+"正在载入游戏…");
-        root.addView(status,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
-        overlay=new FrameLayout(this);
-        overlay.setMotionEventSplittingEnabled(true);
-        overlay.addOnLayoutChangeListener((v,l,t,r,b,pl,pt,pr,pb)->{
-            if(r-l!=pr-pl || b-t!=pb-pt) arrange();
-        });
+        byte[] jpeg=getIntent().getByteArrayExtra("cover");
+        android.graphics.Bitmap cover=jpeg==null?null:android.graphics.BitmapFactory.decodeByteArray(jpeg,0,jpeg.length);
+        launch=new LaunchScreen(this,getIntent().getStringExtra("title"),cover,
+                getIntent().getBooleanExtra("dark",false),this::exitGame);
+        status=launch.status;
+        root.addView(launch,new FrameLayout.LayoutParams(-1,-1));
+        warningLabel=label("",13);
+        warningLabel.setVisibility(View.GONE);
+        warningLabel.setBackgroundColor(0x8f1f2935);
+        root.addView(warningLabel,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER_HORIZONTAL|Gravity.BOTTOM));
+        overlay=new VirtualPad(this,getIntent().getIntExtra("padSize",1),
+                getIntent().getIntExtra("padOpacity",1),getIntent().getBooleanExtra("haptic",true),
+                this::sendInput,this::exitGame);
+        overlay.setVisibility(View.INVISIBLE);
         root.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
         setContentView(root);
         immersive();
         current=this;
-        touchFeedback=getIntent().getBooleanExtra("haptic",true);
         if(getIntent().getBooleanExtra("rumble",true)) {
             android.os.Vibrator device=getSystemService(android.os.Vibrator.class);
             if(device!=null && device.hasVibrator()) motor=device;
@@ -352,9 +353,9 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
                         main.postDelayed(loadTimeout,240_000);
                     }
                 });
-                String system=directory(RetailContent.system(this));
-                String save=directory(new File(getFilesDir(),"QLaunch".equals(getIntent().getStringExtra("format"))
-                        ? "switch/system-applet-save" : "switch/save"));
+                int player=getIntent().getIntExtra("player",0);
+                String system=directory(Players.system(this,player));
+                String save=directory(new File(Players.home(this,player),"switch/save"));
                 int graphics=getIntent().getIntExtra("graphics",0);
                 RunReport.local(this,graphics==1?"兼容 1× · Accurate · 最近邻 · 短黑帧保护 150 ms":
                         "标准 1× · Auto · 双线性");
@@ -408,8 +409,9 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         main.removeCallbacks(firstFrameTimeout);
         stopMessage=message;
         RunReport.event(this,"请求停止 · "+message);
-        status.setText("正在退出游戏…");
-        status.setVisibility(View.VISIBLE);
+        overlay.setVisibility(View.INVISIBLE);
+        warningLabel.setVisibility(View.GONE);
+        launch.showAgain("正在退出游戏…");
         requestStop();
         main.postDelayed(()->report("核心未响应，已中断游戏"),loaded ? 30_000 : 10_000);
     }
@@ -427,6 +429,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         setResult(RESULT_OK,new Intent().putExtra("outcome",message).putExtra("frame",receivedFrame)
             .putExtra("cleanExit",cleanExit));
         finish();
+        overridePendingTransition(android.R.anim.fade_in,android.R.anim.fade_out);
     }
 
     private boolean inGameProcess() {
@@ -461,16 +464,14 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
 
     private void sendInput() {
         if(!started || stopping || finished) return;
-        boolean l=left!=null && left.held, r=right!=null && right.held;
-        controls(keys|touch|axes, l?left.x:hardwareLx,l?left.y:hardwareLy,
-                r?right.x:hardwareRx,r?right.y:hardwareRy);
+        controls(keys|overlay.touch|axes,overlay.lx(hardwareLx),overlay.ly(hardwareLy),
+                overlay.rx(hardwareRx),overlay.ry(hardwareRy));
     }
     private void clearInput() {
-        keys=touch=0;
+        keys=0;
         keyDevice=-1;
         resetAxes();
-        if(left!=null) left.release();
-        if(right!=null) right.release();
+        if(overlay!=null) overlay.clearPad();
         sendInput();
     }
     private void resetAxes() {
@@ -521,11 +522,6 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         sendInput();
         return true;
     }
-    private static int analog(float value) {
-        if(Math.abs(value)<.13f) return 0;
-        return Math.round(32767*Math.max(-1f,Math.min(1f,value)));
-    }
-
     private static boolean centered(InputDevice pad,int axis) {
         InputDevice.MotionRange range=pad.getMotionRange(axis,InputDevice.SOURCE_JOYSTICK);
         return range!=null && range.getMin()<0 && range.getMax()>0;
@@ -568,111 +564,4 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         return v;
     }
 
-    private void place(View control,float x,float y,float w,float h) {
-        FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(Math.round(w),Math.round(h));
-        p.gravity=Gravity.LEFT|Gravity.TOP;
-        p.leftMargin=Math.round(x-w/2);
-        p.topMargin=Math.round(y-h/2);
-        overlay.addView(control,p);
-    }
-
-    private void padButton(String text,int mask,float x,float y,float width,float height) {
-        TextView button=label(text,mask==0?13:16);
-        GradientDrawable background=new GradientDrawable();
-        background.setCornerRadius(height/2);
-        background.setColor(mask==0?0xbc192730:0x69203341);
-        background.setStroke(2,0x75ffffff);
-        button.setBackground(background);
-        if(!visible) button.setAlpha(.56f);
-        if(mask!=0) {
-            button.setOnTouchListener((v,event)->{
-                int action=event.getActionMasked();
-                if(action==MotionEvent.ACTION_DOWN) {
-                    if(touchFeedback) v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
-                    touch|=mask;
-                    background.setColor(0xce00847c);
-                } else if(action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL) {
-                    touch&=~mask;
-                    background.setColor(0x69203341);
-                } else return true;
-                sendInput();
-                return true;
-            });
-        } else if("退出".equals(text)) {
-            button.setOnClickListener(v->exitGame());
-        } else {
-            button.setOnClickListener(v->{visible=!visible; arrange();});
-        }
-        place(button,x,y,width,height);
-    }
-
-    private void arrange() {
-        touch=0;
-        left=right=null;
-        sendInput();
-        overlay.removeAllViews();
-        float w=overlay.getWidth(),h=overlay.getHeight();
-        float unit=Math.min(getResources().getDisplayMetrics().density*58,Math.min(w/13,h/8));
-        if(unit<=0) return;
-        padButton(visible?"隐藏":"手柄",0,w/2-.72f*unit,.58f*unit,1.33f*unit,.79f*unit);
-        padButton("退出",0,w/2+.72f*unit,.58f*unit,1.33f*unit,.79f*unit);
-        if(!visible) return;
-        float x=2.12f*unit,top=h-4.65f*unit,bottom=h-1.96f*unit,d=.91f*unit;
-        left=new Stick("左摇杆");
-        right=new Stick("右摇杆");
-        place(left,x,top,2.33f*unit,2.33f*unit);
-        place(right,w-x,bottom,2.33f*unit,2.33f*unit);
-        padButton("▲",UP,x,bottom-d,d,d);
-        padButton("▼",DOWN,x,bottom+d,d,d);
-        padButton("◀",LEFT,x-d,bottom,d,d);
-        padButton("▶",RIGHT,x+d,bottom,d,d);
-        padButton("X",X,w-x,top-d,d,d);
-        padButton("B",B,w-x,top+d,d,d);
-        padButton("Y",Y,w-x-d,top,d,d);
-        padButton("A",A,w-x+d,top,d,d);
-        padButton("ZL",ZL,x-.82f*unit,.73f*unit,1.54f*unit,d);
-        padButton("L",L,x+.82f*unit,.73f*unit,1.54f*unit,d);
-        padButton("ZR",ZR,w-x+.82f*unit,.73f*unit,1.54f*unit,d);
-        padButton("R",R,w-x-.82f*unit,.73f*unit,1.54f*unit,d);
-        padButton("−",MINUS,4.28f*unit,.73f*unit,d,d);
-        padButton("+",PLUS,w-4.28f*unit,.73f*unit,d,d);
-        padButton("L3",LS,4.36f*unit,h-.79f*unit,d,d);
-        padButton("R3",RS,w-4.36f*unit,h-.79f*unit,d,d);
-    }
-
-    private final class Stick extends View {
-        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        boolean held;
-        int x,y;
-        Stick(String name) {
-            super(RetailActivity.this);
-            setContentDescription(name);
-        }
-        void release() {
-            held=false;
-            x=y=0;
-            invalidate();
-        }
-        @Override public boolean onTouchEvent(MotionEvent e) {
-            int action=e.getActionMasked();
-            if(action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL) release();
-            else if(action==MotionEvent.ACTION_DOWN || action==MotionEvent.ACTION_MOVE) {
-                held=true;
-                float dx=e.getX()-getWidth()/2f,dy=e.getY()-getHeight()/2f;
-                float distance=Math.max(getWidth()*.31f,(float)Math.hypot(dx,dy));
-                x=analog(dx/distance);
-                y=analog(dy/distance);
-                invalidate();
-            }
-            sendInput();
-            return true;
-        }
-        @Override protected void onDraw(Canvas canvas) {
-            float r=getWidth()/2f;
-            paint.setColor(0x691b2d39);
-            canvas.drawCircle(r,r,r,paint);
-            paint.setColor(held?0xcc00b9ad:0x8de9f2f5);
-            canvas.drawCircle(r+x*r*.62f/32767,r+y*r*.62f/32767,r*.37f,paint);
-        }
-    }
 }

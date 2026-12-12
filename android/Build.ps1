@@ -4,7 +4,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $toolsDir = Join-Path $root 'work/android-tools'
 $buildName = if ($Compatibility) { 'android-compat-build' } else { 'android-build' }
 $build = (New-Item -ItemType Directory -Force (Join-Path $root "work/$buildName")).FullName
-$output = Join-Path $root $(if ($Compatibility) { 'outputs/hnr-android-0.30-test.apk' } else { 'outputs/hnr-android-homebrew-foundation.apk' })
+$output = Join-Path $root $(if ($Compatibility) { 'outputs/hnr-android-0.31-test.apk' } else { 'outputs/hnr-android-homebrew-foundation.apk' })
 $lock = Get-Content (Join-Path $PSScriptRoot 'toolchain.lock.json') -Raw | ConvertFrom-Json
 foreach ($entry in @(@('jdk.zip', $lock.jdk.sha256), @('platform-36_r02.zip', $lock.platform.sha256), @('build-tools_r36_windows.zip', $lock.buildTools.sha256))) {
     if ((Get-FileHash (Join-Path $toolsDir $entry[0]) -Algorithm SHA256).Hash -ne $entry[1]) {
@@ -69,7 +69,7 @@ Run $javac @('-encoding','UTF-8','--release','11','-classpath',$jar,'-d',$classe
 Run $java @('-cp',"$kotlinDir/lib/*",'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
     '-kotlin-home',$kotlinDir,'-jvm-target','11','-classpath',"$classes;$jar",
     '-d',$classes,"$PSScriptRoot/kotlin/org/hnr/experimental/NativeRuntime.kt")
-Run $javac @('-encoding','UTF-8','--release','11','-classpath',"$classes;$jar;$stdlib",'-d',$classes,"$source/CatalogProgram.java","$source/MediaPlayback.java","$source/GuestSurface.java","$source/HomeArt.java","$source/MenuResources.java","$source/GameFolder.java","$source/TitleIcon.java","$source/CloudLibrary.java","$source/DriveDestination.java","$source/NetDrive.java","$source/DriveJob.java","$source/DriveService.java","$source/NetDiskActivity.java","$source/HomeFeedback.java","$source/HorizonHome.java","$source/HorizonPackage.java","$source/Nsz.java","$source/GameTitle.java","$source/RunReport.java","$source/CoreDiagnosis.java","$source/RetailActivity.java","$source/RetailContent.java","$source/RetailKeys.java","$source/RetailFirmware.java","$source/RetailLibrary.java","$source/NsoImage.java","$source/HbMenuView.java","$source/MainActivity.java")
+Run $javac @('-encoding','UTF-8','--release','11','-classpath',"$classes;$jar;$stdlib",'-d',$classes,"$source/CatalogProgram.java","$source/MediaPlayback.java","$source/GuestSurface.java","$source/HomeArt.java","$source/Players.java","$source/PlayerPanel.java","$source/LaunchScreen.java","$source/VirtualPad.java","$source/MenuResources.java","$source/GameFolder.java","$source/TitleIcon.java","$source/CloudLibrary.java","$source/DriveDestination.java","$source/NetDrive.java","$source/DriveJob.java","$source/DriveService.java","$source/NetDiskActivity.java","$source/HomeFeedback.java","$source/HorizonHome.java","$source/HorizonPackage.java","$source/Nsz.java","$source/GameTitle.java","$source/RunReport.java","$source/CoreDiagnosis.java","$source/RetailActivity.java","$source/RetailContent.java","$source/RetailKeys.java","$source/RetailFirmware.java","$source/RetailLibrary.java","$source/NsoImage.java","$source/HbMenuView.java","$source/MainActivity.java")
 Run "$env:JAVA_HOME/bin/jar.exe" @('--create','--file',"$build/classes.jar",'-C',$classes,'.')
 Run $java @('-cp',"$bt/lib/d8.jar",'com.android.tools.r8.D8','--min-api','26','--lib',$jar,'--output',$build,"$build/classes.jar",$stdlib)
 $manifest = [xml](Get-Content (Join-Path $PSScriptRoot 'AndroidManifest.xml') -Raw)
@@ -97,8 +97,8 @@ if ($Compatibility) {
     $udp = $manifest.CreateElement('uses-permission')
     [void]$udp.SetAttribute('name', $androidNs, 'android.permission.INTERNET')
     [void]$manifest.DocumentElement.InsertBefore($udp,$manifest.SelectSingleNode('/manifest/application'))
-    $manifest.DocumentElement.SetAttribute('versionCode', $androidNs, '31')
-    $manifest.DocumentElement.SetAttribute('versionName', $androidNs, '0.30-test')
+    $manifest.DocumentElement.SetAttribute('versionCode', $androidNs, '32')
+    $manifest.DocumentElement.SetAttribute('versionName', $androidNs, '0.31-test')
     [void]$manifest.SelectSingleNode('/manifest/application').SetAttribute('appCategory',$androidNs,'game')
     [void]$manifest.SelectSingleNode('/manifest/application').SetAttribute('icon',$androidNs,'@mipmap/launcher')
     $manifest.SelectSingleNode('/manifest/application/activity').SetAttribute('screenOrientation', $androidNs, 'sensorLandscape')
