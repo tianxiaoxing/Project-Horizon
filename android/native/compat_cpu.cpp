@@ -27,8 +27,6 @@ private:
     size_t mapped_heap_ = 0;
     std::map<uint64_t, size_t> shared_;
     uint64_t library_call_ = 0;
-    enum FbApi { Create, Linear, Close, Begin, End, FbCount };
-    std::array<uint64_t,FbCount> fb_{};
     uint64_t buttons_ = 0;
     struct Context {
         uc_context* ptr = nullptr;
@@ -63,6 +61,7 @@ private:
     uint64_t active_worker_ = 0, caller_pc_ = 0, join_result_ = 0;
     Fault schedule(uint64_t offset, uint64_t& pc, uint64_t x0, uint64_t x1);
     Fault worker_return(uint64_t& pc);
+    Fault present_surface();
     Fault menu_call(uint64_t& pc);
     int present_menu();
     static void on_library(uc_engine* engine, uint64_t pc, uint32_t, void* data) {
@@ -295,7 +294,7 @@ void Cpu::interrupt() {
                 return;
             }
         }
-        if (switching_ || exec_.waiting_for_button) uc_emu_stop(cpu_);
+        if (switching_ || exec_.waiting_for_button || (exec_.menu && exec_.menu->frame_pending)) uc_emu_stop(cpu_);
     } catch (const std::bad_alloc&) {
         stop(Fault::map);
     }
@@ -394,61 +393,33 @@ Fault Cpu::worker_return(uint64_t& pc) {
     return Fault::none;
 }
 
+Fault Cpu::present_surface() {
+    auto& menu = *exec_.menu;
+    menu.frame_pending = false;
+    ++menu.frames;
+    waits_ = 0;
+    if (buttons_ && !menu.continuous) {
+        buttons_ = 0;
+    } else {
+        const int event = menu.present("", menu.frames, menu.display_route);
+        if (event < 0) return Fault::stopped;
+        buttons_ = event;
+    }
+    menu.input(buttons_);
+    if (!tasks_.empty()) switching_ = true;
+    return Fault::none;
+}
+
 // Host implementations of the offline worker and graphics backends in the
 // pinned 3.6.1 build. The guest owns the UI, filesystem scan and next-load ABI.
 Fault Cpu::menu_call(uint64_t& pc) {
     auto& menu = *exec_.menu;
     const uint64_t offset = library_call_ - (exec_.entry - 0x80);
-    const auto call = library_call_;
     library_call_ = 0;
     uint64_t x0 = 0, x1 = 0;
     if (failed(uc_reg_read(cpu_, UC_ARM64_REG_X0, &x0)) ||
         failed(uc_reg_read(cpu_, UC_ARM64_REG_X1, &x1)) ||
         failed(uc_reg_read(cpu_, UC_ARM64_REG_LR, &pc))) return Fault::instruction;
-    // EdiZon draws directly into the linear RGBA buffer returned by libnx.
-    // Enter and leave only at the pinned framebuffer ABI boundaries.
-    if (!menu.loader) {
-        const auto api=std::find(fb_.begin(),fb_.end(),call)-fb_.begin();
-        auto reg = [&](int i) {
-            uint64_t v=0;
-            uc_reg_read(cpu_,UC_ARM64_REG_X0+i,&v);
-            return static_cast<unsigned>(v);
-        };
-        switch(api) {
-            case Create:
-                if (reg(2)!=1280 || reg(3)!=720 || reg(4)!=1) return Fault::map;
-                menu.graphics=true;
-                x0=0; break;
-            case Linear: x0=0; break;
-            case Close: menu.graphics=false; x0=0; break;
-            case Begin: {
-                if(!menu.graphics) return Fault::map;
-                const uint32_t stride=1280*4;
-                if (x1 && failed(uc_mem_write(cpu_,x1,&stride,4))) return Fault::map;
-                x0=MenuSession::surface;
-                break;
-            }
-            case End: {
-                if(!menu.graphics) return Fault::map;
-                ++menu.frames;
-                waits_=0;
-                if (buttons_ && !menu.continuous) {
-                    buttons_=0;
-                    menu.input(0);
-                    if (!tasks_.empty()) switching_=true;
-                    break;
-                }
-                int event=menu.present("",menu.frames,0);
-                if (event<0) return Fault::stopped;
-                buttons_=event;
-                menu.input(event);
-                if (!tasks_.empty()) switching_=true;
-                break;
-            }
-            default: return Fault::instruction;
-        }
-        return failed(uc_reg_write(cpu_, UC_ARM64_REG_X0, &x0)) ? Fault::instruction : Fault::none;
-    }
     switch (offset) {
         case 0x213b0: {
             char message[256]{};
@@ -540,53 +511,6 @@ Fault Cpu::run(const std::vector<CpuRegion>& regions) {
     uc_hook interrupt_hook{}, block_hook{};
     if (failed(uc_hook_add(cpu_, &interrupt_hook, UC_HOOK_INTR, reinterpret_cast<void*>(on_interrupt), this, 1, 0)) ||
         (!exec_.menu && failed(uc_hook_add(cpu_, &block_hook, UC_HOOK_BLOCK, reinterpret_cast<void*>(on_block), this, 1, 0)))) return Fault::map;
-    if (exec_.menu && !exec_.menu->loader) {
-        if (exec_.menu->game()) {
-            // Resolve all five libnx linear framebuffer entry points together.
-            // Match the compiled library, independent of its position in .text.
-            constexpr uint32_t variants[][FbCount][6]={{
-                {0xa9a47bfd,0x910003fd,0xa90573fb,0xb4000500,0xa90153f3,0xaa0003f3},
-                {0xb40003e0,0xa9be7bfd,0x910003fd,0xa90153f3,0xaa0003f3,0x39413001},
-                {0xb40003e0,0xa9be7bfd,0x910003fd,0xa90153f3,0xaa0003f3,0x39413000},
-                {0xa9bd7bfd,0x910003fd,0xa90153f3,0xaa0003f3,0x39413000,0x360002e0},
-                {0xa9bc7bfd,0x910003fd,0xa90153f3,0xaa0003f3,0x39413000,0x360004a0}
-            },{
-                {0xb40011e0,0xa9a47bfd,0x910003fd,0xa90153f3,0xaa0003f3,0xaa0103e0},
-                {0xb40003e0,0x39413002,0xaa0003e1,0x52822b20,0x36000082,0xf9401822},
-                {0xb4000400,0x39413001,0x360003c1,0xa9be7bfd,0xaa0003e1,0x910003fd},
-                {0xaa0103e4,0x39413001,0x36000321,0xaa0003e3,0xa9bd7bfd,0xd2800002},
-                {0xa9bc7bfd,0x910003fd,0xa90153f3,0xaa0003f3,0x39413000,0x36000aa0}
-            }};
-            const auto& text=regions.front();
-            if (!text.initial || text.address!=exec_.entry || text.size!=exec_.menu->ro_start) return Fault::map;
-            for(const auto& entry:variants) {
-                std::array<uint64_t,FbCount> symbols{};
-                for (size_t i=0;i+sizeof(entry[0])<=text.size;i+=4) {
-                    for (unsigned j=0;j<FbCount;j++) {
-                        if (!std::memcmp(text.initial+i,entry[j],sizeof(entry[j]))) {
-                            if(symbols[j]) return Fault::image;
-                            symbols[j]=text.address+i;
-                        }
-                    }
-                }
-                if (std::find(symbols.begin(),symbols.end(),0)==symbols.end()) {
-                    fb_=symbols;
-                    break;
-                }
-            }
-            if (!fb_[Create]) {
-                exec_.diagnostic="Unsupported display library";
-                return Fault::image;
-            }
-        } else {
-            const auto address=exec_.entry-0x80+exec_.menu->fb_create;
-            fb_={address,address-0xf0,address-0x60,address+0x290,address+0x310};
-        }
-        for (auto address : fb_) {
-            uc_hook hook{};
-            if (failed(uc_hook_add(cpu_, &hook, UC_HOOK_CODE, reinterpret_cast<void*>(on_library),this,address,address))) return Fault::map;
-        }
-    }
     if (exec_.menu && exec_.menu->loader && !exec_.menu->system_entry) {
         for (unsigned offset : {0x213b0,0x8f30,0x1916a0,0x191720,0x191460,0x191520,0x1914c0,
                                 0xba30,0xbcb0,0xbd10,0xbd60}) {
@@ -606,6 +530,11 @@ Fault Cpu::run(const std::vector<CpuRegion>& regions) {
             return Fault::instruction;
         }
         if (exec_.menu && (exec_.menu->stopped() || exec_.stopped())) return Fault::stopped;
+        if (exec_.menu && exec_.menu->frame_pending) {
+            const auto status = present_surface();
+            if (status != Fault::none) return status;
+            if (!switching_) continue;
+        }
         if (switching_) {
             auto result=switch_task(pc);
             if(result!=Fault::none) return result;

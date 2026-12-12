@@ -335,7 +335,7 @@ final class HorizonHome extends LinearLayout {
         panel.show();panel.getWindow().setBackgroundDrawable(shape(paper,dp(14)));
     }
     private void developer() {
-        dialog().setTitle("开发者设置    ·    HNR 0.31").setItems(new String[]{"运行报告","导入密钥或固件",
+        dialog().setTitle("开发者设置    ·    HNR 0.32").setItems(new String[]{"运行报告","导入密钥或固件",
                 "原版 hbmenu","开发工具","试听菜单音效"},(d,i)->{
             switch(i) {
                 case 0:actions.report();break;

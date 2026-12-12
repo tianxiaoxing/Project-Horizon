@@ -54,7 +54,15 @@ final class HbMenuView extends View {
         boolean continuous=game!=null && !GameTitle.BUNDLED.equals(id);
         Bitmap shared=game!=null?Bitmap.createBitmap(WIDTH,HEIGHT,Bitmap.Config.ARGB_8888):null;
         long[] deadline={System.nanoTime()};
-        return runApplication(image,font,signals,charge,(pixels,path,number,unused) -> {
+        int[] lastRoute={0};
+        return runApplication(image,font,signals,charge,(pixels,path,number,route) -> {
+            if (route!=lastRoute[0]) {
+                lastRoute[0]=route;
+                String mode=route==1?"Vulkan 转换 · 首帧与 CPU 逐字节一致":
+                        route==3?"首帧像素不一致 · 已切至 CPU":"Vulkan 计算不可用 · 已切至 CPU";
+                RunReport.event(context,"HNR nvdrv / VI · 1280×720 RGBA8 · "+mode);
+                android.util.Log.i("HNR.VI",mode);
+            }
             if (stop.get()) return CANCEL;
             Bitmap frame=shared!=null?shared:Bitmap.createBitmap(WIDTH,HEIGHT,Bitmap.Config.ARGB_8888);
             frame.copyPixelsFromBuffer(pixels);

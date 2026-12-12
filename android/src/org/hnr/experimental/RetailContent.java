@@ -17,6 +17,7 @@ import java.io.*;
 final class RetailContent implements Closeable {
     private static native String driverBlocker();
     static native String driverSummary();
+    static native String surfaceProbe();
     interface Progress { void update(int percent) throws IOException; }
     final String path;
     private final AssetFileDescriptor descriptor;

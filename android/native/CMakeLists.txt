@@ -11,7 +11,13 @@ if(HNR_UNICORN_ROOT)
         IMPORTED_LOCATION "${HNR_UNICORN_ROOT}/engine-${ANDROID_ABI}/libunicorn.so")
     target_include_directories(hnr_runtime PRIVATE "${HNR_UNICORN_ROOT}/unicorn-2.1.4/include")
     target_compile_definitions(hnr_runtime PRIVATE HNR_ENABLE_COMPAT_CPU)
-    target_sources(hnr_runtime PRIVATE compat_cpu.cpp retail.cpp nsz.cpp)
+    find_program(HNR_GLSLC glslc PATHS "${CMAKE_ANDROID_NDK}/shader-tools/windows-x86_64"
+        "${CMAKE_ANDROID_NDK}/shader-tools/linux-x86_64" "${CMAKE_ANDROID_NDK}/shader-tools/darwin-x86_64" REQUIRED)
+    add_custom_command(OUTPUT surface.inc
+        COMMAND "${HNR_GLSLC}" -O -mfmt=c "${CMAKE_CURRENT_SOURCE_DIR}/surface.comp" -o surface.inc
+        DEPENDS surface.comp VERBATIM)
+    target_include_directories(hnr_runtime PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_sources(hnr_runtime PRIVATE compat_cpu.cpp retail.cpp nsz.cpp "${CMAKE_CURRENT_BINARY_DIR}/surface.inc")
     target_include_directories(hnr_runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../work/021")
     target_link_libraries(hnr_runtime PRIVATE android dl log)
     target_link_libraries(hnr_runtime PRIVATE hnr_unicorn)

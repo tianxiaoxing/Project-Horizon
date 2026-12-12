@@ -45,12 +45,15 @@ constexpr size_t kStackSize = 0x40000;
 constexpr uint64_t kGuestHeap = kGuestBase + 0x02000000;
 constexpr size_t kHeapUnit = 0x200000;
 constexpr size_t kHeapMax = 0x1000000;
+// Keep the original working heap plus 8 MiB of nvdrv transfer memory,
+// two 3.75 MiB surfaces and a linear canvas, rounded up to heap granularity.
+constexpr size_t kDisplayHeapMax = kHeapMax + 10 * kHeapUnit;
 constexpr uint64_t kAddressSpaceStart = 0x08000000;
 constexpr uint64_t kAddressSpaceEnd = 0x8000000000;
 constexpr uint64_t kAliasStart = 0x7200000000;
 constexpr uint64_t kAliasSize = 0x04000000;
 #if defined(HNR_ENABLE_COMPAT_CPU)
-constexpr uint64_t kCompatReturn = kGuestHeap + kHeapMax + kGuestPage;
+constexpr uint64_t kCompatReturn = kGuestHeap + kDisplayHeapMax + kGuestPage;
 #endif
 constexpr size_t page_align(size_t size) { return (size + kGuestPage - 1) & ~(kGuestPage - 1); }
 constexpr uint32_t kCurrentThread = 0xffff8000;
@@ -102,10 +105,10 @@ struct Block { std::vector<uint32_t> instructions; };
 
 class GuestMemory {
 public:
-    GuestMemory(const uint8_t* image, const Layout& layout, bool portable)
+    GuestMemory(const uint8_t* image, const Layout& layout, bool portable, bool display)
         : image_(image), layout_(layout), portable_(portable),
           data_((portable ? page_align(layout.memory_end) : layout.memory_end) - layout.data_begin),
-          heap_(portable ? kHeapMax : 0) {
+          heap_(portable ? (display ? kDisplayHeapMax : kHeapMax) : 0) {
         std::copy(image + layout.data_begin, image + layout.file_size, data_.begin());
 #if defined(HNR_ENABLE_COMPAT_CPU)
         if (portable_) {
@@ -189,7 +192,7 @@ public:
 
     uint32_t resize_heap(uint64_t size) {
         if ((size & (kHeapUnit - 1)) != 0) return kernel_result(101);
-        if (size > kHeapMax) return kernel_result(104);
+        if (size > heap_limit()) return kernel_result(104);
         if (portable_) {
             if (size > heap_size_) std::fill(heap_.begin() + heap_size_, heap_.begin() + size, uint8_t{0});
         } else {
@@ -203,6 +206,7 @@ public:
         return 0;
     }
 
+    size_t heap_limit() const { return portable_ ? heap_.size() : kHeapMax; }
     size_t heap_size() const { return heap_size_; }
 
     void query(uint64_t address, uint8_t* out) const {
@@ -307,7 +311,7 @@ public:
 #endif
 
     size_t used_memory() const { return layout_.memory_end + kStackSize + kTlsSize + kConfigSize + heap_size_; }
-    size_t total_memory() const { return layout_.memory_end + kStackSize + kTlsSize + kConfigSize + kHeapMax + kHeapUnit; }
+    size_t total_memory() const { return layout_.memory_end + kStackSize + kTlsSize + kConfigSize + heap_limit() + kHeapUnit; }
 
 private:
     static constexpr size_t kConfigSize = 0x100;
@@ -781,7 +785,7 @@ void get_info(const GuestMemory& memory, Registers& regs) {
         case 2: regs[1] = kAliasStart; break;
         case 3: regs[1] = kAliasSize; break;
         case 4: regs[1] = kGuestHeap; break;
-        case 5: regs[1] = kHeapMax; break;
+        case 5: regs[1] = memory.heap_limit(); break;
         case 6: regs[1] = memory.total_memory(); break;
         case 7: regs[1] = memory.used_memory(); break;
         case 8: break; // The guest is not being debugged.
@@ -880,7 +884,7 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
         fault = portable ? read_layout(image, size, layout, true) : prepare_nro(image, size, layout, program, fixups);
     }
     if (fault != Fault::none) return fault;
-    GuestMemory memory(image, layout, portable);
+    GuestMemory memory(image, layout, portable, menu && !menu->loader);
     memory.init_config(syscall_hints(), menu);
     for (const auto& fixup : fixups) memory.apply(fixup);
     IpcSession ipc(portable, menu);
@@ -910,6 +914,16 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
     [[maybe_unused]] bool waiting_for_button = false;
     const auto dispatch = [&](unsigned number) -> Fault {
         const auto svc = static_cast<Svc>(number);
+        if (number == 0x15 && menu && !menu->loader) { // CreateTransferMemory for nvdrv
+            const auto base = registers[1], length = registers[2];
+            if (!length || length > 0x800000 || ((base | length) & 4095) || registers[3] ||
+                base - kGuestHeap > memory.heap_size() || length > memory.heap_size() - (base - kGuestHeap)) {
+                registers[0] = kernel_result(102);
+            } else {
+                registers[0] = ipc.transfer(static_cast<uint32_t>(length), registers[1]);
+            }
+            return Fault::none;
+        }
         if (!supported_service(svc)) return Fault::syscall;
         switch (svc) {
             case Svc::set_memory_permission:
@@ -1084,7 +1098,7 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
                                    return Fault::none;
                                }, menu, [&](uint64_t h, uint64_t n) { return ipc.shared_region(h, n); }};
         auto regions = memory.cpu_regions();
-        if (menu) {
+        if (menu && menu->loader) {
             regions.push_back({MenuSession::surface, menu->framebuffer.size(), cpu_read | cpu_write,
                                nullptr, menu->framebuffer.data()});
             regions.push_back({MenuSession::next_load, menu->launch.size(), cpu_read | cpu_write,

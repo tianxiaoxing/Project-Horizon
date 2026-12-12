@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <ctime>
+#include <cstring>
 #include <cstddef>
 #include <utility>
 
@@ -81,6 +82,7 @@ struct Request {
     uint32_t type = 0;
     bool send_pid = false;
     bool copy_process = false;
+    uint32_t transfer = 0;
     bool auto_input = false;
     bool auto_output = false;
     Buffer input;
@@ -96,7 +98,7 @@ struct Request {
     size_t payload_size = 0;
 };
 
-bool parse(const uint8_t* page, size_t size, Request& request, bool fs_domain = false, bool system = false) {
+bool parse(const uint8_t* page, size_t size, Request& request, bool fs_domain = false, bool system = false, bool nv = false) {
     if (!page || size < 0x40) return false;
     const auto type_word = read32(page, 0);
     request.type = type_word & 0xffff;
@@ -118,13 +120,20 @@ bool parse(const uint8_t* page, size_t size, Request& request, bool fs_domain = 
     size_t data_offset = 8;
     if (header & kSpecialHeader) {
         const uint32_t special = read32(page, data_offset);
-        if (request.type != kRequest || (special != 1 && special != 3)) return false;
-        request.send_pid = true;
-        request.copy_process = special == 3;
-        data_offset += 12;
-        if (request.copy_process) {
-            if (read32(page, data_offset) != kCurrentProcess) return false;
-            data_offset += 4;
+        if (request.type != kRequest) return false;
+        if (nv && special == 4) {
+            if (read32(page, 12) != kCurrentProcess || !read32(page, 16)) return false;
+            request.transfer = read32(page, 16);
+            data_offset += 12;
+        } else {
+            if (special != 1 && special != 3) return false;
+            request.send_pid = true;
+            request.copy_process = special == 3;
+            data_offset += 12;
+            if (request.copy_process) {
+                if (read32(page, data_offset) != kCurrentProcess) return false;
+                data_offset += 4;
+            }
         }
     }
     // The service advertises zero pointer capacity. AutoSelect uses A/B and zero X/C.
@@ -618,19 +627,233 @@ uint32_t IpcSession::send_fs(Entry& entry, uint8_t* page, size_t size, IpcPort& 
 }
 
 // Read the libnx CPU producer's Parcel. No guest Binder request reaches Android Binder.
-static const uint8_t* producer_arguments(const uint8_t* parcel, size_t length, size_t argument_size) {
+// Only guest handles and guest addresses cross this interface. No ioctl is sent
+// to the host driver. A synchronous display producer needs no transfer scratch.
+uint32_t IpcSession::transfer(uint32_t length, uint64_t& handle) {
+    const auto result = open(Endpoint::nv_transfer, handle);
+    if (!result) lookup(handle)->transfer_size = length;
+    return result;
+}
+
+uint32_t IpcSession::send_nv(Entry& entry, uint8_t* page, size_t size, IpcPort& port) {
+    Request r;
+    if (trace_) last_request_ = "nvdrv";
+    if (!parse(page, size, r, false, false, true)) return kInvalidUserBuffer;
+    if (r.type == kClose) {
+        entry.disconnected = true;
+        std::fill_n(page, size, uint8_t{0});
+        return 0;
+    }
+    if (trace_) last_request_ += " command " + std::to_string(r.command);
+    const auto send = [&](uint32_t result, uint64_t value = 0, unsigned bytes = 0) {
+        reply(page, size, result, 0, value, bytes);
+        return 0u;
+    };
+    if (r.type == kControl) {
+        if (r.command == 3) return send(0, 0, 2);
+        if ((r.command != 4 && r.command != 2) || !entry.initialized) return send(kNotImplemented);
+        uint64_t handle = 0;
+        const auto rc = open(Endpoint::nv, handle);
+        if (!rc) lookup(handle)->initialized = true;
+        reply(page, size, rc, handle);
+        return 0;
+    }
+    const size_t padding = r.data_offset + 32 - r.payload;
+    if (r.payload_size < padding || r.copy_process || (r.transfer && r.command != 3) ||
+        (r.send_pid && r.command != 8)) return kInvalidUserBuffer;
+    const size_t bytes = r.payload_size - padding;
+    const auto* args = page + r.payload;
+    if (r.command == 3) {
+        auto* transfer_mem = lookup(r.transfer);
+        if (entry.initialized || bytes < 4 || !transfer_mem || transfer_mem->endpoint != Endpoint::nv_transfer ||
+            !transfer_mem->transfer_size || transfer_mem->transfer_size != read32(args, 0)) return send(kInvalidHandle);
+        transfer_mem->transfer_size = 0;
+        entry.initialized = true;
+        return send(0);
+    }
+    if (!entry.initialized) return send(kInvalidState);
+    if (r.command == 8 && bytes >= 8 && r.send_pid) return send(0);
+    constexpr uint32_t map_fd = 1, ctrl_fd = 2;
+    if (r.command == 0) {
+        if (!r.input.size || r.input.size > 64 || r.output.size) return kInvalidUserBuffer;
+        const auto* raw = port.read(r.input.address, r.input.size);
+        if (!raw) return kInvalidUserBuffer;
+        const std::string_view name(reinterpret_cast<const char*>(raw), r.input.size);
+        if (name == "/dev/nvmap" && !nvmap_open_) {
+            nvmap_open_ = true;
+            return send(0, map_fd, 8);
+        }
+        if (name == "/dev/nvhost-ctrl" && !nvctrl_open_) {
+            nvctrl_open_ = true;
+            return send(0, ctrl_fd, 8);
+        }
+        return send(kNotImplemented);
+    }
+    if (bytes < 4) return kInvalidUserBuffer;
+    const auto fd = read32(args, 0);
+    if (r.command == 2) {
+        if (fd == map_fd && nvmap_open_) {
+            nvmap_open_ = false;
+            maps_.clear();
+        } else if (fd == ctrl_fd && nvctrl_open_) nvctrl_open_ = false;
+        else return send(kInvalidHandle);
+        return send(0, 0, 4);
+    }
+    if (r.command != 1 || fd != map_fd || !nvmap_open_) return send(kNotImplemented);
+    if (bytes < 8 || !valid_auto(r, page, true, true, 8)) return kInvalidUserBuffer;
+    const auto op = read32(args, 4);
+    if (trace_) last_request_ += " nvmap " + std::to_string(op & 255);
+    const size_t length = (op >> 16) & 0x3fff;
+    if (length < 8 || length > 32 || r.input.size != length || r.output.size != length) return kInvalidUserBuffer;
+    const auto* in = port.read(r.input.address, length);
+    auto* out = output_buffer(port, r.output, length, page, size);
+    if (!in || !out) return kInvalidUserBuffer;
+    const auto first = read32(in, 0);
+    if (op == 0xc0080101) { // Create
+        if (!first || first > 0x2000000 || maps_.size() >= 8 || !next_map_) return send(kInvalidState);
+        const auto id = next_map_++;
+        maps_.emplace(id, Allocation{first, 0});
+        write32(out, 0, first);
+        write32(out, 4, id);
+    } else {
+        const auto id = op == 0xc008010e ? read32(in, 4) : first;
+        const auto it = maps_.find(id);
+        if (it == maps_.end()) return send(kInvalidHandle);
+        auto& map = it->second;
+        if (op == 0xc0200104) { // Alloc
+            const auto base = read64(in, 24);
+            const auto alignment = read32(in, 12);
+            if (map.address || !base || (base & 4095) || !alignment || (alignment & (alignment - 1)) ||
+                !port.write(base, map.size)) return kInvalidUserBuffer;
+            map.address = base;
+            std::memmove(out, in, length);
+        } else if (op == 0xc008010e) { // GetId
+            write32(out, 0, id);
+            write32(out, 4, id);
+        } else if (op == 0xc0180105) { // Free
+            std::fill_n(out, length, uint8_t{0});
+            write32(out, 0, id);
+            write32(out, 16, map.size);
+            maps_.erase(it);
+        } else return send(kNotImplemented);
+    }
+    return send(0, 0, 4);
+}
+
+static const uint8_t* producer_arguments(const uint8_t* parcel, size_t length, size_t& argument_size) {
     constexpr char name[] = "android.gui.IGraphicBufferProducer";
     constexpr size_t prefix = (8 + sizeof(name) * 2 + 3) & ~size_t(3);
     if (!parcel || length < 16) return nullptr;
     const size_t offset = read32(parcel, 4), bytes = read32(parcel, 0);
-    if (offset < 16 || offset > length || bytes > length - offset || bytes != prefix + argument_size ||
+    if (offset < 16 || offset > length || bytes > length - offset || bytes < prefix ||
         read32(parcel, 8) != 0 || read32(parcel, 12) != offset + bytes) return nullptr;
     const auto* data = parcel + offset;
     if (read32(data, 0) != 0x100 || read32(data, 4) != sizeof(name) - 1) return nullptr;
     for (size_t i = 0; i < sizeof(name); ++i) {
         if (data[8 + i * 2] != name[i] || data[9 + i * 2] != 0) return nullptr;
     }
+    argument_size = bytes - prefix;
     return data + prefix;
+}
+
+// libnx NWindow uses one producer and up to three preallocated surfaces.
+// A synchronous queue has no pending GPU fences once a frame has been consumed.
+uint32_t IpcSession::produce(Display& display, uint32_t code, const uint8_t* fields, size_t bytes,
+                             uint8_t* output, size_t capacity, IpcPort& port) {
+    if (!display.connected || bytes < 4) return kInvalidState;
+    if (capacity < 16 + 56) return kInvalidUserBuffer;
+    const auto count = display.slots.size();
+    const auto slot = read32(fields, 0);
+    const auto width = MenuSession::width, height = MenuSession::height;
+    // Build replies separately because input and output parcels can alias.
+    std::array<uint8_t, 16 + 56> parcel{};
+    auto* result = parcel.data() + 16;
+    unsigned length = 0;
+    switch (code) {
+        case 14: // SetPreallocatedBuffer
+            if (slot >= count || slot == display.dequeued || bytes < 8) return kInvalidState;
+            if (bytes == 8 && !read32(fields, 4)) {
+                display.slots[slot] = {};
+                break;
+            }
+            if (bytes != 380 || read32(fields, 4) != 1 || read32(fields, 8) != 364 ||
+                read32(fields, 12) != 0) return kInvalidUserBuffer;
+            {
+                const auto* gb = fields + 16;
+                const auto* plane = gb + 92;
+                const auto id = read32(gb, 44), offset = read32(plane, 28);
+                const auto it = maps_.find(id);
+                if (it == maps_.end() || !it->second.address || offset > it->second.size ||
+                    MenuSession::tiled_size > it->second.size - offset) return kInvalidHandle;
+                if (read32(gb, 0) != 0x47424652 || read32(gb, 4) != width || read32(gb, 8) != height ||
+                    read32(gb, 12) != width || read32(gb, 16) != 1 || read32(gb, 32) || read32(gb, 36) != 81 ||
+                    read32(gb, 52) != 0xdaffcaff || read32(gb, 84) != 1 || read32(plane, 0) != width ||
+                    read32(plane, 4) != height || read64(plane, 8) != 0x100532120ull ||
+                    read32(plane, 16) != 3 || read32(plane, 20) != MenuSession::pitch ||
+                    read32(plane, 32) != 0xfe || read32(plane, 36) != 4 ||
+                    read64(plane, 56) != MenuSession::tiled_size) return kNotImplemented;
+                display.slots[slot] = {id, offset};
+            }
+            break;
+        case 3: { // DequeueBuffer
+            if (bytes != 20 || display.dequeued != count || read32(fields, 4) != width ||
+                read32(fields, 8) != height || read32(fields, 12) != 1) return kInvalidState;
+            unsigned i = display.next;
+            while (!display.slots[i].map) {
+                i = (i + 1) % count;
+                if (i == display.next) return kInvalidState;
+            }
+            display.dequeued = i;
+            display.next = (i + 1) % count;
+            write32(result, 0, i);
+            write32(result, 4, 1);
+            write32(result, 8, 36); // flattened, empty NvMultiFence
+            length = 56;
+            break;
+        }
+        case 1: // RequestBuffer, producer already owns the storage
+            if (bytes != 4 || slot >= count || display.dequeued != slot) return kInvalidState;
+            length = 8;
+            break;
+        case 4: // DetachBuffer
+            if (bytes != 4 || slot >= count || !display.slots[slot].map) return kInvalidState;
+            if (display.dequeued == slot) display.dequeued = count;
+            display.slots[slot] = {};
+            length = 4;
+            break;
+        case 8: // CancelBuffer
+            if (bytes != 48 || slot >= count || display.dequeued != slot || read32(fields, 4) != 36 ||
+                read32(fields, 8) || read32(fields, 12)) return kInvalidState;
+            display.dequeued = count;
+            break;
+        case 7: { // QueueBuffer
+            if (slot >= count || display.dequeued != slot || bytes != 96 || read32(fields, 4) != 84 ||
+                read32(fields, 8)) return kInvalidState;
+            // No scaling crop, transform or outstanding acquire fence.
+            const auto right = read32(fields, 32), bottom = read32(fields, 36);
+            if (read32(fields, 24) || read32(fields, 28) ||
+                ((right || bottom) && (right != width || bottom != height)) ||
+                read32(fields, 44) || read32(fields, 48) || read32(fields, 60)) return kNotImplemented;
+            const auto& surface = display.slots[slot];
+            const auto it = maps_.find(surface.map);
+            if (it == maps_.end()) return kInvalidHandle;
+            const auto* data = port.read(it->second.address + surface.offset, MenuSession::tiled_size);
+            if (!data || menu_->frame_pending) return kInvalidUserBuffer;
+            menu_->decode_surface(data);
+            menu_->frame_pending = true;
+            display.dequeued = count;
+            write32(result, 0, width);
+            write32(result, 4, height);
+            length = 20;
+            break;
+        }
+        default: return kNotImplemented;
+    }
+    write32(parcel.data(), 0, length);
+    write32(parcel.data(), 4, 16);
+    write32(parcel.data(), 12, 16 + length);
+    std::memcpy(output, parcel.data(), 16 + length);
+    return 0;
 }
 
 uint32_t IpcSession::send_vi(Entry& entry, uint8_t* page, size_t size, IpcPort& port) {
@@ -660,6 +883,8 @@ uint32_t IpcSession::send_vi(Entry& entry, uint8_t* page, size_t size, IpcPort& 
     const size_t arguments = r.payload_size - padding;
     const auto* arg = page + r.payload;
     if (r.send_pid || r.copy_process) return kInvalidUserBuffer;
+    const uint32_t width = menu_ && !menu_->loader ? MenuSession::width : kFrameWidthMax;
+    const uint32_t height = menu_ && !menu_->loader ? MenuSession::height : kFrameHeightMax;
     const bool transaction = endpoint == Endpoint::vi_relay && (r.command == 0 || r.command == 3);
     const bool create_layer = endpoint == Endpoint::vi_app && r.command == 2030;
     if ((!transaction && (r.input.size || r.auto_input || r.auto_output)) ||
@@ -692,7 +917,7 @@ uint32_t IpcSession::send_vi(Entry& entry, uint8_t* page, size_t size, IpcPort& 
             case 1102:
                 if (arguments != 8) return kInvalidUserBuffer;
                 if (!display.id || display.id != read64(arg, 0)) return send(invalid_object);
-                if (r.command == 1102) return send(0, kFrameWidthMax, 16, kFrameHeightMax);
+                if (r.command == 1102) return send(0, width, 16, height);
                 if (display.producer) return send(kInvalidState);
                 display.id = 0;
                 return send(0);
@@ -745,11 +970,19 @@ uint32_t IpcSession::send_vi(Entry& entry, uint8_t* page, size_t size, IpcPort& 
     const auto code = read32(arg, 4);
     if (trace_) last_request_ += " transaction " + std::to_string(code);
     const bool connect = code == 10;
-    if (!connect && code != 11) return send(kNotImplemented);
     if (!display.references[1] || read32(arg, 8) != 0) return send(kInvalidState);
-    const auto* fields = producer_arguments(port.read(r.input.address, r.input.size), r.input.size, connect ? 12 : 4);
+    size_t field_size = 0;
+    const auto* fields = producer_arguments(port.read(r.input.address, r.input.size), r.input.size, field_size);
+    if (!fields) return kInvalidUserBuffer;
+    if (!connect && code != 11) {
+        if (!menu_ || menu_->loader) return send(kNotImplemented);
+        auto* output = output_buffer(port, r.output, r.output.size, page, size);
+        if (!output) return kInvalidUserBuffer;
+        return send(produce(display, code, fields, field_size, output, r.output.size, port));
+    }
+    if (field_size != (connect ? 12u : 4u)) return kInvalidUserBuffer;
     const size_t reply_bytes = connect ? 20 : 4;
-    if (!fields || r.output.size < 16 + reply_bytes) return kInvalidUserBuffer;
+    if (r.output.size < 16 + reply_bytes) return kInvalidUserBuffer;
     const bool valid = connect ? !display.connected && read32(fields, 0) == 0 &&
         read32(fields, 4) == 2 && read32(fields, 8) <= 1 : display.connected && read32(fields, 0) == 2;
     auto* output = output_buffer(port, r.output, r.output.size, page, size);
@@ -760,10 +993,13 @@ uint32_t IpcSession::send_vi(Entry& entry, uint8_t* page, size_t size, IpcPort& 
     write32(output, 12, 16 + reply_bytes);
     if (valid) {
         display.connected = connect;
+        display.slots = {};
+        display.next = 0;
+        display.dequeued = display.slots.size();
         if (connect) {
             connected_vi_producer_ = true;
-            write32(output, 16, kFrameWidthMax);
-            write32(output, 20, kFrameHeightMax);
+            write32(output, 16, width);
+            write32(output, 20, height);
         }
     } else {
         write32(output, 16 + reply_bytes - 4, static_cast<uint32_t>(-22));
@@ -964,6 +1200,8 @@ uint32_t IpcSession::send(uint64_t handle, uint8_t* page, size_t size, IpcPort& 
     if (entry->disconnected) return kernel_result(123);
     if (entry->endpoint == Endpoint::vi_root || entry->endpoint == Endpoint::vi_app ||
         entry->endpoint == Endpoint::vi_relay) return send_vi(*entry, page, size, port);
+    if (entry->endpoint == Endpoint::nv) return send_nv(*entry, page, size, port);
+    if (entry->endpoint == Endpoint::nv_transfer) return kInvalidHandle;
     if (entry->endpoint == Endpoint::fs) return send_fs(*entry, page, size, port);
     Request request;
     if (trace_) last_request_ = "HIPC endpoint " + std::to_string(static_cast<int>(entry->endpoint));
@@ -1008,6 +1246,8 @@ uint32_t IpcSession::send(uint64_t handle, uint8_t* page, size_t size, IpcPort& 
             else if (menu_ && !menu_->loader && name == 0x75733a636361) result = open(Endpoint::account, out_handle);
             else if (menu_ && !menu_->loader && name==0x6c7373) result=open(Endpoint::offline_ssl,out_handle);
             else if (menu_ && !menu_->loader && name==0x6d7370) result=open(Endpoint::power,out_handle);
+            else if (menu_ && !menu_->loader && (name == 0x767264766e || name == 0x613a767264766e))
+                result = open(Endpoint::nv, out_handle); // nvdrv, nvdrv:a
             else if (name == kSetName) result = open(Endpoint::set, out_handle);
             else if (name == kAudoutName) result = open(Endpoint::audio_manager, out_handle);
             else if (name == 0x753a6976) result = open(Endpoint::vi_root, out_handle); // vi:u

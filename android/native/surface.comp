@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT
+#version 450
+// libnx 1280 x 720 RGBA8. One invocation decodes four adjacent pixels.
+// The input occupies 16-GOB block rows, padded to 768 lines.
+layout(local_size_x = 16, local_size_y = 8) in;
+layout(std430, binding = 0) buffer Surface {
+    uvec4 tiled[320 * 768];
+    uvec4 linearPixels[];
+};
+
+void main() {
+    uint x = gl_GlobalInvocationID.x;
+    uint y = gl_GlobalInvocationID.y;
+    uint gob = ((y >> 7) * 80u + (x >> 2)) * 16u + ((y >> 3) & 15u);
+    uint chunk = ((x & 2u) << 3) | ((y & 6u) << 1) | ((x & 1u) << 1) | (y & 1u);
+    linearPixels[y * 320u + x] = tiled[gob * 32u + chunk];
+}

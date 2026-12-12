@@ -185,7 +185,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         RetailActivity activity=current;
         if(activity==null || activity.stopping || activity.receivedFrame) return;
         activity.receivedFrame=true;
-        RunReport.local(activity,"首个非纯色画面已提交 · "+RunReport.resources(activity));
+        RunReport.local(activity,"首个非纯色画面已提交 · 完整游戏核心 XRGB8888 → Android Surface · "+RunReport.resources(activity));
         activity.main.post(()->{
             activity.main.removeCallbacks(activity.firstFrameTimeout);
             if(!activity.stopping && !activity.finished) {

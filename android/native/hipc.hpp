@@ -40,13 +40,14 @@ public:
     static constexpr unsigned page_size = 0x1000;
     uint32_t connect(std::string_view port, uint64_t& out_handle);
     uint32_t close(uint64_t handle);
+    uint32_t transfer(uint32_t length, uint64_t& handle);
     uint32_t reset_signal(uint64_t handle, IpcPort& port);
     uint32_t poll_events(const uint64_t* handles, size_t count, IpcPort& port, uint64_t& index);
     uint32_t send(uint64_t handle, uint8_t* buffer, size_t size, IpcPort& port);
 
 private:
     enum class Endpoint { closed, sm, set, audio_manager, audio_out, audio_event, fs,
-                          time, system_clock, steady_clock, timezone, vi_root, vi_app, vi_relay,
+                          time, system_clock, steady_clock, timezone, vi_root, vi_app, vi_relay, nv, nv_transfer,
                           applet, applet_event, hid, hid_resource, hid_memory, settings, pl, font_memory, applications, account, profile, offline_ssl, power, apm, apm_session };
     struct AudioBuffer { uint64_t tag = 0; uint64_t end_frame = 0; };
     struct AudioStream {
@@ -81,11 +82,15 @@ private:
         uint32_t producer = 0;
         uint32_t references[2]{};
         bool connected = false;
+        struct Slot { uint32_t map = 0, offset = 0; };
+        std::array<Slot, 3> slots{};
+        unsigned next = 0, dequeued = slots.size();
     };
     struct Entry {
         Endpoint endpoint = Endpoint::closed;
         bool initialized = false;
         bool disconnected = false;
+        uint32_t transfer_size = 0;
         std::shared_ptr<AudioStream> audio;
         std::shared_ptr<FsDomain> fs;
         std::shared_ptr<Display> display;
@@ -100,6 +105,13 @@ private:
     uint32_t send_menu(Entry& entry, uint8_t* page, size_t size, IpcPort& port);
     bool connected_vi_producer_ = false;
     std::string last_request_;
+    struct Allocation { uint32_t size; uint64_t address; };
+    std::map<uint32_t, Allocation> maps_;
+    uint32_t next_map_ = 1;
+    bool nvmap_open_ = false, nvctrl_open_ = false;
+    uint32_t send_nv(Entry& entry, uint8_t* page, size_t size, IpcPort& port);
+    uint32_t produce(Display& display, uint32_t code, const uint8_t* fields, size_t bytes,
+                     uint8_t* output, size_t capacity, IpcPort& port);
     uint32_t send_vi(Entry& entry, uint8_t* page, size_t size, IpcPort& port);
 
     bool fs_node_open(const Volume::Node* node) const;

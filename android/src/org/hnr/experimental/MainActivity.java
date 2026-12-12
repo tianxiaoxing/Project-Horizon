@@ -1316,14 +1316,18 @@ public final class MainActivity extends Activity {
             event("running", session, id);
             try {
                 if (HbMenuView.EDIZON.equals(id) && menu!=null) {
+                    RunReport.event(this,"从 hbmenu 启动 EdiZon SE");
                     String outcome=HbMenuView.runEdiZon(this,program.menuImage(),cancellation,volumeRoot(),buttonEvents,
                         image -> runOnUiThread(() -> { if (!closed && stop==cancellation) display.showFrame(image); }));
                     if ("EXIT".equals(outcome)) {
+                        RunReport.event(this,"EdiZon SE · 正常退出");
                         publishNativeOutcome("EdiZon SE 已退出",eventLine("exited",session,"arm64-compat:0"));
                     } else if ("STOPPED".equals(outcome)) {
+                        RunReport.event(this,"EdiZon SE · 请求停止");
                         publishNativeOutcome("程序已停止",eventLine("stopped",session,"STOPPED"));
                     } else {
                         String reason=outcome==null ? "NATIVE_MAP" : outcome;
+                        RunReport.event(this,"EdiZon SE · 运行失败");
                         publishNativeOutcome("EdiZon SE 运行失败 · "+reason,eventLine("fault",session,reason));
                     }
                 } else if (program.usesNroBackend()) {

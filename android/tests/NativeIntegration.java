@@ -36,6 +36,12 @@ public final class NativeIntegration extends Instrumentation {
                 String repeated = checkUpstream();
                 if (!upstream.equals(repeated)) throw new AssertionError("Upstream did not restart consistently");
                 upstream += " / repeated after cleanup\nPASS hbl.nsp: LZ4 NSO sections verified and ARM64 handoff to original hbmenu";
+                String probe=RetailContent.surfaceProbe();
+                if(!"Vulkan 与 CPU 一致".equals(probe)) throw new AssertionError("Block-linear conversion: "+probe);
+                String current="2026-12-13 00:42:12.023 +0800  桌面启动 · HNR 0.32-test\n最新帧\n";
+                if(!current.equals(RunReport.latestBoot("12-12 16:00  桌面启动 · HNR 0.25-test\n旧帧\n"+current)))
+                    throw new AssertionError("Mixed old and current HNR reports");
+                upstream += "\nPASS HNR VI: Vulkan matches CPU for two 1280x720 tiled patterns, latest launch report";
                 upstream += "\n" + checkEdiZon() + "\n" + checkGame() + "\n" + checkPong();
             }
             String graphics = checkGraphics(output);

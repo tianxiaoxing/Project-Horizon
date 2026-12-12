@@ -216,7 +216,27 @@ class AndroidMenu final : public hnr::MenuSession {
     JNIEnv* env_;
     jobject sink_;
     jmethodID present_;
+    std::unique_ptr<hnr::SurfaceDecoder> decoder_;
 public:
+    void decode_surface(const uint8_t* tiled) override {
+        if (!display_route) decoder_ = hnr::make_surface_decoder();
+        const auto* pixels = decoder_ ? decoder_->decode(tiled) : nullptr;
+        if (!pixels) {
+            decoder_.reset();
+            if (display_route != 3) display_route = 2;
+            return MenuSession::decode_surface(tiled);
+        }
+        if (!display_route) {
+            MenuSession::decode_surface(tiled);
+            if (std::memcmp(pixels, framebuffer.data(), framebuffer.size())) {
+                display_route = 3;
+                decoder_.reset();
+                return;
+            }
+            display_route = 1;
+        }
+        std::memcpy(framebuffer.data(), pixels, framebuffer.size());
+    }
     AndroidMenu(JNIEnv* env, jobject sink) : env_(env), sink_(sink) {
         auto cls = env->GetObjectClass(sink);
         present_ = env->GetMethodID(cls, "present", "(Ljava/nio/ByteBuffer;Ljava/lang/String;II)I");
@@ -249,6 +269,32 @@ public:
         return false;
     }
 };
+}
+#endif
+
+#if defined(HNR_ENABLE_COMPAT_CPU)
+// Independent of the retail renderer and guest content. Exercise every tile,
+// the padded last block row and reuse of the same recorded dispatch.
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_hnr_experimental_RetailContent_surfaceProbe(JNIEnv* env, jclass) {
+    try {
+        using Display = hnr::MenuSession;
+        auto decoder = hnr::make_surface_decoder();
+        if (!decoder) return env->NewStringUTF("Vulkan 计算初始化失败");
+        std::vector<uint32_t> pattern(Display::tiled_size / 4);
+        std::vector<uint8_t> expected(Display::height * Display::pitch);
+        for (const uint32_t seed : {0x71f87a15u, 0xb58af341u}) {
+            for (size_t i = 0; i < pattern.size(); ++i) pattern[i] = seed + i * 2654435761u;
+            const auto* data = reinterpret_cast<const uint8_t*>(pattern.data());
+            const auto* result = decoder->decode(data);
+            if (!result) return env->NewStringUTF("Vulkan 计算提交或同步失败");
+            Display::untile(data, expected.data());
+            if (std::memcmp(expected.data(), result, expected.size())) return env->NewStringUTF("像素不一致");
+        }
+        return env->NewStringUTF("Vulkan 与 CPU 一致");
+    } catch (const std::bad_alloc&) {
+        return env->NewStringUTF("测试内存不足");
+    }
 }
 #endif
 

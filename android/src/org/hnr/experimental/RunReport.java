@@ -47,10 +47,11 @@ final class RunReport {
             } catch(android.content.pm.PackageManager.NameNotFoundException e) {
                 Log.w(TAG,"Package metadata unavailable");
             }
-            write(app,"桌面启动 · "+device+"\n"+resources(app)+"\n"+configuration(app),cold);
+            write(app,"桌面启动 · "+device+" · "+TimeZone.getDefault().getID()+"\n"+resources(app)+"\n"+configuration(app),cold);
             try {
                 System.loadLibrary("hnr_runtime");
                 write(app,RetailContent.driverSummary(),false);
+                if(cold) write(app,"HNR 分块画面自检 · 1280×720 × 2 · "+RetailContent.surfaceProbe(),false);
             } catch(LinkageError | RuntimeException e) {
                 write(app,"图形检测失败 · "+e.getClass().getSimpleName(),false);
             }
@@ -144,8 +145,8 @@ final class RunReport {
             }
             if(event!=null) {
                 if(cold && old.lastIndexOf(BEGIN)>old.lastIndexOf(END))
-                    event=END+" · 上次会话中断，未记录正常退出\n"+event;
-                String time=new SimpleDateFormat("MM-dd HH:mm:ss.SSS",Locale.ROOT).format(new Date());
+                    event+="\n"+END+" · 上次会话中断，未记录正常退出";
+                String time=new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z",Locale.ROOT).format(new Date());
                 old+=time+"  "+event+"\n";
                 if(old.length()>24000) old=old.substring(old.indexOf('\n',old.length()-20000)+1);
                 FileOutputStream out=log.startWrite();
@@ -215,6 +216,11 @@ final class RunReport {
         });
     }
 
+    static String latestBoot(String log) {
+        int boot=log.lastIndexOf("  桌面启动 · HNR ");
+        return boot<0?log:log.substring(log.lastIndexOf('\n',boot)+1);
+    }
+
     private static void show(Activity a,Snapshot report) {
         if(a.isFinishing() || a.isDestroyed()) return;
         ScrollView scroll=new ScrollView(a);
@@ -234,8 +240,8 @@ final class RunReport {
                 catch(ActivityNotFoundException e) { Toast.makeText(a,"没有可用的分享应用",Toast.LENGTH_SHORT).show(); }
             })
             .setPositiveButton("复制给 DShGo",(d,i)->{
-                a.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("HNR 运行报告",text));
-                Toast.makeText(a,"已复制，可粘贴到 DShGo 对话",Toast.LENGTH_SHORT).show();
+                a.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("HNR 本次启动",INSTRUCTIONS+"\n\n"+latestBoot(report.text)));
+                Toast.makeText(a,"已复制本次启动记录，完整历史可用「分享报告」",Toast.LENGTH_SHORT).show();
             }).show();
         scroll.post(()->scroll.fullScroll(android.view.View.FOCUS_DOWN));
     }
