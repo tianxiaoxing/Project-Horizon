@@ -6,7 +6,7 @@ import java.util.Random;
 
 /** Artwork for the HNR desktop. Coordinates are in a 320-unit square. */
 final class HomeArt {
-    static final int ADD=0, GRID=1, UPDATE=2, REPORT=3, SETTINGS=4, PAD=5, MOON=6, SUN=7;
+    static final int ADD=0, GRID=1, UPDATE=2, REPORT=3, SETTINGS=4, PAD=5, MOON=6, SUN=7, FOLDER=8;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Bitmap bitmap;
     private final Canvas c;
@@ -137,8 +137,9 @@ final class HomeArt {
             text(name,160,269+size*.31f,size,Color.WHITE);
         }
     }
-    static Bitmap game(GameTitle game) {
-        HomeArt art=new HomeArt(384);
+    static Bitmap game(GameTitle game,boolean compact) {
+        if(game.folderCover!=null) return game.folderCover;
+        HomeArt art=new HomeArt(compact && GameFolder.scanned(game)?160:384);
         if(GameTitle.BUNDLED.equals(game.id)) art.numbers();
         else if(GameTitle.PONG.equals(game.id)) art.orbit();
         else art.landscape(Integer.parseInt(game.id.substring(0,4),16),game.title);
@@ -165,6 +166,15 @@ final class HomeArt {
         pen.setStrokeCap(Paint.Cap.ROUND);
         pen.setStrokeJoin(Paint.Join.ROUND);
         switch(type) {
+            case FOLDER:
+                Path folder=new Path();
+                folder.moveTo(36,99);folder.lineTo(36,69);folder.quadTo(36,51,54,51);
+                folder.lineTo(122,51);folder.lineTo(156,88);folder.lineTo(259,88);
+                folder.quadTo(284,88,284,111);folder.lineTo(284,242);folder.quadTo(284,266,260,266);
+                folder.lineTo(60,266);folder.quadTo(36,266,36,242);folder.close();
+                g.drawPath(folder,pen);
+                g.drawLine(36,134,284,134,pen);
+                break;
             case ADD:
                 g.drawRoundRect(37,45,283,275,43,43,pen);
                 g.drawLines(new float[]{160,103,160,217,103,160,217,160},pen);

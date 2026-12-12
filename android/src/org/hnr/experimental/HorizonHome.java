@@ -19,6 +19,7 @@ final class HorizonHome extends LinearLayout {
     interface Actions {
         void open(int index);
         void document();
+        void folder();
         void forget(GameTitle game);
         void update(GameTitle game);
         void systemMenu();
@@ -27,6 +28,8 @@ final class HorizonHome extends LinearLayout {
     }
     private final Actions actions;
     private final HomeFeedback feedback;
+    private final MenuResources resources;
+    private boolean deciding;
     void cue(int type) { feedback.play(type); }
     void close() { feedback.close(); }
     private LinearLayout row;
@@ -88,8 +91,10 @@ final class HorizonHome extends LinearLayout {
         group.setOrientation(VERTICAL);
         group.setGravity(Gravity.CENTER);
         group.setContentDescription(type==HomeArt.UPDATE?"带更新启动":caption);
-        ImageView icon=picture(HomeArt.glyph(type,color),null);
+        ImageView icon=picture(resources.available && type==HomeArt.UPDATE?
+                resources.mask("IcoGameCardIn_64",color):HomeArt.glyph(type,color),null);
         int pad=u(18);
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
         icon.setPadding(pad,pad,pad,pad);
         icon.setBackground(new RippleDrawable(ColorStateList.valueOf(0x4478e9de),shape(button,u(48)),null));
         icon.setElevation(Math.max(1,u(2)));
@@ -97,8 +102,13 @@ final class HorizonHome extends LinearLayout {
         TextView text=label(caption,18,ink,false);
         text.setGravity(Gravity.CENTER);
         group.addView(text,new LayoutParams(-1,u(32)));
-        tap(group,()->{cue(HomeFeedback.OK);run.run();});
-        dock.addView(group,new LayoutParams(Math.min(u(127),getResources().getDisplayMetrics().widthPixels/6),u(126)));
+        tap(group,()->{
+            cue(type==HomeArt.SETTINGS?HomeFeedback.SETTINGS:HomeFeedback.OK);
+            if(resources.available && type==HomeArt.SETTINGS)
+                group.startAnimation(resources.motion("RdtBtnSet_DecideTouch",false));
+            run.run();
+        });
+        dock.addView(group,new LayoutParams(Math.min(u(127),getResources().getDisplayMetrics().widthPixels/7),u(126)));
         return group;
     }
     private View command(LinearLayout foot,String key,String caption,Runnable action) {
@@ -107,7 +117,9 @@ final class HorizonHome extends LinearLayout {
         TextView k=label(key,20,paper,true);
         k.setBackground(shape(ink,u(20)));
         k.setGravity(Gravity.CENTER);
-        box.addView(k,new LayoutParams(u(29),u(29)));
+        if(resources.available && "+".equals(key))
+            box.addView(picture(resources.mask("IcoBtnPlusRev_24",ink),null),new LayoutParams(u(29),u(29)));
+        else box.addView(k,new LayoutParams(u(29),u(29)));
         TextView text=label(caption,22,ink,true);
         text.setPadding(u(11),0,0,0);
         box.addView(text);
@@ -118,7 +130,8 @@ final class HorizonHome extends LinearLayout {
     HorizonHome(Context c,Actions callbacks) {
         super(c);
         actions=callbacks;
-        feedback=new HomeFeedback(this);
+        resources=new MenuResources(c);
+        feedback=new HomeFeedback(this,resources.available);
         setOrientation(VERTICAL);
         dark=c.getSharedPreferences("desktop",0).getBoolean("dark",false);
         int w=dp(c.getResources().getConfiguration().screenWidthDp);
@@ -194,6 +207,7 @@ final class HorizonHome extends LinearLayout {
         dock.setGravity(Gravity.CENTER);
         shortcut(dock,"全部软件",HomeArt.GRID,0xffea5269,this::library);
         shortcut(dock,"导入",HomeArt.ADD,0xfff6a323,actions::document);
+        shortcut(dock,"游戏目录",HomeArt.FOLDER,0xff0cb2a0,actions::folder);
         shortcut(dock,"原生桌面",HomeArt.PAD,0xff189fdd,actions::systemMenu);
         update=shortcut(dock,"带更新",HomeArt.UPDATE,0xff1baf8d,()->{
             GameTitle g=original();
@@ -225,7 +239,7 @@ final class HorizonHome extends LinearLayout {
             boolean more=key==KeyEvent.KEYCODE_BUTTON_START || key==KeyEvent.KEYCODE_BUTTON_X;
             if(event.getAction()==KeyEvent.ACTION_DOWN) {
                 if(move) step(key==KeyEvent.KEYCODE_DPAD_LEFT?-1:1);
-                if(accept && event.getRepeatCount()==0) launch();
+                if(accept && event.getRepeatCount()==0) launch(true);
                 if(more && event.getRepeatCount()==0) options();
             }
             return move || accept || more;
@@ -248,9 +262,11 @@ final class HorizonHome extends LinearLayout {
         p.setColor(ink);
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(4);
-        canvas.drawRoundRect(3,3,73,41,6,6,p);
+        if(resources.available)
+            canvas.drawBitmap(resources.mask("IcoBattM_64",ink),null,new Rect(0,0,84,44),null);
+        else canvas.drawRoundRect(3,3,73,41,6,6,p);
         p.setStyle(Paint.Style.FILL);
-        canvas.drawRoundRect(78,14,84,30,3,3,p);
+        if(!resources.available) canvas.drawRoundRect(78,14,84,30,3,3,p);
         if(charge<=15)p.setColor(0xffee5252);
         canvas.drawRoundRect(9,9,9+58*charge/100f,35,2,2,p);
         chargeIcon.setImageBitmap(icon);
@@ -266,6 +282,17 @@ final class HorizonHome extends LinearLayout {
         build();
         cue(HomeFeedback.OK);
     }
+    private static final String[] MODES={"标准 · 1×","兼容 · 1×"};
+    private void graphics() {
+        android.content.SharedPreferences prefs=getContext().getSharedPreferences("desktop",0);
+        dialog().setTitle("游戏图形  ·  下次启动生效")
+            .setSingleChoiceItems(MODES,prefs.getInt("graphics",0),(d,i)->{
+                prefs.edit().putInt("graphics",i).apply();
+                cue(HomeFeedback.OK);
+                d.dismiss();
+                notice(MODES[i]+"   ·   下次启动游戏生效");
+            }).setNegativeButton("取消",null).show();
+    }
     private void settings() {
         String config=RunReport.configuration(getContext());
         ScrollView scroll=new ScrollView(getContext());
@@ -279,16 +306,18 @@ final class HorizonHome extends LinearLayout {
         info.setMaxLines(4);
         info.setPadding(dp(8),dp(10),dp(8),dp(12));
         list.addView(info,new LayoutParams(-1,-2));
-        AlertDialog panel=dialog().setTitle("系统设置    ·    HNR 0.26").setView(scroll)
+        AlertDialog panel=dialog().setTitle("系统设置    ·    HNR 0.27").setView(scroll)
                 .setNegativeButton("关闭",(d,i)->cue(HomeFeedback.BACK)).create();
-        String[] captions={"菜单音效","按键触感","游戏震动","外观","导入密钥或固件","运行报告","开发工具"};
+        String[] captions={"菜单音效","按键触感","游戏震动","试听菜单音效","游戏图形","外观","导入密钥或固件","运行报告","开发工具"};
         String[] keys={"sound","haptic","rumble"};
         for(int i=0;i<captions.length;i++) {
             final int choice=i;
             LinearLayout item=line();
             item.setPadding(dp(9),0,dp(9),0);
             item.addView(label(captions[i],22,ink,true),new LayoutParams(0,-2,1));
-            TextView value=label(i<3?(feedback.enabled(keys[i])?"开启":"关闭"):i==3?(dark?"深色":"浅色"):"›",22,aqua,true);
+            TextView value=label(i<3?(feedback.enabled(keys[i])?"开启":"关闭"):i==5?(dark?"深色":"浅色"):
+                    i==4?MODES[getContext().getSharedPreferences("desktop",0).getInt("graphics",0)]:
+                    i==3?(resources.available?"qlaunch":"HNR"):"›",22,aqua,true);
             item.addView(value);
             tap(item,()->{
                 if(choice<3) {
@@ -297,12 +326,18 @@ final class HorizonHome extends LinearLayout {
                     value.setText(feedback.enabled(key)?"开启":"关闭");
                     return;
                 }
+                if(choice==3) {
+                    Toast.makeText(getContext(),feedback.preview(),Toast.LENGTH_SHORT).show();
+                    return;
+                }
                 panel.dismiss();
+                cue(HomeFeedback.DIALOG);
                 switch(choice) {
-                    case 3:switchTheme();break;
-                    case 4:actions.document();break;
-                    case 5:actions.report();break;
-                    case 6:actions.tools();break;
+                    case 4:graphics();break;
+                    case 5:switchTheme();break;
+                    case 6:actions.document();break;
+                    case 7:actions.report();break;
+                    case 8:actions.tools();break;
                 }
             });
             list.addView(item,new LayoutParams(-1,Math.max(dp(43),u(61))));
@@ -349,7 +384,7 @@ final class HorizonHome extends LinearLayout {
         this.games=games;
         for(int i=0;i<games.size();i++) {
             GameTitle game=games.get(i);
-            addTile(-2-i,game.title,HomeArt.game(game));
+            addTile(-2-i,game.title,HomeArt.game(game,games.size()>48));
         }
         addTile(-1,"Homebrew Menu",HomeArt.menuCover());
         for(boolean priority:new boolean[]{true,false}) for(int i=0;i<programs.size();i++) {
@@ -378,8 +413,20 @@ final class HorizonHome extends LinearLayout {
         row.addView(v,lp);
         tiles.add(v);
     }
-    private void launch() {
-        if(!ids.isEmpty()) {cue(HomeFeedback.LAUNCH); actions.open(ids.get(current));}
+    private void launch() { launch(false); }
+    private void launch(boolean key) {
+        if(ids.isEmpty() || deciding) return;
+        cue(HomeFeedback.LAUNCH);
+        if(!resources.available) { actions.open(ids.get(current)); return; }
+        deciding=true;
+        View tile=tiles.get(current);
+        android.view.animation.Animation motion=resources.motion("RdtBtnIconGame_Decide"+(key?"Key":"Touch"),false);
+        tile.startAnimation(motion);
+        postDelayed(()->{
+            deciding=false;
+            if(isShown() && hasWindowFocus() && current<tiles.size() && tiles.get(current)==tile)
+                actions.open(ids.get(current));
+        },motion.getDuration());
     }
     private void move(int index) {
         if(index<0 || index>=tiles.size() || index==current) return;
@@ -416,7 +463,7 @@ final class HorizonHome extends LinearLayout {
         int id=ids.get(current);
         if(id<=-2) {
             GameTitle game=games.get(-2-id);
-            detail.setText(game.format+(game.source!=null?"   原始文件":game.builtIn?"   内置游戏":"   本机自制程序"));
+            detail.setText(game.format+(GameFolder.scanned(game)?"   游戏目录":game.source!=null?"   原始文件":game.builtIn?"   内置游戏":"   本机自制程序"));
         } else detail.setText(id==-1?"hbmenu 3.6.1":"由原版 hbmenu 启动");
         update.setVisibility(original()==null?GONE:VISIBLE);
         for(int i=0;i<tiles.size();i++) {

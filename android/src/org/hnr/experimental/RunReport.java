@@ -84,7 +84,7 @@ final class RunReport {
         IO.execute(()->{
             String status=normal?"正常退出":interrupted?"进程中断":frame?"显示后异常停止":"未显示游戏画面";
             String reason=interrupted?exitReason(app,start):"";
-            String detail=start>0&&!normal ? CoreDiagnosis.read(RetailContent.system(app),start) : "";
+            String detail=start>0 ? CoreDiagnosis.read(RetailContent.system(app),start) : "";
             write(app,END+" · "+status+reason+detail,false);
         });
     }

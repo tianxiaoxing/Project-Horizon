@@ -35,7 +35,7 @@ import java.util.List;
 /** One full-package session, hosted in the private :retail process. */
 public final class RetailActivity extends Activity implements SurfaceHolder.Callback,
         InputManager.InputDeviceListener {
-    private static native String runCore(String path, String systemDir, String saveDir);
+    private static native String runCore(String path, String systemDir, String saveDir,int graphics);
     private static native boolean bindSurface(Surface surface);
     private static native void controls(int bits, int lx, int ly, int rx, int ry);
     private static native void requestStop();
@@ -50,6 +50,47 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     private String stopMessage;
     private Surface surface;
     private TextView status;
+    private View waitIcon;
+    private long lastFrameTime, lastPulseTime, frames, black, repeats;
+    private String waitingReason="";
+    private boolean warning;
+    private static void framePulse(long frames,long black,long repeats,int shaders) {
+        RetailActivity a=current;
+        if(a==null || a.stopping) return;
+        a.main.post(()->{
+            if(a.finished || a.stopping || !a.resumed || a.surface==null) return;
+            a.lastPulseTime=android.os.SystemClock.elapsedRealtime();
+            if(frames!=a.frames) {
+                a.lastFrameTime=a.lastPulseTime;
+                if(a.warning) {
+                    a.warning=false;
+                    a.status.setVisibility(View.GONE);
+                    RunReport.event(a,"已恢复提交非黑画面");
+                }
+            }
+            a.waitingReason=black>a.black?"核心持续输出纯黑画面":repeats>a.repeats?"核心重复上一帧":"尚无新画面";
+            if(shaders>0) a.waitingReason+=" · 编译着色器 "+shaders;
+            a.frames=frames;
+            a.black=black;
+            a.repeats=repeats;
+        });
+    }
+    private final Runnable checkFrames=new Runnable() {
+        @Override public void run() {
+            if(stopping || finished) return;
+            long now=android.os.SystemClock.elapsedRealtime();
+            if(resumed && surface!=null && now-lastFrameTime>=5000) {
+                String reason=now-lastPulseTime>=3000?"等待核心响应":waitingReason;
+                if(!warning) {
+                    RunReport.event(RetailActivity.this,"画面等待 · "+reason);
+                    warning=true;
+                }
+                status.setText(reason+"   "+(now-lastFrameTime)/1000+" 秒    ·    可按返回退出");
+                status.setVisibility(View.VISIBLE);
+            }
+            main.postDelayed(this,1000);
+        }
+    };
     private FrameLayout overlay;
     private int keys, touch, axes, hardwareLx, hardwareLy, hardwareRx, hardwareRy;
     private int keyDevice=-1, stickDevice=-1;
@@ -119,11 +160,13 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         activity.main.post(()->{
             if(activity.finished || activity.stopping || activity.loaded) return;
             activity.loaded=true;
+            activity.lastFrameTime=activity.lastPulseTime=android.os.SystemClock.elapsedRealtime();
+            activity.main.postDelayed(activity.checkFrames,1000);
             activity.main.removeCallbacks(activity.slowLoad);
             activity.main.removeCallbacks(activity.loadTimeout);
             activity.targetHz=hz;
             activity.refreshRate();
-            if(!activity.receivedFrame) {
+            if(!activity.receivedFrame && activity.surface!=null) {
                 activity.status.setText("游戏已载入，正在等待画面…");
                 activity.main.postDelayed(activity.firstFrameTimeout,120_000);
             }
@@ -137,6 +180,10 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         RunReport.local(activity,"首个非纯色画面已提交 · "+RunReport.resources(activity));
         activity.main.post(()->{
             activity.main.removeCallbacks(activity.firstFrameTimeout);
+            if(activity.waitIcon!=null) {
+                activity.waitIcon.clearAnimation();
+                activity.waitIcon.setVisibility(View.GONE);
+            }
             if(!activity.stopping && !activity.finished) activity.status.setVisibility(View.GONE);
         });
     }
@@ -165,6 +212,16 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         video.getHolder().setFormat(PixelFormat.RGBA_8888);
         video.getHolder().addCallback(this);
         root.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+        MenuResources resources=new MenuResources(this);
+        if(resources.available) {
+            android.widget.ImageView spinner=new android.widget.ImageView(this);
+            spinner.setImageBitmap(resources.mask("waiticon_00",Color.WHITE));
+            int size=Math.round(getResources().getDisplayMetrics().density*42);
+            spinner.setTranslationY(-size*1.45f);
+            root.addView(spinner,new FrameLayout.LayoutParams(size,size,Gravity.CENTER));
+            spinner.startAnimation(resources.motion("Waiticon_Wait",true));
+            waitIcon=spinner;
+        }
         status=label("",16);
         String title=getIntent().getStringExtra("title");
         status.setText((title==null ? "" : title+"\n")+"正在载入游戏…");
@@ -216,6 +273,11 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         if(started && !stopping && !finished) {
             if(!bindSurface(surface)) { stopSession("无法恢复游戏显示窗口"); return; }
             refreshRate();
+            lastFrameTime=lastPulseTime=android.os.SystemClock.elapsedRealtime();
+            if(loaded && !receivedFrame) {
+                main.removeCallbacks(firstFrameTimeout);
+                main.postDelayed(firstFrameTimeout,120_000);
+            }
             RunReport.event(this,"窗口重新连接 "+width+"×"+height);
         }
         startWhenReady();
@@ -227,18 +289,23 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             if(!stopping && !finished) {
                 clearInput();
                 RunReport.event(this,"显示窗口暂离 · 等待重新连接");
-                main.postDelayed(lostSurface,15_000);
+                main.removeCallbacks(firstFrameTimeout);
+                // Android may release a background Surface for several minutes.
+                // The reconnect deadline applies only while in the foreground.
+                if(resumed) main.postDelayed(lostSurface,15_000);
             }
         }
     }
     @Override protected void onResume() {
         super.onResume();
         resumed=true;
+        if(started && surface==null && !finished && !stopping) main.postDelayed(lostSurface,15_000);
         allowMotor=true;
         startWhenReady();
     }
     @Override protected void onPause() {
         resumed=false;
+        main.removeCallbacks(lostSurface);
         motor(0);
         allowMotor=false;
         // A transient dialog or split-screen focus change need not destroy
@@ -288,7 +355,10 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
                 String system=directory(RetailContent.system(this));
                 String save=directory(new File(getFilesDir(),"QLaunch".equals(getIntent().getStringExtra("format"))
                         ? "switch/system-applet-save" : "switch/save"));
-                error=stopping ? null : runCore(file.path,system,save);
+                int graphics=getIntent().getIntExtra("graphics",0);
+                RunReport.local(this,graphics==1?"兼容 1× · Accurate · 最近邻 · 短黑帧保护 150 ms":
+                        "标准 1× · Auto · 双线性");
+                error=stopping ? null : runCore(file.path,system,save,graphics);
             } catch(android.system.ErrnoException e) {
                 error="无法配置游戏更新包";
             } catch(IOException | SecurityException e) {

@@ -31,15 +31,20 @@ final class RetailLibrary {
         }
     }
 
-    static GameTitle remember(Context c,Uri uri,String filename,List<GameTitle> titles,boolean keep) throws IOException {
-        if(!"content".equals(uri.getScheme())) throw new IOException("请选择本机游戏文件");
-        SharedPreferences prefs=links(c);
-        if(!prefs.contains(uri.toString()) && titles.size()>=MainActivity.CAPACITY)
-            throw new IOException("游戏库已满，请长按移除不再使用的游戏");
+    static GameTitle document(Uri uri,String filename) {
         String format=filename.substring(filename.length()-3).toUpperCase(Locale.ROOT);
         String name=filename.substring(0,Math.min(filename.length()-4,64))
                 .replaceAll("[\\p{Cntrl}\\p{Cf}]","").trim();
-        GameTitle game=entry(uri,format+(name.isEmpty()?format:name));
+        return entry(uri,format+(name.isEmpty()?format:name));
+    }
+
+    static GameTitle remember(Context c,Uri uri,String filename,List<GameTitle> titles,boolean keep) throws IOException {
+        if(!"content".equals(uri.getScheme())) throw new IOException("请选择本机游戏文件");
+        SharedPreferences prefs=links(c);
+        if(!prefs.contains(uri.toString()) && GameFolder.individual(titles)>=MainActivity.CAPACITY)
+            throw new IOException("游戏库已满，请长按移除不再使用的游戏");
+        GameTitle game=document(uri,filename);
+        String format=game.format;
         // Re-selecting a document explicitly refreshes even a coarse timestamp.
         RetailContent.discard(c,game.id);
         if(!keep) return game;

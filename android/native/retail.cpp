@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <cstdio>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -49,9 +50,23 @@ void set_display(Window next) {
     wake.notify_all();
 }
 
-Window wait_display(unsigned& revision) {
+Window wait_display(unsigned& revision, retro_audio_set_state_callback_t state = nullptr) {
     std::unique_lock<std::mutex> lock(window_mutex);
-    wake.wait(lock, []{return display || stop.load();});
+    // With Oboe output the core exposes its CPU/GPU pause via set_state.
+    // Never call out to the core with the UI's window mutex held.
+    while (!display && !stop.load()) {
+        if (state) {
+            lock.unlock();
+            state(false);
+            lock.lock();
+        }
+        wake.wait(lock, []{return display || stop.load();});
+        if (state && !stop.load()) {
+            lock.unlock();
+            state(true);
+            lock.lock();
+        }
+    }
     revision = generation;
     return stop.load() ? Window{} : display;
 }
@@ -115,6 +130,12 @@ struct Session {
     bool window_lost = false;
     const char* error = nullptr;
     uint64_t presented = 0;
+    uint64_t black = 0, repeated = 0, held = 0;
+    Clock::time_point black_since{};
+    retro_audio_set_state_callback_t set_state = nullptr;
+    bool compatibility = false;
+    int shader_peak = -1, shaders = -1;
+    float game_fps = -1;
 };
 
 // With host audio and Vulkan readback the environment, input and video
@@ -123,13 +144,14 @@ thread_local Session* session = nullptr;
 
 const char* option(const char* key) {
     if (!key) return nullptr;
+    const bool accurate = session && session->compatibility;
     if (!std::strcmp(key, "suyu_use_docked")) return "No";
     if (!std::strcmp(key, "suyu_resolution")) return "1x";
-    if (!std::strcmp(key, "suyu_cpu_accuracy")) return "Auto";
-    if (!std::strcmp(key, "suyu_scaling_filter")) return "Bilinear";
+    if (!std::strcmp(key, "suyu_cpu_accuracy")) return accurate ? "Accurate" : "Auto";
+    if (!std::strcmp(key, "suyu_scaling_filter")) return accurate ? "NearestNeighbor" : "Bilinear";
     if (!std::strcmp(key, "suyu_anti_aliasing")) return "None";
     if (!std::strcmp(key, "suyu_online_enable")) return "Disabled";
-    if (!std::strcmp(key, "suyu_show_perf")) return "Off";
+    if (!std::strcmp(key, "suyu_show_perf")) return "On";
     // The Android build ships Oboe and drives its audio device directly.
     if (!std::strcmp(key, "suyu_audio_output")) return "Host (direct)";
     return nullptr;
@@ -143,6 +165,21 @@ bool environment(unsigned command, void* data) {
     }
     if (!data) return false;
     switch (command) {
+    case RETRO_ENVIRONMENT_SET_AUDIO_CALLBACK:
+        session->set_state = static_cast<retro_audio_callback*>(data)->set_state;
+        return session->set_state != nullptr;
+    case RETRO_ENVIRONMENT_SET_MESSAGE: {
+        // Only consume the numerical status emitted by this pinned core.
+        const char* message = static_cast<retro_message*>(data)->msg;
+        float fps = 0;
+        if (!message || std::sscanf(message, "Game %f FPS", &fps) != 1 || !std::isfinite(fps)) return false;
+        session->game_fps = fps;
+        int count = 0;
+        if (std::strstr(message, " shader")) std::sscanf(message, "Game %*f FPS · %d", &count);
+        session->shaders = count;
+        session->shader_peak = std::max(session->shader_peak, count);
+        return true;
+    }
     case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
         *static_cast<const char**>(data) = session->system;
         return true;
@@ -229,8 +266,30 @@ bool draw(const uint8_t* source, int width, int height, size_t pitch,
     return true;
 }
 
+// Most frames are rejected by the probe immediately. Confirm every RGB
+// pixel on candidate frames, ignoring pitch padding and unused X bytes.
+bool is_black(const uint8_t* data, unsigned w, unsigned h, size_t pitch) {
+    for (unsigned y : {h/2, h/4, 0u}) {
+        uint32_t pixel;
+        std::memcpy(&pixel, data + y*pitch + (w/2)*4, 4);
+        if (pixel & 0xffffffu) return false;
+    }
+    for (unsigned y = 0; y < h; ++y) {
+        uint32_t bits = 0;
+        const auto* line = data + pitch*y;
+        for (unsigned x = 0; x < w; ++x) {
+            uint32_t pixel;
+            std::memcpy(&pixel, line + 4*x, 4);
+            bits |= pixel;
+        }
+        if (bits & 0xffffffu) return false;
+    }
+    return true;
+}
+
 void video(const void* frame, unsigned width, unsigned height, size_t pitch) {
-    if (!session || !frame || stop.load() || session->error) return; // nullptr repeats the last frame
+    if (!session || stop.load() || session->error) return;
+    if (!frame) { ++session->repeated; return; }
     auto& s = *session;
     if (!s.accepted_format || frame == RETRO_HW_FRAME_BUFFER_VALID || !width || !height ||
         width > 5120 || height > 2880 || pitch < 4u * width || pitch > 65536) {
@@ -238,6 +297,16 @@ void video(const void* frame, unsigned width, unsigned height, size_t pitch) {
         return;
     }
 
+    const bool black = is_black(static_cast<const uint8_t*>(frame), width, height, pitch);
+    if (black) {
+        ++s.black;
+        const auto now = Clock::now();
+        if (s.black_since == Clock::time_point{}) s.black_since = now;
+        if (s.compatibility && s.visible && now - s.black_since < std::chrono::milliseconds(150)) {
+            ++s.held;
+            return;
+        }
+    } else s.black_since = {};
     // Let SurfaceFlinger scale the posted buffer. Preserve the content aspect
     // even if the host surface is wider or taller than the guest.
     const int w = std::max<int>(width, (int64_t(height) * s.view_width + s.view_height / 2) / s.view_height);
@@ -262,7 +331,7 @@ void video(const void* frame, unsigned width, unsigned height, size_t pitch) {
         s.window_lost = true;
         s.error = "游戏画面提交失败";
     } else if (!ok) s.error = "游戏显示缓冲区格式无效";
-    else if (has_content) {
+    else if (has_content && !black) {
         s.visible = true;
         ++s.presented;
     }
@@ -308,9 +377,14 @@ DriverCheck check_driver(VkPhysicalDevice device) {
     __android_log_print(ANDROID_LOG_INFO, "HNR.Retail", "GPU0 %s Vulkan %u.%u driver %u",
         properties.deviceName, VK_VERSION_MAJOR(properties.apiVersion),
         VK_VERSION_MINOR(properties.apiVersion), properties.driverVersion);
-    std::snprintf(gpu_description, sizeof(gpu_description), "GPU %.255s · Vulkan %u.%u.%u · driver %u",
+    VkPhysicalDeviceFeatures features{};
+    vkGetPhysicalDeviceFeatures(device, &features);
+    std::snprintf(gpu_description, sizeof(gpu_description),
+        "GPU %.255s · Vulkan %u.%u.%u · driver %u · 系统纹理 BC %s / ASTC LDR %s",
         properties.deviceName, VK_VERSION_MAJOR(properties.apiVersion), VK_VERSION_MINOR(properties.apiVersion),
-        VK_VERSION_PATCH(properties.apiVersion), properties.driverVersion);
+        VK_VERSION_PATCH(properties.apiVersion), properties.driverVersion,
+        features.textureCompressionBC ? "支持" : "未声明",
+        features.textureCompressionASTC_LDR ? "支持" : "未声明");
     if (properties.apiVersion < VK_API_VERSION_1_1)
         return check_capabilities(properties.apiVersion, nullptr, 0);
     // The core renders offscreen to BGRA8 and copies to a buffer. Surface
@@ -408,6 +482,8 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
     if (!vibrate) return nullptr;
     can_rumble = env->CallStaticBooleanMethod(activity, has_motor);
     if (env->ExceptionCheck()) return nullptr;
+    auto pulse = env->GetStaticMethodID(activity, "framePulse", "(JJJI)V");
+    if (!pulse) return nullptr;
     auto progress = env->GetStaticMethodID(activity, "coreStep", "(Ljava/lang/String;)V");
     if (!progress) return nullptr;
     auto report = [&](const std::string& line) {
@@ -454,6 +530,7 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
         return "游戏加载失败，请核对本体完整性及本机配置是否匹配";
     }
     __android_log_write(ANDROID_LOG_INFO, "HNR.Retail", "retro_load_game succeeded");
+    report(session->set_state ? "核心支持窗口暂离暂停" : "核心未提供暂停回调");
     retro_system_av_info av{};
     get_system_av_info(&av);
     const double hz = av.timing.fps;
@@ -469,6 +546,7 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
     auto next = Clock::now();
     auto sample = next;
     uint64_t previous_frames = 0;
+    auto heartbeat = next;
     auto motor_refresh = next;
     int last_level = 0;
     auto metrics = [&] {
@@ -480,6 +558,14 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
             "×" + std::to_string(session->buffer_height);
         if (ms >= 1000) line += " · 近 " + std::to_string(ms) + " ms 新增 " + std::to_string(delta) + " 帧";
         if (ms >= 15000 && !delta) line += " · 未收到新画面";
+        line += " · 纯黑 " + std::to_string(session->black) + " · 保留前帧 " +
+            std::to_string(session->held) + " · 重复 " + std::to_string(session->repeated);
+        if (session->game_fps >= 0) {
+            line += " · 核心 FPS " + std::to_string(std::lround(session->game_fps)) +
+                " · 采样中同时编译着色器峰值 " + std::to_string(session->shader_peak);
+            session->shader_peak = -1;
+            session->game_fps = -1;
+        }
         line += " · 震动指令 " + std::to_string(motor_requests.load());
         report(line);
         previous_frames = session->presented;
@@ -487,7 +573,7 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
     };
     while (!stop.load() && !session->shutdown && !env->ExceptionCheck()) {
         unsigned revision;
-        auto window = wait_display(revision);
+        auto window = wait_display(revision, session->set_state);
         if (!window) break;
         if (last_revision != revision) {
             last_revision = revision;
@@ -498,6 +584,7 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
                 session->error = "游戏窗口尺寸无效";
                 break;
             }
+            session->black_since = {};
             sample = next = Clock::now();
             previous_frames = session->presented;
         }
@@ -526,6 +613,12 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
             env->CallStaticVoidMethod(activity, first_frame);
             if (env->ExceptionCheck()) break;
             notified = true;
+        }
+        if (Clock::now() >= heartbeat) {
+            env->CallStaticVoidMethod(activity, pulse, static_cast<jlong>(session->presented),
+                static_cast<jlong>(session->black), static_cast<jlong>(session->repeated), session->shaders);
+            if (env->ExceptionCheck()) break;
+            heartbeat = Clock::now() + std::chrono::milliseconds(500);
         }
         if (Clock::now() - sample >= std::chrono::seconds(15)) {
             metrics();
@@ -581,7 +674,7 @@ Java_org_hnr_experimental_RetailContent_driverBlocker(JNIEnv* env, jclass) {
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_hnr_experimental_RetailActivity_runCore(JNIEnv* env, jclass activity, jstring path,
-                                                jstring system_dir, jstring save_dir) {
+                                                jstring system_dir, jstring save_dir, jint graphics) {
     if (started.test_and_set()) return env->NewStringUTF("当前游戏进程已使用，请从桌面重新启动");
     auto loaded = env->GetStaticMethodID(activity, "gameLoaded", "(F)V");
     if (!loaded) return nullptr;
@@ -592,6 +685,7 @@ Java_org_hnr_experimental_RetailActivity_runCore(JNIEnv* env, jclass activity, j
     if (!file.bytes || !system.bytes || !saves.bytes)
         return env->NewStringUTF("游戏路径不可用");
     Session state{nullptr, system.bytes, saves.bytes, 0, 0};
+    state.compatibility = graphics == 1;
     session = &state;
     const char* error = run(env, activity, loaded, first, file.bytes);
     session = nullptr;

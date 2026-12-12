@@ -32,6 +32,11 @@ final class CoreDiagnosis {
         if(text.contains("Unable to read base RomFS")) out.append(" · 基础 RomFS 读取警告");
         if(text.contains("Failed to load ROM (Error 32)")) out.append(" · 进程元数据初始化失败 (32)");
         if(text.contains("SetupForApplicationProcess: CreateGPU")) out.append(" · 已进入 GPU 初始化");
+        if(text.contains("Adreno driver supports BCn textures natively")) out.append(" · 核心检测到原生 BCn");
+        else if(text.contains("BCn patch failed!")) out.append(" · 核心报告 BCn 兼容处理失败");
+        else if(text.contains("Adreno driver does not support BCn texture patching"))
+            out.append(" · 驱动不支持核心的 BCn 兼容路径");
+        if(text.contains("Unimplemented BCn decompression")) out.append(" · 核心缺少所需的 BCn 解码");
         Matcher gpu=VULKAN.matcher(text);
         if(gpu.find()) out.append(" · ").append(gpu.group());
         Matcher status=STATUS.matcher(text);

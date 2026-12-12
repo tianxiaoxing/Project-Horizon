@@ -215,6 +215,27 @@ int main() {
     expect_empty(reader);
     std::puts("PASS Android Surface 1280x720 RGBA readback, padded XRGB rows, side and top bars");
 
+    CHECK(state.black == 1 && state.repeated == 2);
+    CHECK(!std::strcmp(option("suyu_scaling_filter"),"Bilinear"));
+    state.compatibility = true;
+    CHECK(!std::strcmp(option("suyu_cpu_accuracy"),"Accurate"));
+    CHECK(!std::strcmp(option("suyu_scaling_filter"),"NearestNeighbor"));
+    retro_message perf{"Game 19.7 FPS · 13 shaders", 90};
+    CHECK(environment(RETRO_ENVIRONMENT_SET_MESSAGE, &perf) && state.shader_peak == 13);
+    std::vector<uint32_t> black(W*H, 0x78000000);
+    video(black.data(), W, H, W*4);
+    expect_empty(reader);
+    CHECK(state.held == 1 && state.black == 2 && state.presented == 3);
+    black.back() |= 1;
+    CHECK(!is_black(reinterpret_cast<const uint8_t*>(black.data()), W, H, W*4));
+    black.back() &= 0xff000000;
+    state.black_since -= std::chrono::milliseconds(170);
+    video(black.data(), W, H, W*4);
+    AImage* black_image = nullptr;
+    CHECK(AImageReader_acquireNextImage(reader,&black_image)==AMEDIA_OK && black_image);
+    AImage_delete(black_image);
+    CHECK(state.held == 1 && state.black == 3 && state.presented == 3);
+    std::puts("PASS short black frame hold, sustained black release, shader telemetry and filter selection");
     test_vulkan(reader);
     uint32_t pixel = 1;
     video(&pixel, W, H, W * 4 - 1);
@@ -231,12 +252,17 @@ int main() {
     auto first = wait_display(revision);
     CHECK(first.get() == window);
     set_display({});
+    static std::atomic<int> transitions{0};
+    retro_audio_callback pause{};
+    pause.set_state = [](bool enabled) { transitions += enabled ? 2 : 1; };
+    CHECK(environment(RETRO_ENVIRONMENT_SET_AUDIO_CALLBACK,&pause));
     std::thread resume([window] {
+        while (!transitions.load()) std::this_thread::yield();
         ANativeWindow_acquire(window);
         set_display(Window(window, ANativeWindow_release));
     });
     unsigned newer;
-    CHECK(wait_display(newer).get() == window && newer > revision);
+    CHECK(wait_display(newer,state.set_state).get() == window && newer > revision && transitions.load()==3);
     resume.join();
     first.reset();
     set_display({});

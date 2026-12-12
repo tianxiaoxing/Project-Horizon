@@ -24,6 +24,9 @@ public final class CoreDiagnosisCheck {
                 throw new AssertionError("Expected only approved events from log tail");
             if (!CoreDiagnosis.extract("file=/private/game header_key=fixture").isEmpty())
                 throw new AssertionError("Unexpected raw data");
+            if (!CoreDiagnosis.extract("BCn patch failed! /private/secret.key\\nUnimplemented BCn decompression 2")
+                    .equals(" · 核心报告 BCn 兼容处理失败 · 核心缺少所需的 BCn 解码"))
+                throw new AssertionError("Texture diagnostics");
             System.out.println("PASS diagnosis session, tail limit and status allowlist");
         } finally {
             Files.deleteIfExists(log);

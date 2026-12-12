@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
-    private static final int PICK = 1, RETAIL = 2, PICK_UPDATE = 3;
+    private static final int PICK = 1, RETAIL = 2, PICK_UPDATE = 3, PICK_FOLDER = 4;
     static final int CAPACITY = 12;
     private static final int BYTE_CAPACITY = 33 * 1024 * 1024;
     private final List<String> sampleAssets = new ArrayList<>(Arrays.asList("save42.nro", "save7.nro", "horizon-frame.nro", NativeRuntime.LOADER_SAMPLE, NativeRuntime.GRAPHICS_SAMPLE));
@@ -70,6 +70,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         if(state!=null) {
             retailId=state.getString("retailId");
             retailStart=state.getLong("retailStart");
@@ -189,7 +190,12 @@ public final class MainActivity extends Activity {
         home=new HorizonHome(this,new HorizonHome.Actions() {
             public void open(int index) {
                 if (operationInProgress) return;
-                if(index<=-2) { play(games.get(-2-index),null); return; }
+                if(index<=-2) {
+                    GameTitle game=games.get(-2-index);
+                    if(GameFolder.scanned(game)) openFolderGame(game);
+                    else play(game,null);
+                    return;
+                }
                 quickLaunch=index;
                 lastOutcome="";
                 showPage(libraryPage);
@@ -204,12 +210,18 @@ public final class MainActivity extends Activity {
                     updateFor=game.id;
                     pickDocument(PICK_UPDATE);
                 }).setMessage("可选择本次启动使用的 NSP 或 NSZ 更新包。移除仅影响桌面，保留原文件和存档。");
+                if(GameFolder.scanned(game)) {
+                    dialog.setMessage("从游戏目录读取。可指定本次启动的更新包，或管理整个目录。")
+                        .setNegativeButton("取消",null).setPositiveButton("游戏目录",(d,i)->manageFolder()).show();
+                    return;
+                }
                 dialog.setNegativeButton("取消",null).setPositiveButton("移除",(d,which)->{
                         RetailLibrary.forget(MainActivity.this,game);
                         games.remove(game);
                         desktop();
                     }).show();
             }
+            public void folder() { if(!operationInProgress) manageFolder(); }
             public void document() { if (!operationInProgress) pickDocument(); }
             public void update(GameTitle game) {
                 if(!operationInProgress) { updateFor=game.id; pickDocument(PICK_UPDATE); }
@@ -431,6 +443,9 @@ public final class MainActivity extends Activity {
         inSession=toolsOpen=false;
         if(playing!=null) {
             int i=games.indexOf(playing);
+            if(i<0 && GameFolder.scanned(playing)) {
+                for(int k=0;k<games.size();k++) if(playing.source.equals(games.get(k).source)) { i=k; break; }
+            }
             playing=null;
             String result=lastOutcome;
             desktop();
@@ -582,7 +597,11 @@ public final class MainActivity extends Activity {
     }
 
     private void restore() throws IOException {
-        if(menu!=null) GameTitle.restore(this,games);
+        if(menu!=null) {
+            GameTitle.restore(this,games);
+            android.net.Uri root=GameFolder.current(this);
+            if(root!=null) scanFolder(root,false);
+        }
         List<String> assets=Arrays.asList(getAssets().list(""));
         if (assets.contains("display-journal.nro")) sampleAssets.add("display-journal.nro");
         if (assets.contains("EdiZon.nro")) sampleAssets.add("EdiZon.nro");
@@ -628,6 +647,70 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void manageFolder() {
+        android.net.Uri root=GameFolder.current(this);
+        if(root==null) { chooseFolder(); return; }
+        String path=android.provider.DocumentsContract.getTreeDocumentId(root);
+        new android.app.AlertDialog.Builder(this).setTitle("游戏目录")
+            .setMessage(path+"\n\n启动时扫描子目录中的 XCI、NSP 和 NSZ。同名 JPG、PNG 或 WebP 图片会用作封面。断开会保留文件和存档。")
+            .setPositiveButton("刷新",(d,i)->refreshFolder(root))
+            .setNegativeButton("更换目录",(d,i)->chooseFolder())
+            .setNeutralButton("断开",(d,i)->refreshFolder(null)).show();
+    }
+
+    private void chooseFolder() {
+        Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|
+                Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        try { startActivityForResult(pick,PICK_FOLDER); }
+        catch(android.content.ActivityNotFoundException e) { importFailure("系统没有可用的文件夹选择器"); }
+    }
+
+    private void refreshFolder(android.net.Uri root) {
+        home.notice(root==null?"正在断开目录…":"正在扫描游戏目录…");
+        submit(()->scanFolder(root,true));
+    }
+
+    private void scanFolder(android.net.Uri root,boolean manual) {
+        try {
+            GameFolder result=GameFolder.scan(this,root,games,manual);
+            String summary=root==null?"已断开游戏目录":result.summary();
+            RunReport.event(this,summary);
+            runOnUiThread(()->{
+                if(closed) return;
+                games.removeIf(GameFolder::scanned);
+                games.addAll(0,result.found);
+                if(manual || result.skipped>0 || result.invalidCovers>0 || result.limited) lastOutcome=summary;
+            });
+        } catch(IOException | RuntimeException e) {
+            RunReport.event(this,"游戏目录读取失败 · "+e.getClass().getSimpleName());
+            runOnUiThread(()->lastOutcome="目录不可用，请在游戏目录中重新选择本机文件夹");
+        }
+    }
+
+    // Small homebrew packages can run straight from the tree too. Inspect
+    // only these at launch, never copy their executable into the library.
+    private void openFolderGame(GameTitle source) {
+        if("NSZ".equals(source.format)) { launchRetail(source,null); return; }
+        submit(()->{
+            try(android.content.res.AssetFileDescriptor file=getContentResolver().openAssetFileDescriptor(source.source,"r")) {
+                if(file==null) throw new IOException("Missing document");
+                long size=file.getLength();
+                if(size<0 || size>HorizonPackage.MAX_EXEFS) throw new HorizonPackage.FullPackage("完整游戏镜像");
+                try(InputStream input=file.createInputStream()) {
+                    byte[] main=HorizonPackage.document(input,size,"XCI".equals(source.format));
+                    GameTitle game=new GameTitle(RuntimeCore.imageId(main),source.title,source.format,false,source.source);
+                    runOnUiThread(()->{pendingGame=game;pendingMain=main;});
+                }
+            } catch(HorizonPackage.FullPackage full) {
+                runOnUiThread(()->pendingGame=source);
+            } catch(IOException | SecurityException error) {
+                runOnUiThread(()->lastOutcome="无法读取目录游戏，请刷新目录并检查文件完整性");
+                RunReport.event(this,"目录游戏读取失败 · "+error.getClass().getSimpleName());
+            }
+        });
+    }
+
     private void pickDocument() { pickDocument(PICK); }
 
     private void pickDocument(int request) {
@@ -641,6 +724,10 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if(request==PICK_FOLDER) {
+            if(result==RESULT_OK && data!=null && data.getData()!=null) refreshFolder(data.getData());
+            return;
+        }
         if(request==PICK_UPDATE) {
             String base=updateFor;
             updateFor=null;
@@ -771,7 +858,8 @@ public final class MainActivity extends Activity {
             RunReport.event(this,"进入完整游戏加载器 · "+game.format);
             runOnUiThread(()->{
                 if(closed) return;
-                games.removeIf(g->g.id.equals(game.id));
+                games.removeIf(g->g.id.equals(game.id) || (GameFolder.scanned(g) &&
+                        GameFolder.identity(this,g.source).equals(GameFolder.identity(this,uri))));
                 games.add(0,game);
                 if(!keep) Toast.makeText(this,"提供方只允许本次打开，重启后需重新选择",Toast.LENGTH_LONG).show();
                 toolsOpen=false;
@@ -867,9 +955,10 @@ public final class MainActivity extends Activity {
         if(retailId!=null) return;
         retailId=game.id;
         retailStart=System.currentTimeMillis();
-        RunReport.launch(this,game.source==null?"原生桌面 qlaunch 23.5.0":"完整 "+game.format,update!=null);
+        RunReport.launch(this,GameFolder.scanned(game)?"目录 "+game.format:game.source==null?"原生桌面 qlaunch 23.5.0":"完整 "+game.format,update!=null);
         Intent request=new Intent(this,RetailActivity.class).setData(game.source)
                 .putExtra("format",game.format).putExtra("title",game.title)
+                .putExtra("graphics",getSharedPreferences("desktop",0).getInt("graphics",0))
                 .putExtra("rumble",getSharedPreferences("desktop",0).getBoolean("rumble",true))
                 .putExtra("haptic",getSharedPreferences("desktop",0).getBoolean("haptic",true));
         if(update!=null) request.putExtra("update",update.toString());
@@ -906,7 +995,7 @@ public final class MainActivity extends Activity {
     }
 
     private void remember(GameTitle game,byte[] main) throws IOException {
-        if(games.size()>=CAPACITY && games.stream().noneMatch(g -> g.id.equals(game.id)))
+        if(GameFolder.individual(games)>=CAPACITY && games.stream().noneMatch(g -> g.id.equals(game.id)))
             throw new IOException("游戏库已满");
         writeAtomic(path("games",game.id+".nso"),out->out.write(main));
         if(!getSharedPreferences("game-library",MODE_PRIVATE).edit()
@@ -921,7 +1010,7 @@ public final class MainActivity extends Activity {
         menu.cancel();
         resetInput();
         toolsOpen=graphicsPreview=false;
-        if(game.source!=null) { launchRetail(game,null); return; }
+        if(game.source!=null && imported==null) { launchRetail(game,null); return; }
         homebrewActions=0;
         RunReport.launch(this,"自制程序 "+game.format,false);
         mediaPreview=true;
@@ -964,7 +1053,7 @@ public final class MainActivity extends Activity {
                             }
                         });
                 if("EXIT".equals(outcome)) {
-                    if(imported!=null) remember(game,main);
+                    if(imported!=null && !GameFolder.scanned(game)) remember(game,main);
                     normal=true;
                     publishNativeOutcome(game.title+(puzzle?"  已保存并退出":"  已退出"),
                         eventLine("exited",session,game.format+" arm64-compat:0"));
