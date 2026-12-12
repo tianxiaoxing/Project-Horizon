@@ -35,7 +35,8 @@ import java.util.List;
 /** One full-package session, hosted in the private :retail process. */
 public final class RetailActivity extends Activity implements SurfaceHolder.Callback,
         InputManager.InputDeviceListener {
-    private static native String runCore(String path, String systemDir, String saveDir, Surface surface);
+    private static native String runCore(String path, String systemDir, String saveDir);
+    private static native boolean bindSurface(Surface surface);
     private static native void controls(int bits, int lx, int ly, int rx, int ry);
     private static native void requestStop();
 
@@ -58,14 +59,49 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     private static final int B=1, Y=2, MINUS=4, PLUS=8, UP=16, DOWN=32, LEFT=64, RIGHT=128,
             A=256, X=512, L=1024, R=2048, ZL=4096, ZR=8192, LS=16384, RS=32768;
 
-    // Both callbacks run on the core thread. Opening a large image and
-    // retro_load_game itself can take much longer than 120 seconds.
-    private static void gameLoaded() {
+    private float targetHz;
+    private final Runnable lostSurface=()->stopSession("游戏显示窗口长时间不可用");
+    private final Runnable loadTimeout=()->{
+        if(!loaded) stopSession("核心加载超时");
+    };
+    private final Runnable slowLoad=new Runnable() {
+        @Override public void run() {
+            if(stopping || finished || loaded) return;
+            status.setText("核心仍在加载…  可点上方退出");
+            RunReport.event(RetailActivity.this,"等待核心载入 · "+RunReport.resources(RetailActivity.this));
+            main.postDelayed(this,45_000);
+        }
+    };
+
+    // Requests a display cadence only when the core has negotiated one.
+    private void refreshRate() {
+        if(Build.VERSION.SDK_INT>=30 && targetHz>0 && surface!=null && surface.isValid()) {
+            try {
+                surface.setFrameRate(targetHz,Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+            } catch(IllegalStateException | IllegalArgumentException e) {
+                RunReport.event(this,"系统未接受刷新率请求，沿用默认刷新率");
+            }
+        }
+    }
+
+    private static void coreStep(String step) {
+        RetailActivity a=current;
+        if(a==null) return;
+        if(step.startsWith("已提交画面 ")) RunReport.event(a,step);
+        else RunReport.local(a,step);
+    }
+
+    private static void gameLoaded(float hz) {
         RetailActivity activity=current;
         if(activity==null) return;
+        RunReport.local(activity,"核心已载入游戏 · 目标 "+hz+" Hz");
         activity.main.post(()->{
             if(activity.finished || activity.stopping || activity.loaded) return;
             activity.loaded=true;
+            activity.main.removeCallbacks(activity.slowLoad);
+            activity.main.removeCallbacks(activity.loadTimeout);
+            activity.targetHz=hz;
+            activity.refreshRate();
             if(!activity.receivedFrame) {
                 activity.status.setText("游戏已载入，正在等待画面…");
                 activity.main.postDelayed(activity.firstFrameTimeout,120_000);
@@ -77,6 +113,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         RetailActivity activity=current;
         if(activity==null || activity.stopping || activity.receivedFrame) return;
         activity.receivedFrame=true;
+        RunReport.local(activity,"首个非纯色画面已提交 · "+RunReport.resources(activity));
         activity.main.post(()->{
             activity.main.removeCallbacks(activity.firstFrameTimeout);
             if(!activity.stopping && !activity.finished) activity.status.setVisibility(View.GONE);
@@ -149,11 +186,24 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height) {
         if(width<=0 || height<=0) return;
         surface=holder.getSurface();
+        main.removeCallbacks(lostSurface);
+        if(started && !stopping && !finished) {
+            if(!bindSurface(surface)) { stopSession("无法恢复游戏显示窗口"); return; }
+            refreshRate();
+            RunReport.event(this,"窗口重新连接 "+width+"×"+height);
+        }
         startWhenReady();
     }
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
         surface=null;
-        if(started) stopSession("游戏显示窗口已关闭");
+        if(started) {
+            bindSurface(null);
+            if(!stopping && !finished) {
+                clearInput();
+                RunReport.event(this,"显示窗口暂离 · 等待重新连接");
+                main.postDelayed(lostSurface,15_000);
+            }
+        }
     }
     @Override protected void onResume() {
         super.onResume();
@@ -188,8 +238,9 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             report("此设备无法加载 HNR 运行库");
             return;
         }
+        if(!bindSurface(surface)) { report("无法连接游戏显示窗口"); return; }
         started=true;
-        Surface target=surface;
+        RunReport.event(this,"游戏进程已启动 · 窗口 "+overlay.getWidth()+"×"+overlay.getHeight());
         new Thread(()->{
             String error;
             try(RetailContent file=RetailContent.open(this,getIntent(),n->cacheProgress("原文件",n));
@@ -199,15 +250,20 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
                 // core verifies the base and update before it boots the pair.
                 if(update!=null) android.system.Os.setenv("SUYU_LIBRETRO_UPDATE_PATH",update.path,true);
                 main.post(()->{
-                    if(!stopping && !finished) status.setText("正在启动游戏…");
+                    if(!stopping && !finished) {
+                        status.setText("正在启动游戏…");
+                        main.postDelayed(slowLoad,45_000);
+                        main.postDelayed(loadTimeout,240_000);
+                    }
                 });
                 String system=directory(RetailContent.system(this));
                 String save=directory(new File(getFilesDir(),"switch/save"));
-                error=stopping ? null : runCore(file.path,system,save,target);
+                error=stopping ? null : runCore(file.path,system,save);
             } catch(android.system.ErrnoException e) {
                 error="无法配置游戏更新包";
             } catch(IOException | SecurityException e) {
                 error=e.getMessage()==null ? "无法读取游戏文件" : e.getMessage();
+                RunReport.local(this,"文件或设备预检 · "+CoreDiagnosis.category(error));
             } catch(RuntimeException | LinkageError e) {
                 error="运行核心异常 · "+e.getClass().getSimpleName();
             }
@@ -224,6 +280,8 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
 
     private void cacheProgress(String name,int percent) throws IOException {
         if(stopping) throw new IOException("已取消读取游戏");
+        if(percent==-2 || (percent>=0 && percent%25==0))
+            RunReport.event(this,"缓存"+name+(percent>=0?" "+percent+"%":" · 长度未知"));
         if(percent!=-1) main.post(()->{
             if(!stopping && !finished)
                 status.setText("正在缓存"+name+(percent<0?"…":"   "+percent+"%"));
@@ -245,6 +303,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         stopping=true;
         main.removeCallbacks(firstFrameTimeout);
         stopMessage=message;
+        RunReport.event(this,"请求停止 · "+message);
         status.setText("正在退出游戏…");
         status.setVisibility(View.VISIBLE);
         requestStop();

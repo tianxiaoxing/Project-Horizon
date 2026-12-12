@@ -17,6 +17,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -29,6 +32,30 @@ using Clock = std::chrono::steady_clock;
 std::atomic<bool> stop{false};
 std::atomic_flag started = ATOMIC_FLAG_INIT;
 
+// Surface changes are independent of guest lifetime. The UI publishes a new
+// reference. The core thread holds its own reference for one callback cycle.
+using Window = std::shared_ptr<ANativeWindow>;
+std::mutex window_mutex;
+std::condition_variable wake;
+Window display;
+unsigned generation = 0;
+
+void set_display(Window next) {
+    {
+        std::lock_guard<std::mutex> guard(window_mutex);
+        display.swap(next);
+        ++generation;
+    }
+    wake.notify_all();
+}
+
+Window wait_display(unsigned& revision) {
+    std::unique_lock<std::mutex> lock(window_mutex);
+    wake.wait(lock, []{return display || stop.load();});
+    revision = generation;
+    return stop.load() ? Window{} : display;
+}
+
 struct Pad {
     uint16_t buttons = 0;
     int16_t sticks[2][2]{};
@@ -36,12 +63,15 @@ struct Pad {
 std::mutex input_mutex;
 Pad pending, polled;
 uint16_t pressed = 0;
+uint64_t polls_with_input = 0;
 
 void poll() {
     std::lock_guard<std::mutex> lock(input_mutex);
     polled = pending;
     // Preserve a press and release that both arrived between two frames.
     polled.buttons |= pressed;
+    if (polled.buttons || polled.sticks[0][0] || polled.sticks[0][1] ||
+        polled.sticks[1][0] || polled.sticks[1][1]) ++polls_with_input;
     pressed = 0;
 }
 
@@ -64,6 +94,7 @@ struct Session {
     bool accepted_format = false;
     bool visible = false;
     bool shutdown = false;
+    bool window_lost = false;
     const char* error = nullptr;
     uint64_t presented = 0;
 };
@@ -199,12 +230,16 @@ void video(const void* frame, unsigned width, unsigned height, size_t pitch) {
     }
     ANativeWindow_Buffer buffer{};
     if (ANativeWindow_lock(s.window, &buffer, nullptr) != 0) {
+        s.window_lost = true;
         s.error = "游戏显示窗口已失效";
         return;
     }
     bool has_content = s.visible;
     const bool ok = draw(static_cast<const uint8_t*>(frame), width, height, pitch, buffer, has_content);
-    if (ANativeWindow_unlockAndPost(s.window) != 0 || !ok) s.error = "游戏画面提交失败";
+    if (ANativeWindow_unlockAndPost(s.window) != 0) {
+        s.window_lost = true;
+        s.error = "游戏画面提交失败";
+    } else if (!ok) s.error = "游戏显示缓冲区格式无效";
     else if (has_content) {
         s.visible = true;
         ++s.presented;
@@ -244,12 +279,16 @@ DriverCheck check_capabilities(uint32_t api, const VkExtensionProperties* extens
     return {};
 }
 
+char gpu_description[420]{};
 DriverCheck check_driver(VkPhysicalDevice device) {
     VkPhysicalDeviceProperties properties{};
     vkGetPhysicalDeviceProperties(device, &properties);
     __android_log_print(ANDROID_LOG_INFO, "HNR.Retail", "GPU0 %s Vulkan %u.%u driver %u",
         properties.deviceName, VK_VERSION_MAJOR(properties.apiVersion),
         VK_VERSION_MINOR(properties.apiVersion), properties.driverVersion);
+    std::snprintf(gpu_description, sizeof(gpu_description), "GPU %.255s · Vulkan %u.%u.%u · driver %u",
+        properties.deviceName, VK_VERSION_MAJOR(properties.apiVersion), VK_VERSION_MINOR(properties.apiVersion),
+        VK_VERSION_PATCH(properties.apiVersion), properties.driverVersion);
     if (properties.apiVersion < VK_API_VERSION_1_1)
         return check_capabilities(properties.apiVersion, nullptr, 0);
     // The core renders offscreen to BGRA8 and copies to a buffer. Surface
@@ -326,6 +365,8 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
     auto name = reinterpret_cast<decltype(&retro_##name)>(dlsym(library, "retro_" #name)); \
     if (!name) return "内置运行核心接口不完整"
     BIND(api_version);
+    BIND(get_system_info);
+    BIND(get_system_av_info);
     BIND(set_environment);
     BIND(set_video_refresh);
     BIND(set_input_poll);
@@ -339,8 +380,22 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
 #undef BIND
     if (api_version() != RETRO_API_VERSION) return "运行核心版本不匹配";
     if (const char* error = driver_check().blocker) return error;
+    auto progress = env->GetStaticMethodID(activity, "coreStep", "(Ljava/lang/String;)V");
+    if (!progress) return nullptr;
+    auto report = [&](const std::string& line) {
+        if (env->ExceptionCheck()) return;
+        jstring value = env->NewStringUTF(line.c_str());
+        if (!value) return;
+        env->CallStaticVoidMethod(activity, progress, value);
+        env->DeleteLocalRef(value);
+    };
+    retro_system_info info{};
+    get_system_info(&info);
+    if (!info.need_fullpath || !info.library_name || !info.library_version)
+        return "内置核心不支持原文件加载";
+    report(std::string(info.library_name) + " " + info.library_version + " · retro_init");
+    if (env->ExceptionCheck()) return nullptr;
     set_environment(environment);
-    if (!session->accepted_format) return "运行核心没有协商 XRGB8888 画面";
     set_video_refresh(video);
     set_input_poll(poll);
     set_input_state(input);
@@ -358,17 +413,71 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
         return nullptr;
     }
     const retro_game_info game{path, nullptr, 0, nullptr};
+    report("核心已初始化 · retro_load_game");
+    if (env->ExceptionCheck() || stop.load()) {
+        deinit();
+        return nullptr;
+    }
     if (!load_game(&game)) {
+        report("retro_load_game 失败");
         deinit();
         if (stop.load()) return nullptr;
         return "游戏加载失败，请核对本体完整性及本机配置是否匹配";
     }
     __android_log_write(ANDROID_LOG_INFO, "HNR.Retail", "retro_load_game succeeded");
-    if (!stop.load()) env->CallStaticVoidMethod(activity, loaded);
+    retro_system_av_info av{};
+    get_system_av_info(&av);
+    const double hz = av.timing.fps;
+    if (!session->accepted_format || !std::isfinite(hz) || hz < 1.0 || hz > 240.0) {
+        unload_game();
+        deinit();
+        return "运行核心返回了无效的画面参数";
+    }
+    const auto interval = std::chrono::nanoseconds(static_cast<int64_t>(1e9 / hz));
+    if (!stop.load()) env->CallStaticVoidMethod(activity, loaded, static_cast<jfloat>(hz));
     bool notified = false;
+    unsigned last_revision = 0;
     auto next = Clock::now();
+    auto sample = next;
+    uint64_t previous_frames = 0;
+    auto metrics = [&] {
+        const auto now = Clock::now();
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - sample).count();
+        const uint64_t delta = session->presented - previous_frames;
+        std::string line = "已提交画面 " + std::to_string(session->presented) + " · 含输入的轮询 " +
+            std::to_string(polls_with_input) + " · 缓冲区 " + std::to_string(session->buffer_width) +
+            "×" + std::to_string(session->buffer_height);
+        if (ms >= 1000) line += " · 近 " + std::to_string(ms) + " ms 新增 " + std::to_string(delta) + " 帧";
+        if (ms >= 15000 && !delta) line += " · 未收到新画面";
+        report(line);
+        previous_frames = session->presented;
+        sample = now;
+    };
     while (!stop.load() && !session->shutdown && !env->ExceptionCheck()) {
+        unsigned revision;
+        auto window = wait_display(revision);
+        if (!window) break;
+        if (last_revision != revision) {
+            last_revision = revision;
+            session->buffer_width = session->buffer_height = 0;
+            session->view_width = ANativeWindow_getWidth(window.get());
+            session->view_height = ANativeWindow_getHeight(window.get());
+            if (session->view_width <= 0 || session->view_height <= 0) {
+                session->error = "游戏窗口尺寸无效";
+                break;
+            }
+            sample = next = Clock::now();
+            previous_frames = session->presented;
+        }
+        session->window = window.get();
         run();
+        session->window = nullptr;
+        if (session->window_lost) {
+            std::unique_lock<std::mutex> lock(window_mutex);
+            wake.wait_for(lock, std::chrono::milliseconds(300), [&]{ return generation != revision || stop.load(); });
+            if (generation != revision || stop.load()) session->error = nullptr;
+            session->window_lost = false;
+        }
         if (stop.load() || session->error) break;
         if (!notified && session->visible) {
             __android_log_print(ANDROID_LOG_INFO, "HNR.Retail", "First frame %dx%d",
@@ -377,11 +486,17 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
             if (env->ExceptionCheck()) break;
             notified = true;
         }
-        next = std::max(next + std::chrono::nanoseconds(16666667), Clock::now());
+        if (Clock::now() - sample >= std::chrono::seconds(15)) {
+            metrics();
+        }
+        next = std::max(next + interval, Clock::now());
         std::this_thread::sleep_until(next);
     }
+    metrics();
+    report("retro_unload_game");
     unload_game();
     deinit();
+    report("核心已卸载 · retro_deinit 完成");
     __android_log_print(ANDROID_LOG_INFO, "HNR.Retail", "Core unloaded, posted frames %llu",
                         static_cast<unsigned long long>(session->presented));
     if (session->error) return session->error;
@@ -389,6 +504,30 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
     return notified ? nullptr : "游戏在显示画面前退出";
 }
 } // namespace
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_hnr_experimental_RetailContent_driverSummary(JNIEnv* env, jclass) {
+    const auto& gpu = driver_check();
+    std::string summary = gpu_description[0] ? gpu_description : "Vulkan";
+    if (gpu.blocker) summary += std::string(" · ") + gpu.blocker;
+    else {
+        summary += " · BGRA8 离屏预检通过";
+        if (gpu.warning) summary += std::string(" · 提示 ") + gpu.warning;
+    }
+    return env->NewStringUTF(summary.c_str());
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_hnr_experimental_RetailActivity_bindSurface(JNIEnv* env, jclass, jobject surface) {
+    Window next;
+    if (surface) {
+        ANativeWindow* target = ANativeWindow_fromSurface(env, surface);
+        if (!target) return JNI_FALSE;
+        next = Window(target, ANativeWindow_release);
+    }
+    set_display(std::move(next));
+    return JNI_TRUE;
+}
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_hnr_experimental_RetailContent_driverBlocker(JNIEnv* env, jclass) {
@@ -399,24 +538,17 @@ Java_org_hnr_experimental_RetailContent_driverBlocker(JNIEnv* env, jclass) {
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_hnr_experimental_RetailActivity_runCore(JNIEnv* env, jclass activity, jstring path,
-                                                jstring system_dir, jstring save_dir, jobject surface) {
+                                                jstring system_dir, jstring save_dir) {
     if (started.test_and_set()) return env->NewStringUTF("当前游戏进程已使用，请从桌面重新启动");
-    auto loaded = env->GetStaticMethodID(activity, "gameLoaded", "()V");
+    auto loaded = env->GetStaticMethodID(activity, "gameLoaded", "(F)V");
     if (!loaded) return nullptr;
     auto first = env->GetStaticMethodID(activity, "firstFrame", "()V");
     if (!first) return nullptr;
     UtfPath file(env, path), system(env, system_dir), saves(env, save_dir);
     if (env->ExceptionCheck()) return nullptr;
-    if (!file.bytes || !system.bytes || !saves.bytes || !surface)
-        return env->NewStringUTF("游戏路径或显示窗口不可用");
-    std::unique_ptr<ANativeWindow, decltype(&ANativeWindow_release)> window(
-        ANativeWindow_fromSurface(env, surface), &ANativeWindow_release);
-    if (env->ExceptionCheck()) return nullptr;
-    if (!window) return env->NewStringUTF("无法连接游戏显示窗口");
-    Session state{window.get(), system.bytes, saves.bytes,
-                  ANativeWindow_getWidth(window.get()), ANativeWindow_getHeight(window.get())};
-    if (state.view_width <= 0 || state.view_height <= 0)
-        return env->NewStringUTF("游戏窗口尺寸无效");
+    if (!file.bytes || !system.bytes || !saves.bytes)
+        return env->NewStringUTF("游戏路径不可用");
+    Session state{nullptr, system.bytes, saves.bytes, 0, 0};
     session = &state;
     const char* error = run(env, activity, loaded, first, file.bytes);
     session = nullptr;
@@ -433,5 +565,9 @@ Java_org_hnr_experimental_RetailActivity_controls(JNIEnv*, jclass, jint bits, ji
 
 extern "C" JNIEXPORT void JNICALL
 Java_org_hnr_experimental_RetailActivity_requestStop(JNIEnv*, jclass) {
-    stop.store(true);
+    {
+        std::lock_guard<std::mutex> guard(window_mutex);
+        stop.store(true);
+    }
+    wake.notify_all();
 }

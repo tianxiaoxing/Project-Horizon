@@ -55,6 +55,8 @@ public final class MainActivity extends Activity {
     private GameTitle playing, pendingGame;
     private byte[] pendingMain;
     private String retailId, retailOutcome, updateFor;
+    private long retailStart;
+    private volatile int homebrewActions;
     private boolean onHome;
     private int quickLaunch=-1;
     private byte[] originalMenu, bootstrap;
@@ -70,6 +72,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         if(state!=null) {
             retailId=state.getString("retailId");
+            retailStart=state.getLong("retailStart");
             updateFor=state.getString("updateFor");
         }
         ScrollView scroll = new ScrollView(this);
@@ -152,6 +155,11 @@ public final class MainActivity extends Activity {
         try {
             if (Arrays.asList(getAssets().list("")).contains("hbmenu.nro")) buildLibrary();
         } catch (IOException error) { throw new IllegalStateException("无法读取安装包资源", error); }
+        if(menu!=null) {
+            RunReport.boot(this,state==null);
+            if(Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::onBackPressed);
+        }
         submit(this::restore);
     }
 
@@ -203,6 +211,7 @@ public final class MainActivity extends Activity {
                     }).show();
             }
             public void document() { if (!operationInProgress) pickDocument(); }
+            public void report() { RunReport.show(MainActivity.this); }
             public void tools() { if (!operationInProgress) { toolsOpen=true; showPage(toolsPage); } }
         });
         pages.addView(home);
@@ -434,7 +443,8 @@ public final class MainActivity extends Activity {
         if (inSession) { exitSession(); return; }
         if (toolsOpen) { if (!operationInProgress) returnToLibrary(); return; }
         if (menu!=null && !onHome) { if(!operationInProgress) desktop(); return; }
-        super.onBackPressed();
+        if(Build.VERSION.SDK_INT>=33 && menu!=null) finishAfterTransition();
+        else super.onBackPressed();
     }
 
     private Button button(LinearLayout column, String label, View.OnClickListener listener) {
@@ -630,6 +640,8 @@ public final class MainActivity extends Activity {
             retailOutcome=returned ? data.getStringExtra("outcome") : "游戏进程异常中止";
             boolean frame=returned && data.getBooleanExtra("frame",false);
             boolean cleanExit=frame && data.getBooleanExtra("cleanExit",false);
+            if(!cleanExit && returned) RunReport.event(this,"会话结果 · "+CoreDiagnosis.category(retailOutcome));
+            RunReport.returned(this,cleanExit,frame,!returned,retailStart);
             appendLog(eventLine(cleanExit?"exited":"fault","","retail · "+retailOutcome));
             if(!operationInProgress) finishRetail();
             return;
@@ -648,12 +660,14 @@ public final class MainActivity extends Activity {
                     runOnUiThread(()->home.notice("正在读取本机固件…"));
                     try(InputStream input=getContentResolver().openInputStream(uri)) {
                         if(input==null) throw new IOException("无法打开固件包");
+                        RunReport.event(this,"开始校验本机固件");
                         int count=RetailFirmware.install(RetailContent.system(this),input,
                             percent->runOnUiThread(()->home.notice("正在校验固件   "+percent+"%")));
                         runOnUiThread(()->{
                             toolsOpen=false;
                             desktop();
                             lastOutcome="已安装本机固件，共 "+count+" 个 NCA";
+                            RunReport.event(this,"固件安装完成 · NCA "+count);
                         });
                     } catch(RetailFirmware.Invalid invalid) {
                         importFailure(invalid.getMessage());
@@ -666,6 +680,7 @@ public final class MainActivity extends Activity {
                     try(InputStream input=getContentResolver().openInputStream(uri)) {
                         if(input==null) throw new IOException("无法打开文件");
                         RetailKeys.install(RetailContent.system(this),name,input);
+                        RunReport.event(this,name.equals(RetailKeys.PROD)?"本机配置格式通过 · 尚未验证游戏匹配":"标题配置已导入");
                         runOnUiThread(()->{
                             toolsOpen=false;
                             desktop();
@@ -780,6 +795,7 @@ public final class MainActivity extends Activity {
     private String selected() { return choices.get(selection.getSelectedItemPosition()).id; }
 
     private void importFailure(String message) {
+        RunReport.event(this,"导入失败 · "+CoreDiagnosis.category(message));
         runOnUiThread(()->{
             if(closed) return;
             lastOutcome=message;
@@ -790,6 +806,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString("retailId",retailId);
+        state.putLong("retailStart",retailStart);
         state.putString("updateFor",updateFor);
         super.onSaveInstanceState(state);
     }
@@ -797,6 +814,8 @@ public final class MainActivity extends Activity {
     private void launchRetail(GameTitle game,android.net.Uri update) {
         if(retailId!=null) return;
         retailId=game.id;
+        retailStart=System.currentTimeMillis();
+        RunReport.launch(this,"完整 "+game.format,update!=null);
         Intent request=new Intent(this,RetailActivity.class).setData(game.source)
                 .putExtra("format",game.format).putExtra("title",game.title);
         if(update!=null) request.putExtra("update",update.toString());
@@ -804,6 +823,8 @@ public final class MainActivity extends Activity {
             startActivityForResult(request,RETAIL);
         } catch(android.content.ActivityNotFoundException | SecurityException error) {
             retailOutcome="系统拒绝启动游戏进程，请重新选择游戏文件";
+            RunReport.event(this,"系统拒绝启动游戏进程");
+            RunReport.returned(this,false,false,false,retailStart);
             finishRetail();
         }
     }
@@ -846,6 +867,8 @@ public final class MainActivity extends Activity {
         resetInput();
         toolsOpen=graphicsPreview=false;
         if(game.source!=null) { launchRetail(game,null); return; }
+        homebrewActions=0;
+        RunReport.launch(this,"自制程序 "+game.format,false);
         mediaPreview=true;
         lastOutcome="";
         playing=game;
@@ -858,6 +881,8 @@ public final class MainActivity extends Activity {
                 GameTitle.PONG.equals(game.id)?"       长按上下移动球拍      先得 5 分获胜":""),true);
         String session=UUID.randomUUID().toString();
         submit(()->{
+            int[] frames={0};
+            boolean normal=false;
             try {
                 byte[] main=imported!=null ? imported : readMain(game);
                 if(!game.id.equals(RuntimeCore.imageId(main))) throw new IOException("程序校验失败");
@@ -868,7 +893,12 @@ public final class MainActivity extends Activity {
                             // The worker reuses its bitmap only after SurfaceView has drawn it.
                             CountDownLatch drawn=new CountDownLatch(1);
                             runOnUiThread(()->{
-                                try { if(!closed && stop==cancel) display.showFrame(image); }
+                                try {
+                                    if(!closed && stop==cancel) {
+                                        display.showFrame(image);
+                                        if(++frames[0]==1) RunReport.event(this,"自制程序首帧 "+image.getWidth()+"×"+image.getHeight());
+                                    }
+                                }
                                 finally { drawn.countDown(); }
                             });
                             try {
@@ -880,6 +910,7 @@ public final class MainActivity extends Activity {
                         });
                 if("EXIT".equals(outcome)) {
                     if(imported!=null) remember(game,main);
+                    normal=true;
                     publishNativeOutcome(game.title+(puzzle?"  已保存并退出":"  已退出"),
                         eventLine("exited",session,game.format+" arm64-compat:0"));
                 } else if("STOPPED".equals(outcome)) {
@@ -892,6 +923,9 @@ public final class MainActivity extends Activity {
             } catch(IOException error) {
                 String reason=String.valueOf(error.getMessage());
                 publishNativeOutcome("无法运行 · "+reason,eventLine("fault",session,reason));
+            } finally {
+                RunReport.event(this,"自制程序提交帧数 "+frames[0]+" · 按键事件 "+homebrewActions);
+                RunReport.returned(this,normal,frames[0]!=0,false,0);
             }
         });
     }
@@ -967,7 +1001,7 @@ public final class MainActivity extends Activity {
         final int combined = keyInput | stickInput | touchInput;
         if (mediaPreview) {
             int pressed = combined & ~graphicsInput;
-            if (pressed!=0) buttonEvents.offer(pressed);
+            if (pressed!=0 && buttonEvents.offer(pressed) && playing!=null) ++homebrewActions;
             graphicsInput = combined;
         }
         else if (graphicsPreview && !operationInProgress && combined != 0 && combined != graphicsInput) {

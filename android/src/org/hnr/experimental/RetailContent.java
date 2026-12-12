@@ -17,6 +17,7 @@ import java.util.Locale;
  * already-open descriptor. In that case retain one identical, private copy. */
 final class RetailContent implements Closeable {
     private static native String driverBlocker();
+    static native String driverSummary();
     interface Progress { void update(int percent) throws IOException; }
     final String path;
     private final AssetFileDescriptor descriptor;
@@ -127,9 +128,11 @@ final class RetailContent implements Closeable {
         if(!java.util.Arrays.asList(android.os.Build.SUPPORTED_64_BIT_ABIS).contains("arm64-v8a"))
             throw new IOException("完整游戏需要 ARM64 安卓设备");
         String gpu=driverBlocker();
+        RunReport.local(context,driverSummary());
         try {
             RetailKeys.prepare(system(context));
             RetailFirmware.recover(system(context));
+            RunReport.local(context,"启动复查通过 · "+RunReport.configuration(context));
         } catch(RetailKeys.Invalid e) {
             throw new IOException(gpu==null ? e.getMessage() : e.getMessage()+" · "+gpu,e);
         } catch(IOException | SecurityException e) {
@@ -197,6 +200,8 @@ final class RetailContent implements Closeable {
                 if(!validPrefix(prefix,ext))
                     throw new IOException(temporary ? "请选择 NSP 格式的更新包" : "原游戏包已变化或损坏");
             }
+            RunReport.event(context,(temporary?"更新包":"本体")+" · "+format+" · "+source.length()+
+                    " 字节 · "+(linked?"只读原文件":"本机缓存"));
             opened=true;
             return new RetailContent(asset,cleanup,source);
         } catch (ErrnoException | SecurityException e) {

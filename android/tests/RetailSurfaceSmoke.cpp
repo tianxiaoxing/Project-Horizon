@@ -213,8 +213,26 @@ int main() {
     CHECK(state.error);
     expect_empty(reader);
     state.error = nullptr;
-    Java_org_hnr_experimental_RetailActivity_requestStop(nullptr, nullptr);
+    ANativeWindow_acquire(window);
+    set_display(Window(window, ANativeWindow_release));
+    unsigned revision;
+    auto first = wait_display(revision);
+    CHECK(first.get() == window);
+    set_display({});
+    std::thread resume([window] {
+        ANativeWindow_acquire(window);
+        set_display(Window(window, ANativeWindow_release));
+    });
+    unsigned newer;
+    CHECK(wait_display(newer).get() == window && newer > revision);
+    resume.join();
+    first.reset();
+    set_display({});
+    std::thread cancel([] { Java_org_hnr_experimental_RetailActivity_requestStop(nullptr, nullptr); });
+    CHECK(!wait_display(newer));
+    cancel.join();
     CHECK(stop.load());
+    std::puts("PASS detach, reattach, cancellation without a Surface");
     video(&pixel, 1, 1, 4);
     CHECK(!state.error);
     expect_empty(reader);

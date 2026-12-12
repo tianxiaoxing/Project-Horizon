@@ -18,6 +18,7 @@ final class HorizonHome extends LinearLayout {
         void document();
         void forget(GameTitle game);
         void tools();
+        void report();
     }
     private final Actions actions;
     private final LinearLayout row;
@@ -65,7 +66,8 @@ final class HorizonHome extends LinearLayout {
             view.setScaleY(focus?1.05f:1);
             view.setElevation(focus?dp(6):0);
         });
-        LayoutParams lp=new LayoutParams(dp(caption.length()>4?114:88),dp(42));
+        int available=getResources().getConfiguration().screenWidthDp;
+        LayoutParams lp=new LayoutParams(dp(Math.min(caption.length()>4?114:88,available/4-14)),dp(42));
         lp.setMargins(dp(6),0,dp(6),0);
         bar.addView(v,lp);
     }
@@ -117,6 +119,7 @@ final class HorizonHome extends LinearLayout {
         buttons.setGravity(Gravity.CENTER);
         action(buttons,"＋  导入",aqua,0xffdff3ef,actions::document);
         action(buttons,"工具",ink,0xffe6ebef,actions::tools);
+        action(buttons,"报告",ink,0xffe6ebef,actions::report);
         action(buttons,"启动",Color.WHITE,aqua,()->{ if(!ids.isEmpty()) actions.open(ids.get(current)); });
         addView(buttons,new LayoutParams(-1,dp(h<430?50:80)));
         addView(new View(c),new LayoutParams(-1,0,1));

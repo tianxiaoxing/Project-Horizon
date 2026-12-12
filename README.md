@@ -1,5 +1,7 @@
 # Horizon Native Runtime
 
+[0.24-test](docs/HNR-0.24-test.md) adds Android display reconnection, core timing negotiation and local session reports for phone testing. Retail gameplay on a physical device remains unverified.
+
 [0.23-dev](docs/HNR-0.23-dev.md) adds local key validation, firmware ZIP import, explicit single-session updates and BGRA8 Vulkan checks. No commercial title has passed physical-device gameplay testing.
 
 [0.22-dev](docs/HNR-0.22-dev.md) changes Android document loading, Vulkan startup, ARM64 presentation and session shutdown. No commercial title has been verified on physical Android hardware.
