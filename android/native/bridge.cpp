@@ -224,7 +224,7 @@ public:
     }
     bool stopped() override { return env_->ExceptionCheck(); }
     int present(const std::string& path, int position, int scroll) override {
-        if (path.rfind("sdmc:/switch/", 0) != 0 || !programs.count(path.substr(13))) return -2;
+        if (loader && (path.rfind("sdmc:/switch/", 0) != 0 || !programs.count(path.substr(13)))) return -2;
         auto frame = env_->NewDirectByteBuffer(framebuffer.data(), framebuffer.size());
         if (!frame) return -1;
         auto name = env_->NewStringUTF(path.c_str());
@@ -301,5 +301,66 @@ Java_org_hnr_experimental_HbMenuView_runOriginal(JNIEnv* env, jclass, jbyteArray
 #else
     (void)env; (void)guest; (void)names; (void)images; (void)keys; (void)sink;
     return nullptr;
+#endif
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_hnr_experimental_HbMenuView_runApplication(JNIEnv* env, jclass, jbyteArray guest, jbyteArray font,
+                                                   jobject signals, jint battery, jobject sink) {
+#if defined(HNR_ENABLE_COMPAT_CPU)
+    try {
+        AndroidMenu app(env,sink);
+        app.loader=false;
+        app.battery=battery;
+        JniSession session(env,signals,false,true);
+        if (!session.valid()) return nullptr;
+        std::vector<uint8_t> bytes;
+        if (read_image(env,guest,bytes)!=hnr::Fault::none || bytes.size()!=14826066) return nullptr;
+        auto length=env->GetArrayLength(font);
+        if (length<=0 || static_cast<size_t>(length)>app.keys_offset) return nullptr;
+        env->GetByteArrayRegion(font,0,length,reinterpret_cast<jbyte*>(app.fonts.data()));
+        if(env->ExceptionCheck()) return nullptr;
+        app.font_size=length;
+        hnr::SessionResult result;
+        auto rc=hnr::run_nro(bytes.data(),bytes.size(),hnr::Engine::compatibility,result,0,&session,&app);
+        if(env->ExceptionCheck()) return nullptr;
+        if(rc==hnr::Fault::stopped) return env->NewStringUTF("STOPPED");
+        if(rc!=hnr::Fault::none || result.exit_value || !app.activated || app.frames<2) {
+            auto detail=std::string(hnr::fault_name(rc))+" / "+std::to_string(result.exit_value)+" / "+result.diagnostic;
+            return env->NewStringUTF(detail.c_str());
+        }
+        return env->NewStringUTF("EXIT");
+    } catch(const std::bad_alloc&) {
+        return env->NewStringUTF("NATIVE_MAP");
+    }
+#else
+    (void)env; (void)guest; (void)font; (void)signals; (void)battery; (void)sink;
+    return nullptr;
+#endif
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_hnr_experimental_HbMenuView_boot(JNIEnv* env,jclass,jbyteArray executable,jbyteArray menu,jobject sink) {
+#if defined(HNR_ENABLE_COMPAT_CPU)
+    try {
+        AndroidMenu loader(env,sink);
+        loader.system_entry=true;
+        std::vector<uint8_t> image;
+        if (read_image(env,executable,image)!=hnr::Fault::none ||
+            read_image(env,menu,loader.programs["hbmenu.nro"])!=hnr::Fault::none)
+            return env->NewStringUTF("NSO input");
+        hnr::SessionResult result;
+        auto rc=hnr::run_nro(image.data(),image.size(),hnr::Engine::compatibility,result,0,nullptr,&loader);
+        if (rc!=hnr::Fault::none || !loader.handoff) {
+            auto reason=std::string(hnr::fault_name(rc))+" / "+result.diagnostic;
+            return env->NewStringUTF(reason.c_str());
+        }
+        return nullptr;
+    } catch (const std::bad_alloc&) {
+        return env->NewStringUTF("NATIVE_MAP");
+    }
+#else
+    (void)executable; (void)menu; (void)sink;
+    return env->NewStringUTF("NSO backend unavailable");
 #endif
 }

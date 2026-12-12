@@ -9,6 +9,8 @@
 namespace hnr {
 namespace {
 constexpr size_t kSessionCapacity = 32;
+constexpr uint64_t kLocalApplication = 0x0100d85ecaec9000ull;
+constexpr uint64_t kLocalUser = 1;
 constexpr uint32_t kClose = 2;
 constexpr uint32_t kRequest = 4;
 constexpr uint32_t kControl = 5;
@@ -405,7 +407,22 @@ uint32_t IpcSession::send_fs(Entry& entry, uint8_t* page, size_t size, IpcPort& 
         return send(0, 0, 0, id);
     };
     const auto* arguments = page + request.payload;
+    if (object.kind==FsKind::save_reader && request.command==0) {
+        if(object.cursor || !volume_.find("/switch/EdiZon/seconfig.dat")) return send(0,0,8);
+        auto* out=port.write(request.output.address,0x60);
+        if(!out || request.output.size<0x60) return kInvalidUserBuffer;
+        std::fill_n(out,0x60,0);
+        write64(out,0,1);
+        out[8]=1; out[9]=1;
+        write64(out,16,kLocalUser);
+        write64(out,40,kLocalApplication);
+        write64(out,48,volume_.find("/switch/EdiZon/seconfig.dat")->data.size());
+        ++object.cursor;
+        return send(0,1,8);
+    }
     if (object.kind == FsKind::proxy) {
+        if(menu_ && !menu_->loader && (request.command==60 || request.command==61))
+            return add_object(FsObject(FsKind::save_reader));
         if (request.input.size || request.output.size || request.path.size || request.second_path.size) return kInvalidUserBuffer;
         if (request.command == 1 && request.send_pid && request.payload_size == 8) {
             domain.initialized = true;
@@ -493,6 +510,7 @@ uint32_t IpcSession::send_fs(Entry& entry, uint8_t* page, size_t size, IpcPort& 
                     child.children = volume.list(path, mode);
                     return add_object(std::move(child));
                 }
+                if (volume.is_executable(node) && mode!=1) return send(fs_result(6005));
                 if ((mode & ~7u) || (mode & 3u) == 0 || ((mode & 4u) && !(mode & 2u))) {
                     return send(fs_result(6072));
                 }
@@ -779,7 +797,7 @@ void MenuSession::input(uint64_t buttons) {
 uint32_t IpcSession::send_menu(Entry& entry, uint8_t* page, size_t size, IpcPort& port) {
     Request r;
     const auto ep = entry.endpoint;
-    const bool domain = ep == Endpoint::applet && entry.initialized;
+    const bool domain = (ep == Endpoint::applet || ep==Endpoint::offline_ssl) && entry.initialized;
     last_request_ = "service " + std::to_string(static_cast<int>(ep));
     if (!parse(page, size, r, domain, true)) return kInvalidUserBuffer;
     last_request_ += " object " + std::to_string(r.object) + " command " + std::to_string(r.command);
@@ -790,9 +808,14 @@ uint32_t IpcSession::send_menu(Entry& entry, uint8_t* page, size_t size, IpcPort
         return 0;
     }
     if (r.type == kControl) {
-        if (cmd == 0 && ep == Endpoint::applet && !domain) {
+        if (cmd == 0 && (ep == Endpoint::applet || ep==Endpoint::offline_ssl) && !domain) {
             entry.initialized = true;
             reply(page, size, 0, 0, 1, 4);
+        } else if (ep==Endpoint::offline_ssl && (cmd==2 || cmd==4)) {
+            uint64_t clone=0;
+            auto result=open(ep,clone);
+            if (!result) lookup(clone)->initialized=domain;
+            reply(page,size,result,clone);
         } else if (cmd == 3) reply(page, size, 0, 0, 0x400, 2);
         else reply(page, size, kNotImplemented);
         return 0;
@@ -815,6 +838,8 @@ uint32_t IpcSession::send_menu(Entry& entry, uint8_t* page, size_t size, IpcPort
         } else reply(page, size, result, h, 0, 0, 0, kind);
         return 0u;
     };
+    // A valid, closable session lets offline clients clean up. No network operations.
+    if (ep==Endpoint::offline_ssl) return send(r.domain_close ? 0 : kNotImplemented);
     if (domain) {
         if (r.domain_close) return send(0);
         if (r.object == 1 && cmd == 300 && r.copy_process && r.send_pid) return send(0,0,0,2);
@@ -827,6 +852,43 @@ uint32_t IpcSession::send_menu(Entry& entry, uint8_t* page, size_t size, IpcPort
         }
         if (r.object == 11 && (cmd == 1 || cmd == 2 || (cmd >= 10 && cmd <= 12))) return send(0);
         if (r.object == 12 && cmd == 1) return send(0,0,8);
+    }
+    if (ep==Endpoint::power && cmd==0 && menu_->battery>=0 && menu_->battery<=100)
+        return send(0,menu_->battery,4);
+    if(ep==Endpoint::account || ep==Endpoint::profile || ep==Endpoint::applications) {
+        if(ep==Endpoint::account && cmd==5) return handle(Endpoint::profile,ReplyHandle::move);
+        if(ep==Endpoint::profile && (cmd==1 || cmd==0)) {
+            reply(page,size,0,0,kLocalUser,56);
+            std::copy_n("HNR",4,page+56);
+            return 0;
+        }
+        if(ep==Endpoint::account && cmd==0) return send(0,1,4);
+        auto* image=volume_.find("/switch/EdiZon/EdiZon.nro");
+        if (!image) return send(kNotImplemented);
+        auto& data=image->data;
+        if(data.size()!=14826066) return send(kNotImplemented);
+        auto* aset=data.data()+0x687000;
+        auto* icon=aset+56;
+        constexpr size_t length=12514;
+        if(ep==Endpoint::profile && cmd==10) return send(0,length,4);
+        auto* out=port.write(r.output.address,r.output.size);
+        if(!out || !r.output.size) return send(kNotImplemented);
+        std::fill_n(out,r.output.size,0);
+        if(ep==Endpoint::account && cmd==2 && r.output.size>=16) {
+            write64(out,0,kLocalUser);return send(0);
+        }
+        if(ep==Endpoint::profile && cmd==11 && r.output.size>=length) {
+            std::copy_n(icon,length,out);return send(0,length,4);
+        }
+        if(ep==Endpoint::applications && cmd==400 && r.output.size>=0x4000+length) {
+            std::copy_n(aset+12570,0x4000,out);std::copy_n(icon,length,out+0x4000);
+            return send(0,0x4000+length,4);
+        }
+        if(ep==Endpoint::applications && cmd==0 && r.output.size>=0x18) {
+            if(read32(page,r.payload))return send(0,0,4);
+            write64(out,0,kLocalApplication);return send(0,1,4);
+        }
+        return send(kNotImplemented);
     }
     if (ep == Endpoint::hid && r.send_pid) {
         if (cmd == 0) return handle(Endpoint::hid_resource, ReplyHandle::move);
@@ -928,6 +990,10 @@ uint32_t IpcSession::send(uint64_t handle, uint8_t* page, size_t size, IpcPort& 
             else if (menu_ && name == 0x646968) result = open(Endpoint::hid, out_handle);
             else if (menu_ && name == 0x7379733a746573) result = open(Endpoint::settings, out_handle);
             else if (menu_ && name == 0x753a6c70) result = open(Endpoint::pl, out_handle);
+            else if (menu_ && !menu_->loader && name == 0x6d613a736e) result = open(Endpoint::applications, out_handle);
+            else if (menu_ && !menu_->loader && name == 0x75733a636361) result = open(Endpoint::account, out_handle);
+            else if (menu_ && !menu_->loader && name==0x6c7373) result=open(Endpoint::offline_ssl,out_handle);
+            else if (menu_ && !menu_->loader && name==0x6d7370) result=open(Endpoint::power,out_handle);
             else if (name == kSetName) result = open(Endpoint::set, out_handle);
             else if (name == kAudoutName) result = open(Endpoint::audio_manager, out_handle);
             else if (name == 0x753a6976) result = open(Endpoint::vi_root, out_handle); // vi:u
@@ -963,7 +1029,7 @@ uint32_t IpcSession::send(uint64_t handle, uint8_t* page, size_t size, IpcPort& 
             const auto when = static_cast<time_t>(timestamp);
             std::tm calendar{};
             if (timestamp > last_supported_second || static_cast<uint64_t>(when) != timestamp ||
-                !gmtime_r(&when, &calendar)) {
+                !(menu_ ? localtime_r(&when, &calendar) : gmtime_r(&when, &calendar))) {
                 reply(page, size, (102u << 9) | 116u);
             } else {
                 clock_reply(page, size, 32);
@@ -980,6 +1046,14 @@ uint32_t IpcSession::send(uint64_t handle, uint8_t* page, size_t size, IpcPort& 
                 page[48] = 'U';
                 page[49] = 'T';
                 page[50] = 'C';
+#ifdef __ANDROID__
+                if (menu_) {
+                    std::fill_n(page+48,8,0);
+                    if(calendar.tm_zone) std::copy_n(calendar.tm_zone,std::min<size_t>(7,std::char_traits<char>::length(calendar.tm_zone)),page+48);
+                    write32(page,56,calendar.tm_isdst>0);
+                    write32(page,60,static_cast<uint32_t>(calendar.tm_gmtoff));
+                }
+#endif
             }
         } else {
             reply(page, size, kNotImplemented);

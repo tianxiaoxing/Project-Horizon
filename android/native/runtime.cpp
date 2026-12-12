@@ -133,7 +133,7 @@ public:
         return writable(address, count);
     }
 
-    void init_config(uint64_t syscall_hints, bool menu) {
+    void init_config(uint64_t syscall_hints, MenuSession* menu) {
         struct Entry { ConfigKey key; uint64_t first; uint64_t second; };
         constexpr size_t entry_size = 24;
         constexpr size_t argv_offset = 6 * entry_size;
@@ -165,8 +165,8 @@ public:
             store_config(6 * entry_size + 8, kGuestConfig + 208, 8);
             store_config(6 * entry_size + 16, sizeof(kLoaderInfo), 8);
             store_config(2 * entry_size + 16, kGuestConfig + 176, 8);
-            constexpr char path[] = "sdmc:/hbmenu.nro";
-            std::copy_n(path, sizeof(path), config_.begin() + 176);
+            const char* path = menu->loader ? "sdmc:/hbmenu.nro" : "sdmc:/switch/EdiZon/EdiZon.nro";
+            std::copy_n(path, strlen(path)+1, config_.begin() + 176);
             std::copy_n(kLoaderInfo, sizeof(kLoaderInfo), config_.begin() + 208);
             return;
         }
@@ -862,18 +862,31 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
 #if !defined(HNR_ENABLE_COMPAT_CPU)
     if (portable) return Fault::instruction;
 #endif
-    auto fault = portable ? read_layout(image, size, layout, true) : prepare_nro(image, size, layout, program, fixups);
+    Fault fault = Fault::none;
+    if (menu && menu->system_entry) {
+        // ExeFS NSO entry uses the process ABI. HorizonPackage verifies the three
+        // LZ4 sections and the exact nx-hbloader build before this call.
+        if (!portable || size!=0x12000 || word(image,0)!=0x14000020 ||
+            word(image,4)!=0xf0 || word(image,0xf0)!=kModMagic) return Fault::image;
+        layout={0x80,0xb000,0xb000,0xe000,0xe000,0x1b000,0xf0,size};
+    } else {
+        fault = portable ? read_layout(image, size, layout, true) : prepare_nro(image, size, layout, program, fixups);
+    }
     if (fault != Fault::none) return fault;
     GuestMemory memory(image, layout, portable);
-    memory.init_config(syscall_hints(), menu != nullptr);
+    memory.init_config(syscall_hints(), menu);
     for (const auto& fixup : fixups) memory.apply(fixup);
     IpcSession ipc(portable, menu);
-    if (menu) ipc.mount_menu(image, size);
     RuntimeIpcPort ipc_port(memory, port);
+    if (menu && !ipc.mount_menu(image, size, ipc_port)) return Fault::map;
     Cpu cpu;
     auto& registers = cpu.regs;
     registers[0] = kGuestConfig;
     registers[1] = UINT64_MAX;
+    if (menu && menu->system_entry) {
+        registers[0]=0;
+        registers[1]=kMainThreadHandle;
+    }
     std::string output;
     std::optional<GraphicsFrame> frame;
     const auto finish = [&]() {
@@ -946,7 +959,10 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
                 registers[1] = registers[0] == 0 ? kGuestHeap : 0;
                 break;
             case Svc::get_info:
-                get_info(memory, registers);
+                if (menu && (!menu->loader || menu->system_entry) && registers[1] == 15 && registers[2] == kCurrentProcess) {
+                    registers[0]=0;
+                    registers[1]=0xe00000;
+                } else get_info(memory, registers);
                 break;
             case Svc::sleep_thread: {
                 const auto delay = registers[0];
@@ -1058,6 +1074,7 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
                                nullptr, menu->launch.data()});
         }
         fault = run_compat_cpu(regions, execution);
+        if (fault==Fault::none && menu && !menu->loader && !ipc.commit_application(ipc_port)) return Fault::guest_memory;
         if (fault != Fault::none && menu) result.diagnostic += " / " + ipc.last_request();
         if (fault != Fault::none && ipc.connected_vi_producer()) result.diagnostic += " / VI producer connected";
         if (fault != Fault::none || exited) return fault;

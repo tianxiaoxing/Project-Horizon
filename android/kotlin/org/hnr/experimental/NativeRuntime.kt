@@ -208,6 +208,10 @@ object NativeRuntime {
         }
     }
 
+    @JvmStatic
+    fun applicationSignals(cancelled: AtomicBoolean, directory: File, digest: String): Any =
+        Signals(cancelled, 0, null, ProgramVolume(directory, VolumeIdentity(digest)))
+
     private class Signals(
         private val cancellation: AtomicBoolean, private val defaultButtons: Int, private val media: MediaSink?,
         private val volume: ProgramVolume?

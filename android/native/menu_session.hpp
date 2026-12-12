@@ -6,7 +6,7 @@
 #include <vector>
 
 namespace hnr {
-// Per-process backing for the original hbmenu 3.6.1 library ABI.
+// Per-process backing for the tested loader, menu and local application profiles.
 struct MenuSession {
     static constexpr uint64_t surface = 0x7200000000;
     static constexpr uint64_t next_load = surface + 0x400000;
@@ -19,6 +19,10 @@ struct MenuSession {
     static constexpr size_t keys_offset = 0x1000000;
     uint64_t sample = 0;
     unsigned frames = 0;
+    int battery = -1;
+    bool loader = true;
+    bool system_entry = false, handoff = false;
+    static constexpr unsigned fb_create = 0x276330; // libnx framebufferCreate in EdiZon SE 3.8.37
     bool activated = false;
     bool graphics = false;
     virtual ~MenuSession() = default;

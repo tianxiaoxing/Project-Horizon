@@ -63,15 +63,15 @@ Run $javac @('-encoding','UTF-8','--release','11','-classpath',$jar,'-d',$classe
 Run $java @('-cp',"$kotlinDir/lib/*",'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
     '-kotlin-home',$kotlinDir,'-jvm-target','11','-classpath',"$classes;$jar",
     '-d',$classes,"$PSScriptRoot/kotlin/org/hnr/experimental/NativeRuntime.kt")
-Run $javac @('-encoding','UTF-8','--release','11','-classpath',"$classes;$jar;$stdlib",'-d',$classes,"$source/CatalogProgram.java","$source/MediaPlayback.java","$source/GuestSurface.java","$source/HbMenuView.java","$source/MainActivity.java")
+Run $javac @('-encoding','UTF-8','--release','11','-classpath',"$classes;$jar;$stdlib",'-d',$classes,"$source/CatalogProgram.java","$source/MediaPlayback.java","$source/GuestSurface.java","$source/HorizonHome.java","$source/HorizonPackage.java","$source/HbMenuView.java","$source/MainActivity.java")
 Run "$env:JAVA_HOME/bin/jar.exe" @('--create','--file',"$build/classes.jar",'-C',$classes,'.')
 Run $java @('-cp',"$bt/lib/d8.jar",'com.android.tools.r8.D8','--min-api','26','--lib',$jar,'--output',$build,"$build/classes.jar",$stdlib)
 $manifest = [xml](Get-Content (Join-Path $PSScriptRoot 'AndroidManifest.xml') -Raw)
 $manifest.DocumentElement.SetAttribute('package', 'org.hnr.experimental')
 if ($Compatibility) {
     $androidNs = 'http://schemas.android.com/apk/res/android'
-    $manifest.DocumentElement.SetAttribute('versionCode', $androidNs, '19')
-    $manifest.DocumentElement.SetAttribute('versionName', $androidNs, '0.18-homebrew-compat')
+    $manifest.DocumentElement.SetAttribute('versionCode', $androidNs, '20')
+    $manifest.DocumentElement.SetAttribute('versionName', $androidNs, '0.19-homebrew-compat')
     $manifest.SelectSingleNode('/manifest/application/activity').SetAttribute('screenOrientation', $androidNs, 'sensorLandscape')
 }
 $manifest.Save("$build/AndroidManifest.xml")

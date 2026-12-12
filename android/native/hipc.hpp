@@ -24,7 +24,15 @@ public:
 class IpcSession {
 public:
     explicit IpcSession(bool trace = false, MenuSession* menu = nullptr) : trace_(trace), menu_(menu) {}
-    void mount_menu(const uint8_t* image, size_t size) { volume_.mount_menu(image, size, menu_->programs); }
+    bool mount_menu(const uint8_t* image, size_t size,VolumeStore& store) {
+        if (!menu_->loader) return !volume_.mount_application(store,image,size);
+        if (menu_->system_entry) {
+            const auto& hb=menu_->programs.at("hbmenu.nro");
+            volume_.mount_menu(hb.data(), hb.size(), {});
+        } else volume_.mount_menu(image, size, menu_->programs);
+        return true;
+    }
+    bool commit_application(VolumeStore& store) { return !volume_.commit(store); }
     uint8_t* shared_region(uint64_t handle, uint64_t size);
     const std::string& last_request() const { return last_request_; }
     bool connected_vi_producer() const { return connected_vi_producer_; }
@@ -38,7 +46,7 @@ public:
 private:
     enum class Endpoint { closed, sm, set, audio_manager, audio_out, audio_event, fs,
                           time, system_clock, steady_clock, timezone, vi_root, vi_app, vi_relay,
-                          applet, applet_event, hid, hid_resource, hid_memory, settings, pl, font_memory };
+                          applet, applet_event, hid, hid_resource, hid_memory, settings, pl, font_memory, applications, account, profile, offline_ssl, power };
     struct AudioBuffer { uint64_t tag = 0; uint64_t end_frame = 0; };
     struct AudioStream {
         bool started = false;
@@ -50,7 +58,7 @@ private:
         void update(uint64_t played);
         void detach();
     };
-    enum class FsKind { closed, proxy, filesystem, file, directory };
+    enum class FsKind { closed, proxy, filesystem, file, directory, save_reader };
     struct FsObject {
         FsKind kind;
         Volume::Node* node;

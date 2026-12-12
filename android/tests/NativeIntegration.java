@@ -35,7 +35,8 @@ public final class NativeIntegration extends Instrumentation {
             if (!upstream.isEmpty()) {
                 String repeated = checkUpstream();
                 if (!upstream.equals(repeated)) throw new AssertionError("Upstream did not restart consistently");
-                upstream += " / repeated after cleanup";
+                upstream += " / repeated after cleanup\nPASS hbl.nsp: LZ4 NSO sections verified and ARM64 handoff to original hbmenu";
+                upstream += "\n" + checkEdiZon();
             }
             String graphics = checkGraphics(output);
             String media = checkMedia();
@@ -230,6 +231,49 @@ public final class NativeIntegration extends Instrumentation {
         if (frames[0]!=2 || !"sdmc:/switch/PocketMaze.nro".equals(next))
             throw new AssertionError("Guest NextLoadPath mismatch " + next);
         return "PASS original hbmenu 3.6.1: 1280x720, Npad Right and A, NextLoadPath " + next;
+    }
+
+    private String checkEdiZon() throws Exception {
+        byte[] file;
+        try(InputStream in=getTargetContext().getAssets().open("EdiZon.nro")) {
+            file=RuntimeCore.readImage(in);
+        }
+        File dir=new File(getTargetContext().getCacheDir(),"hnr-edizon-"+UUID.randomUUID());
+        // The same program is restarted with its private filesystem. X changes
+        // a visible option in configuration. The second run must see it.
+        long[] hashes=new long[3];
+        for (int run=0;run<2;run++) {
+            AtomicBoolean stop=new AtomicBoolean();
+            java.util.concurrent.BlockingQueue<Integer> keys=new java.util.concurrent.LinkedBlockingQueue<>();
+            keys.add(256); // L
+            if (run==0) {
+                keys.add(64); // X
+                keys.add(512); // R
+                keys.add(16); // A confirms the configuration
+            } else {
+                keys.add(1024); // About
+                keys.add(32); // B to return
+                keys.add(32); // B to exit
+            }
+            final int pass=run;
+            int[] count={0};
+            String result=HbMenuView.runEdiZon(getTargetContext(),file,stop,dir,keys,frame->{
+                int n=++count[0];
+                if(n>8 || frame.getWidth()!=1280 || frame.getHeight()!=720) {
+                    stop.set(true);
+                    return;
+                }
+                if(n==3 || (pass==0 && n==4)) {
+                    int[] line=new int[410*50];
+                    frame.getPixels(line,0,410,0,650,410,50);
+                    hashes[pass==1?2:n-3]=java.util.Arrays.hashCode(line);
+                }
+                if(keys.isEmpty()) stop.set(true);
+            });
+            if(!"EXIT".equals(result) || !keys.isEmpty()) throw new AssertionError("EdiZon run "+run+" / "+count[0]+" frames / "+result);
+        }
+        if(hashes[0]==hashes[1] || hashes[1]!=hashes[2]) throw new AssertionError("EdiZon setting did not persist "+java.util.Arrays.toString(hashes));
+        return "PASS EdiZon SE 3.8.37: configuration, X option pixel change, About, B exit, persisted after restart";
     }
 
     private String checkStorage() throws Exception {

@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$Adb,[string]$Serial='emulator-5676',
-      [int]$Port=15039,[string]$Evidence)
+      [int]$Port=15039,[string]$Evidence,[switch]$ThirdParty)
 $ErrorActionPreference='Stop'
 if ($Serial -notmatch '^emulator-[0-9]+$') { throw 'This smoke test runs on an Android emulator' }
 function Device([string[]]$arguments) {
@@ -60,6 +60,49 @@ function CheckReturn([string]$message,[string]$program) {
 }
 Device @('shell','am','force-stop','org.hnr.experimental') | Out-Null
 Device @('shell','am','start','-W','-n','org.hnr.experimental/.MainActivity') | Out-Null
+if ($ThirdParty) {
+    $null=WaitNode "//*[@content-desc='Homebrew Menu']"
+    Capture '00-home'
+}
+Tap "//*[@content-desc='Homebrew Menu']"
+if ($ThirdParty) {
+    SelectProgram 'EdiZon SE'
+    Capture '01-original-menu'
+    Tap "//*[@text='启动']"
+    $null=WaitNode $surface
+    Start-Sleep -Seconds 2
+    Capture '02-edizon'
+    function GuestTap([string]$caption,[string]$name) {
+        Tap "//*[@text='$caption']"
+        Start-Sleep -Milliseconds 1900
+        if ($name) { Capture $name }
+    }
+    GuestTap 'L' '03-configuration'
+    GuestTap 'X' '04-option'
+    GuestTap 'R' '05-directory'
+    GuestTap 'A' ''
+    CheckReturn 'EdiZon SE 已退出' 'EdiZon SE'
+    Capture '06-return'
+    Key 96
+    $null=WaitNode $surface
+    Start-Sleep -Seconds 2
+    Key 102
+    Start-Sleep -Seconds 2
+    Capture '07-restored'
+    Key 108
+    Start-Sleep -Seconds 3
+    Capture '08-about'
+    Key 97
+    Start-Sleep -Seconds 2
+    Capture '09-back'
+    Key 97
+    CheckReturn 'EdiZon SE 已退出' 'EdiZon SE'
+    Capture '10-library'
+    Tap "//*[@text='桌面']"
+    $null=WaitNode "//*[@content-desc='Homebrew Menu']"
+    'PASS desktop, hbl.nsp, original hbmenu, EdiZon SE, touch L X R A, relaunch, About, gamepad B, library and desktop'
+    return
+}
 SelectProgram '口袋迷宫'
 Capture '01-library'
 LaunchMaze
@@ -92,5 +135,6 @@ foreach ($i in @(1,2)) {
 if ($counts[1] -ne $counts[0]+1) { throw 'Visit counter did not persist' }
 Device @('shell','am','force-stop','org.hnr.experimental') | Out-Null
 Device @('shell','am','start','-W','-n','org.hnr.experimental/.MainActivity') | Out-Null
+Tap "//*[@content-desc='Homebrew Menu']"
 if ((Focus) -ne 'hbmenu 程序库 · 显示与存档手记') { throw 'Focus lost on application restart' }
 'PASS hbmenu touch, D-pad, idle guest resume, maze completion, guest exit, Android back, save and focus restoration'

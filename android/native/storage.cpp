@@ -173,7 +173,19 @@ uint32_t Volume::commit(VolumeStore& store) {
     return 0;
 }
 
+uint32_t Volume::mount_application(VolumeStore& store,const uint8_t* image,size_t size) {
+    auto result=mount(store);
+    if (result) return result;
+    for (const auto* path : {"/switch","/switch/EdiZon"}) {
+        if (!find(path) && create(path,true,0)) return kStorageError;
+        if (!find(path)->directory) return kStorageError;
+    }
+    executable_.data.assign(image,image+size);
+    return 0;
+}
+
 Volume::Node* Volume::find(std::string_view path) {
+    if (path=="/switch/EdiZon/EdiZon.nro" && !executable_.data.empty()) return &executable_;
     if (path == "/") return &root_;
     const auto found = entries_.find(path);
     return found == entries_.end() ? nullptr : &found->second;

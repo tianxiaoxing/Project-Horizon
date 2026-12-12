@@ -18,3 +18,10 @@ The APK also includes Kotlin stdlib; see kotlin-LICENSE.txt.
 The unmodified Switchbrew nx-hbmenu v3.6.1 binary is bundled as hbmenu.nro.
 Its ISC notice is in hbmenu-LICENSE.txt. The source archive contains the
 upstream source at fd26270a4e4b6994886a57b0738d98229ab4094e.
+
+Private integration build. Includes nx-hbloader 2.4.5 from atmosphere/hbl.nsp
+(see hbloader-LICENSE.txt) and the supplied Chinese build of Tomvita EdiZon SE
+3.8.37. Upstream https://github.com/tomvita/EdiZon-SE is GPL-2.0.
+See unicorn-COPYING.txt for GPL v2. The matching source of the localized
+binary was not supplied. Do not redistribute this private build.
+HNR UI derives from Noto Sans CJK SC. See hnr-ui-OFL.txt.

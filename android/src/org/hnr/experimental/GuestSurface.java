@@ -39,7 +39,7 @@ final class GuestSurface extends SurfaceView implements SurfaceHolder.Callback {
         Canvas canvas = getHolder().lockCanvas();
         if (canvas == null) return;
         try {
-            canvas.drawColor(Color.BLACK);
+            canvas.drawColor(0xfff5f7f9);
             final float scale = Math.min((float) canvas.getWidth() / frame.getWidth(),
                 (float) canvas.getHeight() / frame.getHeight());
             final float width = frame.getWidth() * scale;

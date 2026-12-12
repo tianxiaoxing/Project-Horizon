@@ -31,6 +31,8 @@ public:
         uint64_t created = 0, modified = 0, accessed = 0;
     };
     struct DirectoryEntry { std::string name; bool directory; size_t size; };
+    uint32_t mount_application(VolumeStore& store,const uint8_t* image,size_t size);
+    bool is_executable(const Node* node) const { return node==&executable_; }
     void mount_menu(const uint8_t* image, size_t size, const std::map<std::string,std::vector<uint8_t>>& programs);
     static bool valid_path(std::string_view path);
 
@@ -51,6 +53,7 @@ public:
 
 private:
     using Entries = std::map<std::string, Node, std::less<>>;
+    Node executable_;
     uint64_t system_id_;
     size_t capacity_ = kFsDataLimit;
     Entries entries_;
