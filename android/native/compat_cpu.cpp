@@ -7,7 +7,7 @@
 
 namespace hnr {
 namespace {
-constexpr size_t kInstructionBudget = 4000000;
+
 constexpr uint64_t kWallBudgetMicros = 4000000;
 
 class Cpu {
@@ -107,6 +107,7 @@ void Cpu::interrupt() {
                 return;
             }
         }
+        if (exec_.waiting_for_button) uc_emu_stop(cpu_);
     } catch (const std::bad_alloc&) {
         stop(Fault::map);
     }
@@ -126,13 +127,20 @@ Fault Cpu::run(const std::vector<CpuRegion>& regions) {
     uc_hook interrupt_hook{}, block_hook{};
     if (failed(uc_hook_add(cpu_, &interrupt_hook, UC_HOOK_INTR, reinterpret_cast<void*>(on_interrupt), this, 1, 0)) ||
         failed(uc_hook_add(cpu_, &block_hook, UC_HOOK_BLOCK, reinterpret_cast<void*>(on_block), this, 1, 0))) return Fault::map;
-    const auto result = uc_emu_start(cpu_, exec_.entry, exec_.return_address, kWallBudgetMicros, kInstructionBudget);
-    if (fault_ != Fault::none || exec_.exited()) return fault_;
-    uint64_t pc = 0;
-    if (failed(uc_reg_read(cpu_, UC_ARM64_REG_PC, &pc))) return Fault::instruction;
-    if (failed(result)) {
-        exec_.diagnostic += " at guest PC " + std::to_string(pc);
-        return Fault::instruction;
+    uint64_t pc = exec_.entry;
+    for (;;) {
+        const auto result = uc_emu_start(cpu_, pc, exec_.return_address, kWallBudgetMicros, exec_.instruction_budget);
+        if (fault_ != Fault::none || exec_.exited()) return fault_;
+        if (failed(uc_reg_read(cpu_, UC_ARM64_REG_PC, &pc))) return Fault::instruction;
+        if (failed(result)) {
+            exec_.diagnostic += " at guest PC " + std::to_string(pc);
+            return Fault::instruction;
+        }
+        if (!exec_.waiting_for_button) break;
+        // Waiting for a player is outside the guest CPU slice. Only a real input starts another slice.
+        const auto resumed = exec_.resume_button();
+        if (resumed != Fault::none) return resumed;
+        if (failed(uc_reg_write(cpu_, UC_ARM64_REG_X0, &exec_.registers[0]))) return Fault::instruction;
     }
     if (pc != exec_.return_address) return Fault::budget;
     return failed(uc_reg_read(cpu_, UC_ARM64_REG_X0, &exec_.registers[0])) ? Fault::instruction : Fault::none;

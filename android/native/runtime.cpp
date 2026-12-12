@@ -85,7 +85,8 @@ enum class Svc : uint16_t {
     get_info = 0x29,
     hnr_frame = 0x7f02,
     hnr_input = 0x7f03,
-    hnr_audio = 0x7f04
+    hnr_audio = 0x7f04,
+    hnr_wait_button = 0x7f05
 };
 struct Layout {
     size_t entry = 0, text_end = 0, ro_begin = 0, ro_end = 0,
@@ -429,6 +430,7 @@ bool supported_service(Svc service) {
         case Svc::get_info:
         case Svc::hnr_frame:
         case Svc::hnr_input:
+        case Svc::hnr_wait_button:
         case Svc::hnr_audio: return true;
     }
     return false;
@@ -837,7 +839,7 @@ Fault inspect_compat_nro(const uint8_t* image, size_t size) {
 }
 
 Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& result,
-              uint32_t buttons, SessionPort* port) {
+              uint32_t buttons, SessionPort* port, [[maybe_unused]] GuestExchange* exchange) {
     result = {};
     Layout layout;
     std::vector<Instruction> program;
@@ -870,6 +872,7 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
     size_t frames = 0;
     uint64_t paced = 0;
     bool exited = false;
+    [[maybe_unused]] bool waiting_for_button = false;
     const auto dispatch = [&](unsigned number) -> Fault {
         const auto svc = static_cast<Svc>(number);
         if (!supported_service(svc)) return Fault::syscall;
@@ -941,6 +944,10 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
                 }
                 break;
             }
+            case Svc::hnr_wait_button:
+                if (!portable || !port) return Fault::syscall;
+                waiting_for_button = true;
+                break;
             case Svc::hnr_input:
                 registers[0] = (port ? port->input() : buttons) & kInputMask;
                 break;
@@ -1018,8 +1025,26 @@ Fault run_nro(const uint8_t* image, size_t size, Engine engine, SessionResult& r
                                [&] { return memory.heap_size(); },
                                [&] { return memory.take_protection(); },
                                [&] { return port && port->stopped(); },
-                               [&] { return exited; }, result.diagnostic};
-        fault = run_compat_cpu(memory.cpu_regions(), execution);
+                               [&] { return exited; }, result.diagnostic, waiting_for_button,
+                               [&] {
+                                   const int key = port->wait_button();
+                                   if (port->stopped()) return Fault::stopped;
+                                   if (key <= 0 || (static_cast<unsigned>(key) & ~kInputMask)) return Fault::syscall;
+                                   registers[0] = static_cast<unsigned>(key);
+                                   waiting_for_button = false;
+                                   frames = 0;
+                                   return Fault::none;
+                               }};
+        auto regions = memory.cpu_regions();
+        if (exchange) {
+            if (!exchange->bytes || !exchange->size || exchange->size % kGuestPage ||
+                    exchange->size > kMaxImage) return Fault::map;
+            const uint64_t address = kAliasStart;
+            regions.push_back({address, exchange->size, cpu_read | cpu_write, nullptr, exchange->bytes});
+            registers[2] = address;
+            execution.instruction_budget = 64000000;
+        }
+        fault = run_compat_cpu(regions, execution);
         if (fault != Fault::none && ipc.connected_vi_producer()) result.diagnostic += " / VI producer connected";
         if (fault != Fault::none || exited) return fault;
         return finish();

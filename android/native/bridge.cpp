@@ -35,6 +35,7 @@ public:
         if (!cls) return;
         stopped_ = env_->GetMethodID(cls, "stopped", "()Z");
         input_ = env_->GetMethodID(cls, "input", "()I");
+        wait_button_ = env_->GetMethodID(cls, "waitButton", "()I");
         pace_ = env_->GetMethodID(cls, "pace", "(J)V");
         frame_ = env_->GetMethodID(cls, "onFrame", "([I)Z");
         audio_ = env_->GetMethodID(cls, "onAudio", "([SII)Z");
@@ -44,13 +45,17 @@ public:
         env_->DeleteLocalRef(cls);
     }
 
-    bool valid() const { return !env_->ExceptionCheck() && stopped_ && input_ && pace_ && frame_ && audio_ && played_ &&
+    bool valid() const { return !env_->ExceptionCheck() && stopped_ && input_ && wait_button_ && pace_ && frame_ && audio_ && played_ &&
             read_volume_ && write_volume_; }
     bool stopped() override {
         return env_->ExceptionCheck() || env_->CallBooleanMethod(signals_, stopped_) == JNI_TRUE;
     }
     uint32_t input() override {
         return env_->ExceptionCheck() ? 0 : static_cast<uint32_t>(env_->CallIntMethod(signals_, input_));
+    }
+    int wait_button() override {
+        if (!streamed_ || stopped()) return -1;
+        return env_->CallIntMethod(signals_, wait_button_);
     }
     void pace(uint64_t nanos) override {
         if (!env_->ExceptionCheck()) env_->CallVoidMethod(signals_, pace_, static_cast<jlong>(nanos));
@@ -118,6 +123,7 @@ private:
     jobject signals_;
     bool streamed_, software_;
     jmethodID stopped_ = nullptr, input_ = nullptr, pace_ = nullptr, frame_ = nullptr, audio_ = nullptr, played_ = nullptr;
+    jmethodID wait_button_ = nullptr;
     jmethodID read_volume_ = nullptr, write_volume_ = nullptr;
 };
 }
@@ -199,4 +205,26 @@ Java_org_hnr_experimental_NativeRuntime_inspectNro(JNIEnv* env, jclass, jbyteArr
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_hnr_experimental_NativeRuntime_faultName(JNIEnv* env, jclass, jint index) {
     return env->NewStringUTF(hnr::fault_name(static_cast<hnr::Fault>(index)));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_hnr_experimental_HbMenuView_step(JNIEnv* env, jclass, jbyteArray guest, jobject buffer) {
+#if defined(HNR_ENABLE_COMPAT_CPU)
+    try {
+        constexpr size_t size = 8192 + 1280 * 720 * 4 + 12 * 262144;
+        if (env->GetDirectBufferCapacity(buffer) != size) return -static_cast<jint>(hnr::Fault::map);
+        hnr::GuestExchange exchange{static_cast<uint8_t*>(env->GetDirectBufferAddress(buffer)), size};
+        std::vector<uint8_t> bytes;
+        auto fault = read_image(env, guest, bytes);
+        hnr::SessionResult result;
+        if (fault == hnr::Fault::none)
+            fault = hnr::run_nro(bytes.data(), bytes.size(), hnr::Engine::compatibility, result, 0, nullptr, &exchange);
+        return fault == hnr::Fault::none ? static_cast<jint>(result.exit_value) : -static_cast<jint>(fault);
+    } catch (const std::bad_alloc&) {
+        return -static_cast<jint>(hnr::Fault::map);
+    }
+#else
+    (void)env; (void)guest; (void)buffer;
+    return -static_cast<jint>(hnr::Fault::instruction);
+#endif
 }

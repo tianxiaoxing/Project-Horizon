@@ -142,6 +142,8 @@ object NativeRuntime {
         @JvmField val pixels: IntArray
     )
 
+    interface ButtonEvents { fun waitButton(): Int }
+
     interface MediaSink {
         fun input(): Int
         fun onFrame(frame: Frame): Boolean
@@ -211,6 +213,7 @@ object NativeRuntime {
         private val volume: ProgramVolume?
     ) {
         fun stopped(): Boolean = cancellation.get()
+        fun waitButton(): Int = (media as? ButtonEvents)?.waitButton() ?: -1
         fun input(): Int = media?.input() ?: defaultButtons
         fun onFrame(data: IntArray): Boolean {
             val frame = readFrame(data) ?: return false

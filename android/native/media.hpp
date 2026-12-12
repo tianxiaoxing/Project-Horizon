@@ -23,6 +23,7 @@ public:
     virtual ~SessionPort() = default;
     virtual bool stopped() = 0;
     virtual uint32_t input() = 0;
+    virtual int wait_button() { return -1; }
     virtual bool present(const GraphicsFrame& frame) = 0;
     virtual bool audio(const PcmBlock& samples, unsigned rate, unsigned channels) = 0;
     virtual uint64_t audio_played_frames() = 0;

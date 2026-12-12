@@ -118,6 +118,10 @@ try {
         if (!$Full) { return }
     }
     RunAdb @('shell','am','start','-W','-n','org.hnr.experimental/.MainActivity')
+    if ($CompatibilityApk) {
+        & "$PSScriptRoot/tests/HbMenu-RoundTrip.ps1" -Adb $adb -Serial $serial -Evidence "$hnrRoot/work/hbmenu-smoke"
+        return
+    }
     function SnapshotHnr {
         $remote = "/data/local/tmp/hnr-smoke-$([guid]::NewGuid().ToString('N')).xml"
         try {

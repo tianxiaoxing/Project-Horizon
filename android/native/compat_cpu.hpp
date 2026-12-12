@@ -26,6 +26,9 @@ struct CpuExecution {
     std::function<bool()> stopped;
     std::function<bool()> exited;
     std::string& diagnostic;
+    bool& waiting_for_button;
+    std::function<Fault()> resume_button;
+    size_t instruction_budget = 4000000;
 };
 
 Fault run_compat_cpu(const std::vector<CpuRegion>& regions, CpuExecution& execution);

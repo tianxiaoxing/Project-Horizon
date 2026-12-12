@@ -23,8 +23,8 @@ import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
     private static final int PICK = 1;
-    private static final int CAPACITY = 8;
-    private static final int BYTE_CAPACITY = 32 * 1024 * 1024;
+    static final int CAPACITY = 12;
+    private static final int BYTE_CAPACITY = 33 * 1024 * 1024;
     private final List<String> sampleAssets = new ArrayList<>(Arrays.asList("save42.nro", "save7.nro", "horizon-frame.nro", NativeRuntime.LOADER_SAMPLE, NativeRuntime.GRAPHICS_SAMPLE));
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
     private final ArrayList<CatalogProgram> choices = new ArrayList<>();
@@ -39,10 +39,20 @@ public final class MainActivity extends Activity {
     private Button pick, samples, run, nativeSample, ipcSample, tlsSample, loaderSample, graphicsSample, mediaSample, audoutSample, storageSample, stopButton, read, write;
     private AtomicBoolean stop;
     private boolean closed, operationInProgress, graphicsPreview, mediaPreview;
+    private final BlockingQueue<Integer> buttonEvents = new ArrayBlockingQueue<>(32);
     private volatile int graphicsInput;
-    private int keyInput, stickInput;
+    private int keyInput, stickInput, touchInput;
     private static final int LEFT = 1, RIGHT = 2, UP = 4, DOWN = 8;
     private int totalImageBytes;
+
+    private FrameLayout pages;
+    private ScrollView toolsPage;
+    private LinearLayout libraryPage, sessionPage, toolsColumn;
+    private TextView libraryStatus, sessionTitle;
+    private HbMenuView menu;
+    private boolean inSession, toolsOpen;
+    private String lastOutcome = "";
+    private int hatDirection;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -59,7 +69,11 @@ public final class MainActivity extends Activity {
             });
         }
         scroll.addView(column);
-        setContentView(scroll);
+        pages = new FrameLayout(this);
+        toolsPage = scroll;
+        toolsColumn = column;
+        pages.addView(scroll);
+        setContentView(pages);
         TextView info = new TextView(this);
         info.setText("Horizon Native Runtime\nHomebrew 程序库\n"
             + "样本存档、像素输出 · Android API " + Build.VERSION.SDK_INT
@@ -119,7 +133,132 @@ public final class MainActivity extends Activity {
         log = new TextView(this);
         log.setTextIsSelectable(true);
         column.addView(log);
+        try {
+            if (Arrays.asList(getAssets().list("")).contains("hnr-hbmenu.nro")) buildLibrary();
+        } catch (IOException error) { throw new IllegalStateException("无法读取安装包资源", error); }
         submit(this::restore);
+    }
+
+    private void buildLibrary() {
+        libraryPage = new LinearLayout(this);
+        libraryPage.setOrientation(LinearLayout.VERTICAL);
+        libraryPage.setBackgroundColor(0xff17232b);
+        menu = new HbMenuView(this, new HbMenuView.Listener() {
+            public void selected(int index) {
+                if (index < choices.size()) selection.setSelection(index);
+            }
+            public void launch(int index) {
+                if (operationInProgress || toolsOpen || inSession || index >= choices.size()) return;
+                selection.setSelection(index);
+                getSharedPreferences("menu",MODE_PRIVATE).edit().putString("focus",choices.get(index).id).apply();
+                inSession = true;
+                lastOutcome = "";
+                String title=labels.getItem(index);
+                sessionTitle.setText("口袋迷宫".equals(title) ? "口袋迷宫    方向键移动蓝块，抵达金色出口通关。B 返回程序库" : title);
+                if (display.getParent() == toolsColumn) {
+                    toolsColumn.removeView(display);
+                    sessionPage.addView(display,1,new LinearLayout.LayoutParams(-1,0,1));
+                }
+                showPage(sessionPage);
+                runSelected();
+            }
+            public void error(String detail) { libraryStatus.setText("菜单运行失败 · " + detail); }
+        });
+        libraryPage.addView(menu,new LinearLayout.LayoutParams(-1,0,1));
+        libraryStatus = new TextView(this);
+        libraryStatus.setSingleLine(true);
+        libraryStatus.setText("正在载入程序库…");
+        libraryPage.addView(libraryStatus);
+        LinearLayout bar = new LinearLayout(this);
+        libraryPage.addView(bar);
+        menuButton(bar,"◀",v -> menu.action(1,-1));
+        menuButton(bar,"▶",v -> menu.action(2,-1));
+        menuButton(bar,"启动",v -> menu.action(16,-1));
+        menuButton(bar,"导入 NRO",v -> { if (!operationInProgress) pickDocument(); });
+        menuButton(bar,"工具",v -> { if (!operationInProgress) { toolsOpen=true; showPage(toolsPage); } });
+        sessionPage = new LinearLayout(this);
+        sessionPage.setOrientation(LinearLayout.VERTICAL);
+        sessionPage.setFocusableInTouchMode(true);
+        sessionTitle = new TextView(this);
+        sessionPage.addView(sessionTitle);
+        LinearLayout controls = new LinearLayout(this);
+        sessionPage.addView(controls);
+        String[] captions = {"◀","▲","▼","▶","A","B"};
+        int[] masks = {LEFT,UP,DOWN,RIGHT,16,32};
+        for (int i=0;i<masks.length;i++) {
+            int mask=masks[i];
+            Button key=menuButton(controls,captions[i],v -> buttonEvents.offer(mask));
+            key.setOnTouchListener((v,event) -> {
+                int action=event.getActionMasked();
+                if (action==MotionEvent.ACTION_DOWN) { touchInput |= mask; key.setPressed(true); }
+                else if (action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL) {
+                    touchInput &= ~mask;
+                    key.setPressed(false);
+                }
+                updateInput();
+                return true;
+            });
+        }
+        menuButton(controls,"退出",v -> { if (stop!=null) stop.set(true); });
+        pages.addView(libraryPage);
+        pages.addView(sessionPage);
+        if (Build.VERSION.SDK_INT >= 30) pages.setOnApplyWindowInsetsListener((view,insets) -> {
+            android.graphics.Insets bars=insets.getInsets(android.view.WindowInsets.Type.systemBars() |
+                android.view.WindowInsets.Type.displayCutout());
+            view.setPadding(bars.left,bars.top,bars.right,bars.bottom);
+            return android.view.WindowInsets.CONSUMED;
+        });
+        Button back = new Button(this);
+        back.setText("返回 hbmenu 程序库");
+        back.setOnClickListener(v -> { if (!operationInProgress) returnToLibrary(); });
+        toolsColumn.addView(back,0);
+        showPage(libraryPage);
+    }
+
+    private Button menuButton(LinearLayout bar,String text,View.OnClickListener listener) {
+        Button b=new Button(this);
+        b.setText(text);
+        b.setOnClickListener(listener);
+        bar.addView(b,new LinearLayout.LayoutParams(0,-2,1));
+        return b;
+    }
+
+    private void showPage(View visible) {
+        for (int i=0;i<pages.getChildCount();i++) {
+            View page=pages.getChildAt(i);
+            page.setVisibility(page==visible ? View.VISIBLE : View.GONE);
+        }
+        if (visible==sessionPage) sessionPage.requestFocus();
+        else if (visible==libraryPage) menu.requestFocus();
+    }
+
+    private void returnToLibrary() {
+        if (display.getParent()==sessionPage) {
+            sessionPage.removeView(display);
+            display.clearFrame();
+            toolsColumn.addView(display,toolsColumn.indexOfChild(save),new LinearLayout.LayoutParams(-1,
+                (int)(208*getResources().getDisplayMetrics().density)));
+        }
+        inSession=toolsOpen=false;
+        showPage(libraryPage);
+        refreshLibrary();
+    }
+
+    private void refreshLibrary() {
+        List<String> titles=new ArrayList<>();
+        for (int i=0;i<labels.getCount();i++) titles.add(labels.getItem(i));
+        int index=selection.getSelectedItemPosition();
+        if (index<0) index=0;
+        String preferred=getSharedPreferences("menu",MODE_PRIVATE).getString("focus","");
+        for(int i=0;i<choices.size();i++) if(choices.get(i).id.equals(preferred)) { index=i; break; }
+        menu.catalogue(titles,choices,index);
+        libraryStatus.setText(lastOutcome.isEmpty() ? "点选程序卡片，再点启动" : lastOutcome);
+    }
+
+    @Override public void onBackPressed() {
+        if (inSession) { if (stop!=null) stop.set(true); return; }
+        if (toolsOpen) { if (!operationInProgress) returnToLibrary(); return; }
+        super.onBackPressed();
     }
 
     private Button button(LinearLayout column, String label, View.OnClickListener listener) {
@@ -150,6 +289,10 @@ public final class MainActivity extends Activity {
         read.setEnabled(selected);
         write.setEnabled(selected);
         stopButton.setEnabled(active && stop != null);
+        if (!active && menu!=null && !toolsOpen) {
+            if (inSession) returnToLibrary();
+            else refreshLibrary();
+        }
     }
 
     private interface Work { void run() throws IOException; }
@@ -173,7 +316,11 @@ public final class MainActivity extends Activity {
     private void event(String kind, String session, String detail) {
         String line = eventLine(kind, session, detail);
         runOnUiThread(() -> {
-            if (!closed) appendLog(line);
+            if (!closed) {
+                appendLog(line);
+                if (menu!=null && !toolsOpen && ("fault".equals(kind) || "stopped".equals(kind) ||
+                        ("exited".equals(kind) && lastOutcome.isEmpty()))) lastOutcome=kind+" · "+detail;
+            }
         });
     }
 
@@ -191,6 +338,7 @@ public final class MainActivity extends Activity {
         runOnUiThread(() -> {
             if (closed) return;
             nativeOutcome.setText(summary);
+            if (inSession) lastOutcome=summary.replace("客体调试输出\n","").replace('\n',' ');
             appendLog(events);
         });
     }
@@ -204,7 +352,8 @@ public final class MainActivity extends Activity {
     private void register(CatalogProgram program) {
         programs.put(program.id, program);
         totalImageBytes += program.imageSize();
-        String label = sampleLabels.getOrDefault(program.id, program.id.substring(0, 16));
+        String label = sampleLabels.getOrDefault(program.id,
+            getSharedPreferences("titles", MODE_PRIVATE).getString(program.id, program.id.substring(0, 16)));
         runOnUiThread(() -> {
             if (closed) return;
             choices.add(program);
@@ -213,10 +362,12 @@ public final class MainActivity extends Activity {
     }
 
     private void restore() throws IOException {
-        if (Arrays.asList(getAssets().list("")).contains("display-journal.nro")) sampleAssets.add("display-journal.nro");
+        List<String> assets=Arrays.asList(getAssets().list(""));
+        if (assets.contains("display-journal.nro")) sampleAssets.add("display-journal.nro");
+        if (assets.contains("pocket-maze.nro")) sampleAssets.add("pocket-maze.nro");
         for (String name : sampleAssets) {
             try (InputStream input = getAssets().open(name)) {
-                sampleLabels.put(CatalogProgram.load(input).id, name.equals("display-journal.nro") ? "显示与存档手记" : name);
+                sampleLabels.put(CatalogProgram.load(input).id, sampleName(name));
             }
         }
         File directory = path("programs", "unused").getParentFile();
@@ -231,6 +382,26 @@ public final class MainActivity extends Activity {
                 checkCapacity(program);
                 register(program);
             } catch (IOException error) { event("fault", "", "CATALOGUE_ENTRY"); }
+        }
+        if (menu != null) {
+            for (String name : Arrays.asList("pocket-maze.nro","display-journal.nro","horizon-frame.nro",NativeRuntime.GRAPHICS_SAMPLE)) {
+                if (programs.size() >= CAPACITY) break;
+                try (InputStream input=getAssets().open(name)) {
+                    CatalogProgram demo=CatalogProgram.load(input);
+                    if (programs.containsKey(demo.id) || totalImageBytes+demo.imageSize()>BYTE_CAPACITY) continue;
+                    install(demo);
+                }
+            }
+        }
+    }
+
+    private static String sampleName(String name) {
+        switch(name) {
+            case "pocket-maze.nro": return "口袋迷宫";
+            case "display-journal.nro": return "显示与存档手记";
+            case "native-graphics.nro": return "图形演示";
+            case "horizon-frame.nro": return "像素画";
+            default: return name;
         }
     }
 
@@ -249,7 +420,13 @@ public final class MainActivity extends Activity {
         submit(() -> {
             try (InputStream input = getContentResolver().openInputStream(uri)) {
                 if (input == null) throw new IOException("document");
-                install(input);
+                CatalogProgram item=CatalogProgram.load(input);
+                try (android.database.Cursor c=getContentResolver().query(uri,
+                        new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)) {
+                    if (c!=null && c.moveToFirst() && !c.isNull(0)) getSharedPreferences("titles",MODE_PRIVATE)
+                        .edit().putString(item.id,c.getString(0)).apply();
+                }
+                install(item);
             }
         });
     }
@@ -261,7 +438,10 @@ public final class MainActivity extends Activity {
     }
 
     private void install(InputStream input) throws IOException {
-        CatalogProgram program = CatalogProgram.load(input);
+        install(CatalogProgram.load(input));
+    }
+
+    private void install(CatalogProgram program) throws IOException {
         if (programs.containsKey(program.id)) { event("already_imported", "", program.id); return; }
         checkCapacity(program);
         writeAtomic(path("programs", program.id + ".nro"), program::writeImage);
@@ -331,11 +511,15 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void resetInput() { keyInput = stickInput = graphicsInput = 0; }
+    private void resetInput() { keyInput = stickInput = touchInput = graphicsInput = hatDirection = 0; buttonEvents.clear(); }
 
     private void updateInput() {
-        final int combined = keyInput | stickInput;
-        if (mediaPreview) graphicsInput = combined;
+        final int combined = keyInput | stickInput | touchInput;
+        if (mediaPreview) {
+            int pressed = combined & ~graphicsInput;
+            if (pressed!=0) buttonEvents.offer(pressed);
+            graphicsInput = combined;
+        }
         else if (graphicsPreview && !operationInProgress && combined != 0 && combined != graphicsInput) {
             graphicsInput = combined;
             runNativeSample(NativeRuntime.GRAPHICS_SAMPLE);
@@ -343,6 +527,15 @@ public final class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (menu!=null && !toolsOpen && !inSession && !operationInProgress) {
+            int key=event.getKeyCode();
+            int mask=key==KeyEvent.KEYCODE_DPAD_LEFT?LEFT:key==KeyEvent.KEYCODE_DPAD_RIGHT?RIGHT:
+                key==KeyEvent.KEYCODE_BUTTON_A || key==KeyEvent.KEYCODE_ENTER || key==KeyEvent.KEYCODE_DPAD_CENTER?16:0;
+            if (mask!=0) {
+                if (event.getAction()==KeyEvent.ACTION_DOWN && (mask!=16 || event.getRepeatCount()==0)) menu.action(mask,-1);
+                return true;
+            }
+        }
         if (graphicsPreview || mediaPreview) {
             final int button = gamepadKey(event.getKeyCode());
             if (button != 0) {
@@ -356,6 +549,15 @@ public final class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (menu!=null && !toolsOpen && !inSession && !operationInProgress && event.isFromSource(InputDevice.SOURCE_JOYSTICK)
+                && event.getActionMasked()==MotionEvent.ACTION_MOVE) {
+            float axis=event.getAxisValue(MotionEvent.AXIS_HAT_X);
+            if (Math.abs(axis)<0.5f) axis=event.getAxisValue(MotionEvent.AXIS_X);
+            int dir=axis<-.5f?LEFT:axis>.5f?RIGHT:0;
+            if (dir!=hatDirection && dir!=0) menu.action(dir,-1);
+            hatDirection=dir;
+            return true;
+        }
         if ((graphicsPreview || mediaPreview) && event.getActionMasked() == MotionEvent.ACTION_MOVE &&
                 event.isFromSource(InputDevice.SOURCE_JOYSTICK)) {
             final float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
@@ -404,8 +606,10 @@ public final class MainActivity extends Activity {
     private File volumeRoot() { return new File(getFilesDir(), "native-volumes"); }
 
     private MediaPlayback playback(String session, AtomicBoolean cancellation) {
-        return new MediaPlayback(cancellation, () -> graphicsInput,
+        MediaPlayback output = new MediaPlayback(cancellation, () -> graphicsInput,
             frame -> presentFrame(session, frame.width, frame.height, frame.pixels));
+        output.useButtons(buttonEvents);
+        return output;
     }
 
     private void publishNativeResult(String session, NativeRuntime.Result result, String mediaStatus) {
@@ -500,6 +704,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         closed = true;
+        if (menu!=null) menu.close();
         if (stop != null) stop.set(true);
         super.onDestroy();
     }

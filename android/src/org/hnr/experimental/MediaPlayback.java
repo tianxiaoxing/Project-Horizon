@@ -11,10 +11,11 @@ import java.util.function.Consumer;
 import java.util.function.IntSupplier;
 
 /** One worker-owned Android audio track for one guest media session. */
-final class MediaPlayback implements NativeRuntime.MediaSink, AutoCloseable {
+final class MediaPlayback implements NativeRuntime.MediaSink, NativeRuntime.ButtonEvents, AutoCloseable {
     private final AtomicBoolean cancelled;
     private final IntSupplier input;
     private final Consumer<NativeRuntime.Frame> frames;
+    private java.util.concurrent.BlockingQueue<Integer> buttons;
     private AudioTrack track;
     private boolean failed;
     private long submittedSamples;
@@ -26,6 +27,22 @@ final class MediaPlayback implements NativeRuntime.MediaSink, AutoCloseable {
         this.cancelled = cancelled;
         this.input = input;
         this.frames = frames;
+    }
+
+    void useButtons(java.util.concurrent.BlockingQueue<Integer> events) { buttons = events; }
+
+    @Override public int waitButton() {
+        if (buttons == null) return -1;
+        try {
+            while (!cancelled.get()) {
+                Integer key = buttons.poll(50, java.util.concurrent.TimeUnit.MILLISECONDS);
+                if (key != null) return key;
+            }
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            cancelled.set(true);
+        }
+        return -1;
     }
 
     @Override public int input() { return input.getAsInt(); }

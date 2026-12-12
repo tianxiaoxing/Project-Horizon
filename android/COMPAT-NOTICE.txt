@@ -14,3 +14,9 @@ Display Journal uses the unmodified libnx v4.12.0 IPC headers and SVC assembly
 from commit 7644c9b26099aa2d2145bc72a21ee24190e92085. Its ISC notice is
 included as libnx-LICENSE.txt. The matching sources include the libnx archive.
 The APK also includes Kotlin stdlib; see kotlin-LICENSE.txt.
+
+The bundled HNR edition of hbmenu contains menu rendering, selection code,
+and artwork from switchbrew/nx-hbmenu 3.6.1, commit
+fd26270a4e4b6994886a57b0738d98229ab4094e (ISC, see hbmenu-LICENSE.txt).
+Its HNR guest backend, Android presenter and the Pocket Maze sample are
+provided in the matching source archive.

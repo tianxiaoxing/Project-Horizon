@@ -1,5 +1,7 @@
 # Horizon Native Runtime
 
+0.17 opens the bundled ARM64 HNR port of hbmenu and runs Pocket Maze offline. Build with `android/Build.ps1 -Compatibility`. See the [menu implementation](samples/hbmenu/README.md) and the [Android round-trip test](android/tests/HbMenu-RoundTrip.ps1).
+
 0.16 compatibility APK, Display Journal and private system saves: [build instructions, source mapping and runtime status](docs/ATMOSPHERE-INTEGRATION-0.16.md).
 
 Independent Android NRO compatibility runtime. Versions 0.14 and 0.15 add directory operations, Android Surface presentation and optional Unicorn-backed execution of standard NROs. See outputs/ANDROID-HOMEBREW-COMPAT.md. Version 0.13 adds persistent private program volumes through Horizon `fsp-srv` domain IPC. Version 0.12 runs a freestanding C homebrew probe using a read-only hbloader-style startup configuration and a guest return address. Version 0.11 added AutoSelect and waitable Horizon `audout:u` completion driven by AudioTrack playback progress. The app also supports 48 kHz stereo output, guest-frame rendering through Vulkan or software, directional input, program import and cooperative stop. ARM64 executes validated register arithmetic in write-then-execute mappings, and x86_64 interprets that subset. C++ validates guest memory and dispatches system calls.
