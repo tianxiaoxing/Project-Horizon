@@ -1,5 +1,7 @@
 # Horizon Native Runtime
 
+[0.37-test](docs/HNR-0.37-test.md) is an independent experimental branch of Project Horizon. On an OPPO Pad 3 Pro the same Android Vulkan path runs Tears of the Kingdom in the opening underground area and Tomodachi Life to its time prompt. At 720p, a 30-second movement sample averaged 28.96 displayed FPS with interpolation disabled and 59.44 with it enabled. The latter includes generated frames. Integration with the main launcher remains future work.
+
 [0.36-test](docs/HNR-0.36-test.md) uses the OPPO Pad 3 Pro (Adreno 750, system Vulkan driver) as the primary Android performance and compatibility reference. HNR reads a complete local XCI directly from a read-only Android document descriptor. On this GPU it optimizes SPIR-V before pipeline compilation. The physical tablet reached the playable opening of Tears of the Kingdom, accepted both virtual sticks and returned to the HNR desktop on Exit.
 
 [0.35-test](docs/HNR-0.35-test.md) runs an Android port of the Kenji-NX guest and Vulkan backend inside HNR. Long-press a retail title and choose 本机 Vulkan 启动 to use local GPU command processing, HNR texture conversion and SPIR-V resource linking. This experimental path has separate saves and accepts the base game alone. Prior suyu modes remain selectable. The signed APK reached the playable opening of Tears of the Kingdom on an Android 15 x86_64 virtual device using software Vulkan. Touch controls moved the player and the camera, and Exit returned to HNR. See 0.36 for physical Adreno 750 results.

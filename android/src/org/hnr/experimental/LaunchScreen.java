@@ -34,12 +34,13 @@ final class LaunchScreen extends FrameLayout {
         body.addView(icon,u(146),u(146));
         TextView caption=label(title,22,ink);
         caption.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
-        caption.setPadding(u(40),u(12),u(40),0);
+        caption.setPadding(u(136),u(12),u(136),0);
         body.addView(caption,-1,u(55));
         status=label("正在读取游戏…",14,dark?0xffbdcbd6:0xff536572);
         body.addView(status,-1,u(32));
         progress=new ProgressBar(c,null,android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
+        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
         progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(accent));
         body.addView(progress,u(145),u(18));
         addView(body,new LayoutParams(-1,-2,Gravity.CENTER));
@@ -64,6 +65,11 @@ final class LaunchScreen extends FrameLayout {
         if(!fading && getVisibility()==VISIBLE) return;
         animate().cancel();fading=false;setVisibility(VISIBLE);setAlpha(0f);
         animate().alpha(1).setDuration(170).start();
+    }
+    void progress(String message,int percent) {
+        status.setText(message);
+        progress.setIndeterminate(percent<0);
+        if(percent>=0) progress.setProgress(percent);
     }
     void usePadExit() { back.setVisibility(GONE); }
     void reveal() {

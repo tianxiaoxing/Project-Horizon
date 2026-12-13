@@ -1,0 +1,37 @@
+--- a/MemoryManagementUnix.cs
++++ b/MemoryManagementUnix.cs
+@@ -130,11 +130,22 @@
+             return munmap(address, size) == 0;
+         }
+
++        [DllImport("libc", SetLastError = true)]
++        private static extern int memfd_create(string name, uint flags);
++
+         public unsafe static IntPtr CreateSharedMemory(ulong size, bool reserve)
+         {
+             int fd;
+
+-            if (OperatingSystem.IsMacOS())
++            if (OperatingSystem.IsAndroidVersionAtLeast(30))
++            {
++                // Guest RAM can be mapped many times. Back it with anonymous shared
++                // memory rather than a deleted, flash-backed file in the data folder.
++                const uint MfdCloexec = 1;
++                fd = memfd_create("hnr-memory", MfdCloexec);
++                if (fd == -1) throw new SystemException(Marshal.GetLastPInvokeErrorMessage());
++            }
++            else if (OperatingSystem.IsMacOS())
+             {
+                 byte[] memName = "Ryujinx-XXXXXX"u8.ToArray();
+
+@@ -168,7 +179,9 @@
+
+             if (ftruncate(fd, (IntPtr)size) != 0)
+             {
+-                throw new SystemException(Marshal.GetLastPInvokeErrorMessage());
++                string error = Marshal.GetLastPInvokeErrorMessage();
++                close(fd);
++                throw new SystemException(error);
+             }
+
+             return fd;

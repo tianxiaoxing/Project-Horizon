@@ -37,6 +37,32 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     private static native boolean bindSurface(Surface surface);
     private static native void controls(int bits, int lx, int ly, int rx, int ry);
     private static native void requestStop();
+    private static native void screenPoint(int point);
+    private int screenFinger=-1;
+
+    // Only gestures that start on the actual 16:9 video reach this listener.
+    // Buttons, sticks and the letterbox area never inject guest touches.
+    private boolean touchGame(View view, MotionEvent e) {
+        if(!receivedFrame || stopping || finished || view.getWidth()==0 || view.getHeight()==0) return false;
+        int action=e.getActionMasked();
+        if(action==MotionEvent.ACTION_CANCEL) {
+            screenFinger=-1;
+            screenPoint(-1);
+            return true;
+        }
+        if(action==MotionEvent.ACTION_DOWN) screenFinger=e.getPointerId(0);
+        int i=e.findPointerIndex(screenFinger);
+        if(i<0) return true;
+        if(action==MotionEvent.ACTION_UP || (action==MotionEvent.ACTION_POINTER_UP && e.getActionIndex()==i)) {
+            screenPoint(0);
+            screenFinger=-1;
+        } else {
+            int x=Math.max(0,Math.min(1279,(int)(1280f*e.getX(i)/view.getWidth())));
+            int y=Math.max(0,Math.min(719,(int)(720f*e.getY(i)/view.getHeight())));
+            screenPoint(1+x+1280*y);
+        }
+        return true;
+    }
 
     private static volatile RetailActivity current;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -47,6 +73,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     };
     private String stopMessage;
     private Surface surface;
+    private boolean smoothMode() { return phoneMode() && getIntent().getBooleanExtra("smooth",false); }
     private boolean phoneMode() { return getIntent().getIntExtra("graphics",0)==PhoneRuntime.MODE; }
     private long firstFrameLimit() { return phoneMode()?360_000:120_000; }
     private TextView status;
@@ -55,6 +82,42 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     private long lastFrameTime, lastPulseTime, frames, black, repeats;
     private String waitingReason="";
     private boolean warning;
+    private GamePrompt activePrompt;
+    private int cancelledEditor;
+
+    static void cancelKeyboard(int id) {
+        RetailActivity a=current;
+        if(a==null || id<=0) return;
+        a.main.post(()->{
+            a.cancelledEditor=Math.max(a.cancelledEditor,id);
+            if(a.activePrompt!=null && a.activePrompt.editor==id) a.activePrompt.cancel();
+        });
+    }
+
+    static String prompt(String request) {
+        RetailActivity a=current;
+        if(a==null || a.stopping || android.os.Looper.myLooper()==android.os.Looper.getMainLooper()) return null;
+        GamePrompt prompt=new GamePrompt();
+        a.runOnUiThread(()->{
+            if(a!=current || a.stopping || a.finished || a.isDestroyed() || a.activePrompt!=null) {
+                prompt.cancel();
+                return;
+            }
+            a.activePrompt=prompt;
+            a.main.removeCallbacks(a.firstFrameTimeout);
+            a.warningLabel.setVisibility(View.GONE);
+            prompt.show(a,request,a.cancelledEditor,()->{
+                a.activePrompt=null;
+                if(!a.stopping && !a.finished) {
+                    a.lastFrameTime=a.lastPulseTime=android.os.SystemClock.elapsedRealtime();
+                    if(!a.receivedFrame && a.loaded) a.main.postDelayed(a.firstFrameTimeout,a.firstFrameLimit());
+                    a.immersive();
+                }
+            });
+        });
+        return prompt.await(a);
+    }
+    boolean ending() {return stopping || current!=this || isDestroyed();}
     static void framePulse(long frames,long black,long repeats,int shaders) {
         RetailActivity a=current;
         if(a==null || a.stopping) return;
@@ -79,6 +142,8 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
                 a.overlay.setVisibility(View.VISIBLE);
             }
             a.waitingReason=black>a.black?"核心持续输出纯黑画面":repeats>a.repeats?"核心重复上一帧":"尚无新画面";
+            if(a.phoneMode() && !a.receivedFrame)
+                a.waitingReason=frames==0?"游戏尚未向 Vulkan 提交画面":"Vulkan 已提交，等待可见画面";
             if(shaders>0) a.waitingReason+=" · 编译着色器 "+shaders;
             a.frames=frames;
             a.black=black;
@@ -89,7 +154,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         @Override public void run() {
             if(stopping || finished) return;
             long now=android.os.SystemClock.elapsedRealtime();
-            if(resumed && surface!=null && now-lastFrameTime>=5000) {
+            if(resumed && activePrompt==null && !warmingShaders && surface!=null && now-lastFrameTime>=5000) {
                 String reason=now-lastPulseTime>=3000?"等待核心响应":waitingReason;
                 if(!warning) {
                     RunReport.event(RetailActivity.this,"画面等待 · "+reason);
@@ -97,7 +162,8 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
                 }
                 long seconds=(now-lastFrameTime)/1000;
                 if(launch.getVisibility()==View.VISIBLE) {
-                    status.setText((reason.contains("着色器")?"正在准备着色器":"正在等待游戏画面")+"   ·   "+seconds+" 秒");
+                    String prefix=!receivedFrame && !shaderReady.isEmpty()?shaderReady+"   ·   ":"";
+                    status.setText(prefix+(reason.contains("着色器")?"正在准备着色器":"正在等待游戏画面")+"   ·   "+seconds+" 秒");
                 } else if(seconds>=10 && !reason.contains("重复")) {
                     warningLabel.setText("等待游戏响应   ·   "+seconds+" 秒");
                     warningLabel.setVisibility(View.VISIBLE);
@@ -110,12 +176,48 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     private int keys, axes, hardwareLx, hardwareLy, hardwareRx, hardwareRy;
     private int keyDevice=-1, stickDevice=-1;
 
-    private android.os.Vibrator motor;
+    private volatile android.os.Vibrator motor;
+    private android.os.Vibrator internalMotor;
+    private int rumbleDevice=-1;
+    private boolean rumbleEnabled;
+
+    // Prefer the physical controller currently in use. A tablet may have no
+    // built-in vibrator, even though a USB or Bluetooth controller has one.
+    private void selectMotor(int id) {
+        if(!rumbleEnabled || id==rumbleDevice || !phoneMode()) return;
+        android.os.Vibrator target=internalMotor;
+        InputDevice device=id<0?null:InputDevice.getDevice(id);
+        if(device!=null && (device.supportsSource(InputDevice.SOURCE_GAMEPAD) ||
+                device.supportsSource(InputDevice.SOURCE_JOYSTICK))) {
+            android.os.Vibrator other=Build.VERSION.SDK_INT>=31 ?
+                    device.getVibratorManager().getDefaultVibrator():device.getVibrator();
+            if(other!=null && other.hasVibrator()) target=other;
+        }
+        rumbleDevice=id;
+        if(target!=motor) {
+            motor(0);
+            motor=target;
+            motorReported=false;
+        }
+    }
     private volatile boolean allowMotor;
 
     private static boolean hasMotor() {
         RetailActivity a=current;
         return a!=null && a.motor!=null;
+    }
+    private boolean motorReported;
+    static void gameMotor(int level) {
+        RetailActivity a=current;
+        if(a==null || a.stopping) return;
+        a.main.post(()->{
+            if(a!=current || a.stopping || !a.allowMotor) return;
+            if(level>0 && !a.motorReported) {
+                a.motorReported=true;
+                RunReport.event(a,"收到游戏震动 · "+(a.motor!=null?(a.motor==a.internalMotor?"转交安卓":"转交外接手柄"):a.rumbleEnabled?"设备没有可用马达":"游戏震动已关闭"));
+            }
+            if(a.motor!=null) motor(level);
+        });
     }
     private static void motor(int level) {
         RetailActivity a=current;
@@ -155,11 +257,66 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         }
     }
 
+    private boolean warmingShaders;
+    private String shaderReady="";
+    static void shaderProgress(String message,int percent) {
+        RetailActivity a=current;
+        if (a==null) return;
+        a.main.post(()->{
+            if(a.stopping || a.finished || a.receivedFrame) return;
+            a.warmingShaders=percent>=0;
+            // Count lack of progress, not active work on a large title cache.
+            a.main.removeCallbacks(a.firstFrameTimeout);
+            if(a.loaded && a.surface!=null && a.activePrompt==null)
+                a.main.postDelayed(a.firstFrameTimeout,a.firstFrameLimit());
+            a.lastFrameTime=a.lastPulseTime=android.os.SystemClock.elapsedRealtime();
+            if(percent==-2) {
+                a.shaderReady=message;
+                a.launch.progress(message+"   ·   正在加载游戏…",-1);
+            } else a.launch.progress(message,percent);
+        });
+    }
+
+    private volatile FrameSmoother presentation;
+    static void sampleFrame(boolean output) {
+        RetailActivity a=current;
+        if(a==null || a.stopping) return;
+        FrameSmoother smooth=a.presentation;
+        if(!output && smooth!=null) smooth.submittedFrame();
+        if(a.receivedFrame && a.overlay.meter!=null)
+            a.overlay.meter.frame(output);
+    }
+
     static void coreStep(String step) {
         RetailActivity a=current;
         if(a==null) return;
-        if(step.startsWith("已提交画面 ")) RunReport.event(a,step);
+        // High-rate counters must never wait for a filesystem sync on a
+        // render or display thread. Keep startup and failure stages durable.
+        if(step.startsWith("已提交画面 ") || step.startsWith("Vulkan 已提交 ") ||
+                step.startsWith("原帧长间隔 ") || (step.startsWith("运动插帧 · ") && step.contains(" ms · 游戏提交 ") && !a.stopping))
+            RunReport.event(a,step);
         else RunReport.local(a,step);
+    }
+
+    static void nextProgram(String message) {
+        RetailActivity a=current;
+        if(a==null || a.stopping) return;
+        a.receivedFrame=false;
+        a.main.post(()->{
+            if(a.finished || a.stopping) return;
+            a.loaded=a.warning=a.warmingShaders=false;
+            a.frames=a.black=a.repeats=0;
+            a.shaderReady=a.waitingReason="";
+            a.main.removeCallbacks(a.firstFrameTimeout);
+            a.main.removeCallbacks(a.checkFrames);
+            a.main.postDelayed(a.loadTimeout,240_000);
+            a.main.postDelayed(a.slowLoad,45_000);
+            if(a.activePrompt!=null) a.activePrompt.cancel();
+            a.clearInput();
+            a.warningLabel.setVisibility(View.GONE);
+            a.launch.showAgain(message);
+            a.launch.progress(message,-1);
+        });
     }
 
     static void gameLoaded(float hz) {
@@ -174,12 +331,12 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             activity.main.postDelayed(activity.checkFrames,1000);
             activity.main.removeCallbacks(activity.slowLoad);
             activity.main.removeCallbacks(activity.loadTimeout);
-            activity.targetHz=hz;
+            activity.targetHz=activity.smoothMode()?60:hz;
             activity.refreshRate();
             if(!activity.receivedFrame) {
                 activity.status.setText("游戏已载入，正在等待画面…");
                 activity.overlay.setVisibility(View.VISIBLE);
-                if(activity.surface!=null) activity.main.postDelayed(activity.firstFrameTimeout,activity.firstFrameLimit());
+                if(activity.activePrompt==null && activity.surface!=null) activity.main.postDelayed(activity.firstFrameTimeout,activity.firstFrameLimit());
             }
         });
     }
@@ -189,7 +346,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         if(activity==null || activity.stopping || activity.receivedFrame) return;
         activity.receivedFrame=true;
         String output=activity.getIntent().getIntExtra("graphics",0)==2?"HNR Vulkan 纹理采样 → 交换链":"Android Surface";
-        RunReport.local(activity,"首个非纯色画面已提交 · "+(activity.phoneMode()?"本机 Vulkan → Android 交换链":
+        RunReport.local(activity,"首个非纯色画面已提交 · "+(activity.smoothMode()?"本机 Vulkan → 插帧输入":activity.phoneMode()?"本机 Vulkan → Android 交换链":
                 "完整游戏核心 XRGB8888 → "+output)+" · "+RunReport.resources(activity));
         activity.main.post(()->{
             activity.main.removeCallbacks(activity.firstFrameTimeout);
@@ -222,7 +379,10 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             }
         };
         video.getHolder().setFormat(PixelFormat.RGBA_8888);
-        if(phoneMode()) video.getHolder().setFixedSize(1280,720);
+        if(phoneMode()) {
+            video.getHolder().setFixedSize(1280,720);
+            video.setOnTouchListener(this::touchGame);
+        }
         video.getHolder().addCallback(this);
         root.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
         byte[] jpeg=getIntent().getByteArrayExtra("cover");
@@ -238,14 +398,16 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         overlay=new VirtualPad(this,getIntent().getIntExtra("padSize",1),
                 getIntent().getIntExtra("padOpacity",1),getIntent().getBooleanExtra("haptic",true),
                 this::sendInput,this::exitGame);
+        if(phoneMode()) overlay.meter=new FrameMeter(this,smoothMode());
         overlay.setVisibility(View.INVISIBLE);
         root.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
         setContentView(root);
         immersive();
         current=this;
-        if(getIntent().getBooleanExtra("rumble",true)) {
+        rumbleEnabled=getIntent().getBooleanExtra("rumble",true);
+        if(rumbleEnabled) {
             android.os.Vibrator device=getSystemService(android.os.Vibrator.class);
-            if(device!=null && device.hasVibrator()) motor=device;
+            if(device!=null && device.hasVibrator()) motor=internalMotor=device;
         }
         if(Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
             android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::exitGame);
@@ -283,7 +445,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             lastFrameTime=lastPulseTime=android.os.SystemClock.elapsedRealtime();
             if(loaded && !receivedFrame) {
                 main.removeCallbacks(firstFrameTimeout);
-                main.postDelayed(firstFrameTimeout,firstFrameLimit());
+                if(activePrompt==null) main.postDelayed(firstFrameTimeout,firstFrameLimit());
             }
             RunReport.event(this,"窗口重新连接 "+width+"×"+height);
         }
@@ -348,19 +510,15 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         RunReport.event(this,"游戏进程已启动 · 窗口 "+overlay.getWidth()+"×"+overlay.getHeight());
         new Thread(null,()->{
             String error;
-            if(phoneMode() && getIntent().hasExtra("update")) {
-                main.post(()->report("本机 Vulkan 暂支持单独启动本体，带更新请切换兼容模式"));
-                return;
-            }
             try(RetailContent file=RetailContent.open(this,getIntent(),n->cacheProgress("原文件",n));
                 RetailContent update=stopping ? null :
                     RetailContent.openUpdate(this,getIntent(),n->cacheProgress("更新包",n))) {
                 // Only this dedicated process sees the explicit update. The
                 // core verifies the base and update before it boots the pair.
-                if(update!=null) android.system.Os.setenv("SUYU_LIBRETRO_UPDATE_PATH",update.path,true);
+                if(update!=null) android.system.Os.setenv(phoneMode()?"HNR_UPDATE_PATH":"SUYU_LIBRETRO_UPDATE_PATH",update.path,true);
                 main.post(()->{
                     if(!stopping && !finished) {
-                        status.setText("正在启动游戏…");
+                        launch.progress("正在启动游戏…",-1);
                         main.postDelayed(slowLoad,45_000);
                         main.postDelayed(loadTimeout,240_000);
                     }
@@ -368,7 +526,12 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
                 int player=getIntent().getIntExtra("player",0);
                 if(phoneMode()) {
                     RunReport.local(this,"本机 Vulkan · HNR / Kenji-NX · 独立存档");
-                    error=stopping?null:PhoneRuntime.play(this,target,player,file.path);
+                    try (FrameSmoother smooth=smoothMode() && !stopping
+                            ? FrameSmoother.open(this,target, ()->main.post(()->stopSession("插帧输出中断"))) : null) {
+                        presentation=smooth;
+                        error=stopping?null:PhoneRuntime.play(this,smooth==null?target:smooth.input(),player,file.path);
+                        if (smooth!=null && smooth.failed()) error="插帧输出失败，请在系统设置中关闭运动插帧";
+                    } finally { presentation=null; }
                 } else {
                     String system=directory(Players.system(this,player));
                     String save=directory(new File(Players.home(this,player),"switch/save"));
@@ -411,7 +574,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             RunReport.event(this,step+(percent>=0?" "+percent+"%":percent==-2?" · 长度未知":""));
         main.post(()->{
             if(!stopping && !finished)
-                status.setText("正在"+step+(percent<0?"…":"   "+percent+"%"));
+                launch.progress("正在"+step+(percent<0?"…":"   "+percent+"%"),percent);
         });
     }
 
@@ -427,10 +590,13 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             return;
         }
         clearInput();
+        motor(0);
         stopping=true;
+        if(activePrompt!=null) activePrompt.cancel();
         main.removeCallbacks(firstFrameTimeout);
         stopMessage=message;
         RunReport.event(this,"请求停止 · "+message);
+        if(overlay.meter!=null) overlay.meter.stop();
         overlay.setVisibility(View.INVISIBLE);
         warningLabel.setVisibility(View.GONE);
         launch.showAgain("正在退出游戏…");
@@ -443,6 +609,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     private void report(String message,boolean cleanExit) {
         if(finished) return;
         finished=true;
+        if(activePrompt!=null) activePrompt.cancel();
         main.removeCallbacksAndMessages(null);
         if(isDestroyed()) {
             releaseProcess();
@@ -476,6 +643,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
 
     private void releaseProcess() {
         if(current!=this) return;
+        if(overlay.meter!=null) overlay.meter.stop();
         current=null;
         // A fresh process avoids inheriting the core's graphics/driver globals.
         // Never end the application hosting the launcher.
@@ -486,12 +654,16 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
 
     private void sendInput() {
         if(!started || stopping || finished) return;
-        controls(keys|overlay.touch|axes,overlay.lx(hardwareLx),overlay.ly(hardwareLy),
-                overlay.rx(hardwareRx),overlay.ry(hardwareRy));
+        int mask=keys|overlay.touch|axes;
+        int lx=overlay.lx(hardwareLx),ly=overlay.ly(hardwareLy),rx=overlay.rx(hardwareRx),ry=overlay.ry(hardwareRy);
+        controls(mask,lx,ly,rx,ry);
+        if(overlay.meter!=null) overlay.meter.input(mask,lx,ly,rx,ry);
     }
     private void clearInput() {
+        if(screenFinger>=0) { screenPoint(-1); screenFinger=-1; }
         keys=0;
         keyDevice=-1;
+        selectMotor(-1);
         resetAxes();
         if(overlay!=null) overlay.clearPad();
         sendInput();
@@ -502,6 +674,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     }
     @Override public void onInputDeviceAdded(int id) { }
     @Override public void onInputDeviceChanged(int id) {
+        if(id==rumbleDevice) selectMotor(-1);
         if(id!=keyDevice && id!=stickDevice) return;
         if(id==keyDevice) { keys=0; keyDevice=-1; }
         if(id==stickDevice) resetAxes();
@@ -539,6 +712,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         if(e.getAction()==KeyEvent.ACTION_DOWN) {
             if(keyDevice!=e.getDeviceId()) keys=0;
             keyDevice=e.getDeviceId();
+            selectMotor(keyDevice);
             keys|=mask;
         } else if(e.getAction()==KeyEvent.ACTION_UP && keyDevice==e.getDeviceId()) keys&=~mask;
         sendInput();
@@ -558,6 +732,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         }
         if(e.getActionMasked()!=MotionEvent.ACTION_MOVE) return super.dispatchGenericMotionEvent(e);
         stickDevice=e.getDeviceId();
+        selectMotor(stickDevice);
         float horizontal=e.getAxisValue(MotionEvent.AXIS_HAT_X);
         float vertical=e.getAxisValue(MotionEvent.AXIS_HAT_Y);
         axes=(horizontal<-.5f?LEFT:horizontal>.5f?RIGHT:0) | (vertical<-.5f?UP:vertical>.5f?DOWN:0);

@@ -1,0 +1,11 @@
+--- a/Shader/DiskCache/ParallelDiskCacheLoader.cs
++++ b/Shader/DiskCache/ParallelDiskCacheLoader.cs
+@@ -340,7 +340,7 @@
+
+             Logger.Info?.Print(LogClass.Gpu, "Shader cache loaded.");
+
+-            _stateChangeCallback(ShaderCacheState.Loaded, programCount, programCount);
++            _stateChangeCallback(ShaderCacheState.Loaded, _programList.Count, programCount);
+         }
+
+         /// <summary>

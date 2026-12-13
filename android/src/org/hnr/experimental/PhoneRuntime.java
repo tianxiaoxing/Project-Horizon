@@ -10,10 +10,31 @@ import java.util.zip.*;
 /** One title per private :retail process. All code comes from the signed APK. */
 final class PhoneRuntime {
     static final int MODE=3;
+    static volatile boolean defaultSmooth;
+
+    static int mode(Context context) {
+        int value=context.getSharedPreferences("desktop",0).getInt("graphics",MODE);
+        return value>=0 && value<MODE ? value : MODE;
+    }
+
+    static boolean smooth(Context context) {
+        return mode(context)==MODE &&
+                context.getSharedPreferences("desktop",0).getBoolean("smoothFrames",defaultSmooth);
+    }
     private static native int run(Surface view,String root,String game,String shared,
                                   String modules,String libraries,String timeZone);
 
+    // Keep the contents out of logcat, diagnostics and crash reports.
+    private static String prompt(String request) {
+        return RetailActivity.prompt(request);
+    }
+
     private static void event(int type,long value,String text) {
+        if(type==8) { RetailActivity.gameMotor((int)value);return; }
+        if(type==7) { RetailActivity.nextProgram(text);return; }
+        if(type==6) { RetailActivity.cancelKeyboard((int)value);return; }
+        if(type==5) { RetailActivity.shaderProgress(text,(int)value);return; }
+        if(type==4) { RetailActivity.sampleFrame(false);return; }
         if(type==3) { RetailActivity.framePulse(value,0,0,0); return; }
         android.util.Log.i("HNR.Phone",text);
         RetailActivity.coreStep(text);
@@ -94,6 +115,7 @@ final class PhoneRuntime {
         int rc=run(view,root.getAbsolutePath(),path,shared.getAbsolutePath(),
                    code.getAbsolutePath(),context.getApplicationInfo().nativeLibraryDir,
                    java.util.TimeZone.getDefault().getID());
+        if (rc==6) return "更新包无法读取或不匹配，请长按游戏封面更换或取消关联";
         return rc==0?null:"HNR 本机 Vulkan 启动或运行中断 · "+rc+" · 请复制本次报告";
     }
 }

@@ -4,7 +4,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $toolsDir = Join-Path $root 'work/android-tools'
 $buildName = if ($Compatibility) { 'android-compat-build' } else { 'android-build' }
 $build = (New-Item -ItemType Directory -Force (Join-Path $root "work/$buildName")).FullName
-$output = Join-Path $root $(if ($Compatibility) { 'outputs/hnr-android-0.36-test.apk' } else { 'outputs/hnr-android-homebrew-foundation.apk' })
+$output = Join-Path $root $(if ($Compatibility) { 'outputs/hnr-android-0.37-test.apk' } else { 'outputs/hnr-android-homebrew-foundation.apk' })
 $lock = Get-Content (Join-Path $PSScriptRoot 'toolchain.lock.json') -Raw | ConvertFrom-Json
 foreach ($entry in @(@('jdk.zip', $lock.jdk.sha256), @('platform-36_r02.zip', $lock.platform.sha256), @('build-tools_r36_windows.zip', $lock.buildTools.sha256))) {
     if ((Get-FileHash (Join-Path $toolsDir $entry[0]) -Algorithm SHA256).Hash -ne $entry[1]) {
@@ -36,7 +36,8 @@ $javac = Join-Path $env:JAVA_HOME 'bin/javac.exe'
 $source = Join-Path $PSScriptRoot 'src/org/hnr/experimental'
 $testClasses = (New-Item -ItemType Directory -Force "$build/test-classes").FullName
 Run $javac @('-version')
-Run $javac @('-encoding','UTF-8','--release','11','-d',$testClasses,"$source/RuntimeCore.java","$PSScriptRoot/tests/CoreTest.java","$PSScriptRoot/tests/SaveFixture.java","$PSScriptRoot/tests/MemoryTest.java","$PSScriptRoot/tests/FrameFixture.java")
+Run $javac @('-encoding','UTF-8','--release','11','-d',$testClasses,"$source/RuntimeCore.java","$PSScriptRoot/tests/CoreTest.java","$PSScriptRoot/tests/SaveFixture.java","$PSScriptRoot/tests/MemoryTest.java","$PSScriptRoot/tests/FrameFixture.java","$source/FramePacing.java","$PSScriptRoot/tests/FramePacingTest.java")
+Run $java @('-cp',$testClasses,'org.hnr.experimental.FramePacingTest')
 Run $java @('-cp',$testClasses,'org.hnr.experimental.SaveFixture',"$assets/exit42.nro","$assets/save42.nro","$assets/save7.nro")
 Run $java @('-cp',$testClasses,'org.hnr.experimental.FrameFixture',"$assets/exit42.nro","$assets/horizon-frame.nro")
 Run $java @('-cp',$testClasses,'org.hnr.experimental.CoreTest',"$assets/exit42.nro","$assets/exit7.nro")
@@ -69,7 +70,9 @@ Run $javac @('-encoding','UTF-8','--release','11','-classpath',$jar,'-d',$classe
 Run $java @('-cp',"$kotlinDir/lib/*",'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
     '-kotlin-home',$kotlinDir,'-jvm-target','11','-classpath',"$classes;$jar",
     '-d',$classes,"$PSScriptRoot/kotlin/org/hnr/experimental/NativeRuntime.kt")
-Run $javac @('-encoding','UTF-8','--release','11','-classpath',"$classes;$jar;$stdlib",'-d',$classes,"$source/CatalogProgram.java","$source/MediaPlayback.java","$source/GuestSurface.java","$source/HomeArt.java","$source/Players.java","$source/PlayerPanel.java","$source/LaunchScreen.java","$source/VirtualPad.java","$source/MenuResources.java","$source/GameFolder.java","$source/TitleIcon.java","$source/NvnProgram.java","$source/CloudLibrary.java","$source/DriveDestination.java","$source/NetDrive.java","$source/DriveJob.java","$source/DriveService.java","$source/NetDiskActivity.java","$source/HomeFeedback.java","$source/HorizonHome.java","$source/HorizonPackage.java","$source/Nsz.java","$source/GameTitle.java","$source/RunReport.java","$source/CoreDiagnosis.java","$source/PhoneRuntime.java","$source/RetailActivity.java","$source/RetailContent.java","$source/RetailKeys.java","$source/RetailFirmware.java","$source/RetailLibrary.java","$source/NsoImage.java","$source/HbMenuView.java","$source/MainActivity.java")
+Run $javac @('-encoding','UTF-8','--release','11','-classpath',"$classes;$jar;$stdlib",'-d',$classes,"$source/CatalogProgram.java","$source/MediaPlayback.java","$source/GuestSurface.java","$source/HomeArt.java","$source/Players.java","$source/PlayerPanel.java","$source/LaunchScreen.java","$source/VirtualPad.java","$source/MenuResources.java","$source/GameFolder.java","$source/TitleIcon.java","$source/NvnProgram.java","$source/CloudLibrary.java","$source/DriveDestination.java","$source/NetDrive.java","$source/DriveJob.java","$source/DriveService.java","$source/NetDiskActivity.java","$source/HomeFeedback.java","$source/HorizonHome.java","$source/HorizonPackage.java","$source/Nsz.java","$source/GameTitle.java","$source/RunReport.java","$source/CoreDiagnosis.java","$source/PhoneRuntime.java","$source/FramePacing.java","$source/GamePrompt.java","$source/FrameSmoother.java","$source/FrameMeter.java","$source/RetailActivity.java","$source/RetailContent.java","$source/RetailKeys.java","$source/RetailFirmware.java","$source/RetailLibrary.java","$source/NsoImage.java","$source/HbMenuView.java","$source/MainActivity.java")
+Run $javac @('-encoding','UTF-8','--release','11','-classpath',"$classes;$jar",'-d',$testClasses,"$PSScriptRoot/tests/ReportSizeTest.java")
+Run $java @('-cp',"$testClasses;$classes;$jar",'org.hnr.experimental.ReportSizeTest')
 Run "$env:JAVA_HOME/bin/jar.exe" @('--create','--file',"$build/classes.jar",'-C',$classes,'.')
 $phoneJar = @()
 if ($Compatibility) {
@@ -103,14 +106,19 @@ if ($Compatibility) {
     $udp = $manifest.CreateElement('uses-permission')
     [void]$udp.SetAttribute('name', $androidNs, 'android.permission.INTERNET')
     [void]$manifest.DocumentElement.InsertBefore($udp,$manifest.SelectSingleNode('/manifest/application'))
-    $manifest.DocumentElement.SetAttribute('versionCode', $androidNs, '38')
+    $manifest.DocumentElement.SetAttribute('versionCode', $androidNs, '39')
     [void]$manifest.SelectSingleNode('/manifest/application').SetAttribute('extractNativeLibs',$androidNs,'true')
-    $manifest.DocumentElement.SetAttribute('versionName', $androidNs, '0.36-test')
+    $manifest.DocumentElement.SetAttribute('versionName', $androidNs, '0.37-test')
     [void]$manifest.SelectSingleNode('/manifest/application').SetAttribute('appCategory',$androidNs,'game')
     [void]$manifest.SelectSingleNode('/manifest/application').SetAttribute('icon',$androidNs,'@mipmap/launcher')
     $manifest.SelectSingleNode('/manifest/application/activity').SetAttribute('screenOrientation', $androidNs, 'sensorLandscape')
 }
 $manifest.Save("$build/AndroidManifest.xml")
+if ($Compatibility) {
+    foreach ($shader in 'motion.frag','interpolate.frag') {
+        Copy-Item -LiteralPath "$PSScriptRoot/native/$shader" -Destination "$assets/$shader"
+    }
+}
 $link = @('link','-0','wav','-0','zip','-o',"$build/unsigned.apk",'-I',$jar,'--manifest',"$build/AndroidManifest.xml",'-A',$assets)
 if ($Compatibility) {
     Run "$bt/aapt2.exe" @('compile','--dir',"$PSScriptRoot/res",'-o',"$build/hnr-res.zip")

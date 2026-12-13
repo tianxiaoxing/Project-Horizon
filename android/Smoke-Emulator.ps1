@@ -59,7 +59,7 @@ try {
     RunAdb @('shell','getprop','ro.product.cpu.abi')
     RunAdb @('shell','input','keyevent','KEYCODE_WAKEUP')
     RunAdb @('shell','wm','dismiss-keyguard')
-    $apk = if ($CompatibilityApk) { 'hnr-android-0.36-test.apk' } else { 'hnr-android-homebrew-foundation.apk' }
+    $apk = if ($CompatibilityApk) { 'hnr-android-0.37-test.apk' } else { 'hnr-android-homebrew-foundation.apk' }
     RunAdb @('install','-r',"$hnrRoot/outputs/$apk")
     if ($CompatibilityProbe) {
         $probeDir = "$hnrRoot/work/homebrew-upstream"

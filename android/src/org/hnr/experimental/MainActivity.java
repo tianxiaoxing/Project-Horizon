@@ -212,6 +212,7 @@ public final class MainActivity extends Activity {
             public void folder() { if(!operationInProgress) manageFolder(); }
             public void document() { if (!operationInProgress) pickDocument(); }
             public void report() { RunReport.show(MainActivity.this); }
+            public void validate(GameTitle game) { if(available()) checkNvn(game); }
             public void tools() { if (!operationInProgress) { toolsOpen=true; showPage(toolsPage); } }
         });
         pages.addView(home);
@@ -761,13 +762,10 @@ public final class MainActivity extends Activity {
         boolean off=hidden.getBoolean(game.id,false);
         List<String> items=new ArrayList<>();
         items.add(off?"放回桌面":"从桌面移除");
-        if(game.source!=null) {
-            items.add("本机 Vulkan 启动 · 实验");
-            items.add("带更新启动");
-            if(!"NSZ".equals(game.format)) items.add("验证 HNR 图形接口");
-        }
+        boolean linked=game.source!=null && RetailLibrary.update(this,game)!=null;
+        if(game.source!=null) items.add(linked?"游戏更新  ·  已关联":"游戏更新");
         items.add("卸载软件");
-        new android.app.AlertDialog.Builder(this,gameTheme()).setTitle(game.title)
+        new android.app.AlertDialog.Builder(this,gameTheme()).setTitle(game.displayName())
                 .setItems(items.toArray(new String[0]),(d,i)->{
             if(i==0) {
                 if(off) hidden.edit().remove(game.id).apply();
@@ -776,12 +774,25 @@ public final class MainActivity extends Activity {
                 if(off) home.selectGame(games.indexOf(game));
                 else home.notice("已移除，可在全部软件中长按放回桌面");
             } else if(i==items.size()-1) confirmUninstall(game);
-            else if(i==1) launchRetail(game,null,PhoneRuntime.MODE);
-            else if(i==3) checkNvn(game);
-            else if(getSharedPreferences("desktop",0).getInt("graphics",PhoneRuntime.MODE)==PhoneRuntime.MODE)
-                showProblem("带更新启动","本机 Vulkan 暂只支持本体。要带更新启动，请先在系统设置的游戏图形中选择 suyu 模式。");
-            else {updateFor=game.id;pickDocument(PICK_UPDATE);}
+            else if(!linked) chooseUpdate(game);
+            else new android.app.AlertDialog.Builder(this,gameTheme()).setTitle("游戏更新")
+                    .setMessage("每次启动时读取已选择的更新包。取消关联会保留更新文件和存档。旧版本游戏可能无法读取新版本的存档。")
+                    .setPositiveButton("更换更新包",(panel,button)->chooseUpdate(game))
+                    .setNeutralButton("取消关联",(panel,button)->linkUpdate(game,null))
+                    .setNegativeButton("返回",null).show();
         }).setNegativeButton("取消",null).show();
+    }
+
+    private void chooseUpdate(GameTitle game) {
+        updateFor=game.id;
+        pickDocument(PICK_UPDATE);
+    }
+
+    private void linkUpdate(GameTitle game,android.net.Uri file) {
+        try {
+            RetailLibrary.setUpdate(this,game,file);
+            home.notice(file==null?"已取消关联，下次启动使用本体":"已关联更新包，启动时检查是否匹配");
+        } catch(IOException ex) { showProblem("游戏更新",ex.getMessage()); }
     }
     private void showProblem(String title,String message) {
         if(closed || isFinishing() || isDestroyed()) return;
@@ -847,6 +858,7 @@ public final class MainActivity extends Activity {
                         getSharedPreferences("excluded-games",0).edit().putBoolean(game.id,true).apply();
                     } else RetailLibrary.forget(this,game);
                 }
+                if(game.source!=null) RetailLibrary.setUpdate(this,game,null);
                 getSharedPreferences("home-hidden",0).edit().remove(game.id).apply();
                 runOnUiThread(()->{games.remove(game);lastOutcome="已卸载，存档已保留";});
             } catch(IOException | RuntimeException e) {
@@ -914,7 +926,7 @@ public final class MainActivity extends Activity {
     // Small homebrew packages can run straight from the tree too. Inspect
     // only these at launch, never copy their executable into the library.
     private void openFolderGame(GameTitle source) {
-        if("NSZ".equals(source.format)) { launchRetail(source,null); return; }
+        if("NSZ".equals(source.format)) { launchRetail(source); return; }
         submit(()->{
             try(android.content.res.AssetFileDescriptor file=getContentResolver().openAssetFileDescriptor(source.source,"r")) {
                 if(file==null) throw new IOException("Missing document");
@@ -1001,8 +1013,7 @@ public final class MainActivity extends Activity {
             if(result!=RESULT_OK || data==null || data.getData()==null) return;
             for(GameTitle game:games) {
                 if(game.id.equals(base) && game.source!=null) {
-                    if(game.source.equals(data.getData())) importFailure("请另选 NSP 或 NSZ 更新包");
-                    else launchRetail(game,data.getData());
+                    linkUpdate(game,data.getData());
                     return;
                 }
             }
@@ -1014,11 +1025,15 @@ public final class MainActivity extends Activity {
             retailOutcome=returned ? data.getStringExtra("outcome") : "游戏进程异常中止";
             boolean frame=returned && data.getBooleanExtra("frame",false);
             boolean cleanExit=frame && data.getBooleanExtra("cleanExit",false);
-            retailFailed=!cleanExit && !"已取消载入".equals(retailOutcome);
-            if(!cleanExit && returned) RunReport.event(this,"会话结果 · "+CoreDiagnosis.category(retailOutcome));
-            RunReport.returned(this,cleanExit,frame,!returned,retailStart);
-            home.cue(cleanExit?HomeFeedback.RETURN:retailOutcome.contains("取消")?HomeFeedback.BACK:HomeFeedback.ERROR);
-            appendLog(eventLine(cleanExit?"exited":"fault","","retail · "+retailOutcome));
+            boolean cancelled=returned && "已取消载入".equals(retailOutcome);
+            retailFailed=!cleanExit && !cancelled;
+            if(cancelled) RunReport.cancelled(this);
+            else {
+                if(!cleanExit && returned) RunReport.event(this,"会话结果 · "+CoreDiagnosis.category(retailOutcome));
+                RunReport.returned(this,cleanExit,frame,!returned,retailStart);
+            }
+            home.cue(cleanExit?HomeFeedback.RETURN:cancelled?HomeFeedback.BACK:HomeFeedback.ERROR);
+            appendLog(eventLine(cleanExit?"exited":cancelled?"stopped":"fault","","retail · "+retailOutcome));
             if(!operationInProgress) finishRetail();
             return;
         }
@@ -1067,7 +1082,7 @@ public final class MainActivity extends Activity {
                     if(kind.equals("NSP")) {
                         HorizonPackage.Pfs pfs=new HorizonPackage.Pfs(input,length);
                         RunReport.event(this,pfs.summary());
-                        if(pfs.updateOnly) throw new IOException("只检测到更新票据。请先导入游戏本体，再选中本体点“带更新”，选择这个文件。");
+                        if(pfs.updateOnly) throw new IOException("只检测到更新票据。请先导入游戏本体，再长按封面点“游戏更新”，选择这个文件。");
                         kind=pfs.format();
                         source=pfs.replay(input);
                     }
@@ -1221,20 +1236,18 @@ public final class MainActivity extends Activity {
         super.onSaveInstanceState(state);
     }
 
-    private void launchRetail(GameTitle game,android.net.Uri update) {
-        int mode=game.source==null?0:getSharedPreferences("desktop",0).getInt("graphics",PhoneRuntime.MODE);
-        launchRetail(game,update,mode);
-    }
-
-    private void launchRetail(GameTitle game,android.net.Uri update,int mode) {
+    private void launchRetail(GameTitle game) {
+        int mode=game.source==null?0:PhoneRuntime.mode(this);
+        android.net.Uri update=game.source==null?null:RetailLibrary.update(this,game);
         if(retailId!=null) return;
         retailFailed=false;
         retailId=game.id;
         retailStart=System.currentTimeMillis();
         RunReport.launch(this,GameFolder.scanned(game)?"目录 "+game.format:game.source==null?"原生桌面 qlaunch 23.5.0":"完整 "+game.format,update!=null);
         Intent request=new Intent(this,RetailActivity.class).setData(game.source)
-                .putExtra("format",game.format).putExtra("title",game.title)
+                .putExtra("format",game.format).putExtra("title",game.displayName())
                 .putExtra("graphics",mode)
+                .putExtra("smooth",mode==PhoneRuntime.MODE && PhoneRuntime.smooth(this))
                 .putExtra("rumble",getSharedPreferences("desktop",0).getBoolean("rumble",true))
                 .putExtra("haptic",getSharedPreferences("desktop",0).getBoolean("haptic",true));
         request.putExtra("player",Players.current(this));
@@ -1295,7 +1308,7 @@ public final class MainActivity extends Activity {
         menu.cancel();
         resetInput();
         toolsOpen=graphicsPreview=false;
-        if(game.source!=null && imported==null) { launchRetail(game,null); return; }
+        if(game.source!=null && imported==null) { launchRetail(game); return; }
         homebrewActions=0;
         RunReport.launch(this,"自制程序 "+game.format,false);
         mediaPreview=true;

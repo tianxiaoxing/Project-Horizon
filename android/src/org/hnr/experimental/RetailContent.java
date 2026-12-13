@@ -29,10 +29,10 @@ final class RetailContent implements Closeable {
         path=source.getAbsolutePath();
     }
 
-    private RetailContent(AssetFileDescriptor asset) {
+    private RetailContent(AssetFileDescriptor asset,boolean card) {
         descriptor=asset;
         cleanup=null;
-        path="xci-fd:"+asset.getParcelFileDescriptor().getFd();
+        path=(card?"xci-fd:":"nsp-fd:")+asset.getParcelFileDescriptor().getFd();
     }
 
     static File system(Context c) { return new File(c.getFilesDir(),"switch/system"); }
@@ -213,7 +213,7 @@ final class RetailContent implements Closeable {
             throw new IOException("请选择与游戏匹配的 NSP 更新包");
         // Opening an update must never evict or retarget the active base NSP.
         File dir=new File(context.getCacheDir(),"game-update");
-        return openDocument(context,uri,"NSP",dir,true,false,progress);
+        return openDocument(context,uri,"NSP",dir,true,intent.getIntExtra("graphics",0)==PhoneRuntime.MODE,progress);
     }
 
     private static RetailContent openDocument(Context context,Uri uri,String format,File folder,
@@ -240,26 +240,44 @@ final class RetailContent implements Closeable {
             // exactly the document. A stale symlink never owns its target.
             java.nio.file.Files.deleteIfExists(link.toPath());
             if(OsConstants.S_ISREG(stat.st_mode) && asset.getStartOffset()==0 && size==stat.st_size) {
-                // The mobile loader can consume the actual read-only SAF descriptor.
-                // Whole-file XCI only. Never expose bytes outside a provider slice.
-                if(phone && ".xci".equals(ext)) {
-                    byte[] prefix=new byte[260];
-                    int pos=0;
-                    while(pos<prefix.length) {
-                        int count=Os.pread(fd.getFileDescriptor(),prefix,pos,prefix.length-pos,pos);
-                        if(count<=0) throw new IOException("原游戏文件已截断");
-                        pos+=count;
+                // Only complete, uncompressed documents can be borrowed. Keep
+                // the FD alive until the engine has released its RomFS views.
+                if(phone) {
+                    boolean card=".xci".equals(ext);
+                    boolean direct=card;
+                    if(!card) {
+                        // dup shares the file position. Rewind before the NSZ
+                        // decoder or the mobile loader starts using the file.
+                        Os.lseek(fd.getFileDescriptor(),0,OsConstants.SEEK_SET);
+                        try(InputStream probe=new ParcelFileDescriptor.AutoCloseInputStream(
+                                ParcelFileDescriptor.dup(fd.getFileDescriptor()))) {
+                            HorizonPackage.Pfs index=new HorizonPackage.Pfs(probe,size);
+                            if(!temporary && index.updateOnly) throw new IOException("仅发现更新票据，请长按本体封面选择游戏更新");
+                            direct=index.compressed==0;
+                            if(direct) RunReport.local(context,(temporary?"更新包":"本体")+" · "+index.summary());
+                        }
+                        Os.lseek(fd.getFileDescriptor(),0,OsConstants.SEEK_SET);
                     }
-                    if(!validPrefix(prefix,ext) || Os.pread(fd.getFileDescriptor(),prefix,0,1,size-1)!=1)
-                        throw new IOException("无法读取 XCI 文件头或末尾");
-                    // Only retire our reproducible cache of this exact SAF document.
-                    String id=RuntimeCore.imageId(uri.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                    File old=new File(folder,id+"-"+stat.st_ino+"-"+stat.st_mtime+"-0-"+size+ext);
-                    if(old.isFile() && old.length()==size)
-                        RunReport.event(context,old.delete()?"已释放旧版同一 XCI 的缓存副本":"旧版 XCI 缓存仍占用空间");
-                    RunReport.local(context,"本体 · XCI · "+size+" 字节 · 只读文件描述符直读");
-                    opened=true;
-                    return new RetailContent(asset);
+                    if(direct) {
+                        byte[] prefix=new byte[card?260:16];
+                        int pos=0;
+                        while(pos<prefix.length) {
+                            int count=Os.pread(fd.getFileDescriptor(),prefix,pos,prefix.length-pos,pos);
+                            if(count<=0) throw new IOException("原游戏文件已截断");
+                            pos+=count;
+                        }
+                        String container=card?"XCI":"NSP";
+                        if(!validPrefix(prefix,ext) || Os.pread(fd.getFileDescriptor(),prefix,0,1,size-1)!=1)
+                            throw new IOException("无法读取 "+container+" 文件头或末尾");
+                        // Only retire a reproducible copy of this exact document.
+                        String id=RuntimeCore.imageId(uri.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        File old=new File(folder,id+"-"+stat.st_ino+"-"+stat.st_mtime+"-0-"+size+ext);
+                        if(old.isFile() && old.length()==size)
+                            RunReport.event(context,old.delete()?"已释放同一文件的旧版缓存副本":"旧版文件缓存仍占用空间");
+                        RunReport.local(context,(temporary?"更新包":"本体")+" · "+container+" · "+size+" 字节 · 只读文件描述符直读");
+                        opened=true;
+                        return new RetailContent(asset,card);
+                    }
                 }
                 try {
                     Os.symlink("/proc/self/fd/"+fd.getFd(),link.getPath());
@@ -281,7 +299,7 @@ final class RetailContent implements Closeable {
                     HorizonPackage.Pfs index=".nsp".equals(ext)?new HorizonPackage.Pfs(in,size):null;
                     if(index!=null) {
                         RunReport.local(context,(temporary?"更新包":"本体")+" · "+index.summary());
-                        if(!temporary && index.updateOnly) throw new IOException("只检测到更新票据，请从游戏本体选择带更新启动");
+                        if(!temporary && index.updateOnly) throw new IOException("只检测到更新票据，请长按本体封面选择游戏更新");
                         expanded=index.compressed>0;
                     }
                     if(!linked || expanded) {

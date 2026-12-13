@@ -45,7 +45,8 @@ internal sealed class PhoneAudio : IHardwareDeviceDriver
         nint stream;
         ulong played;
         float volume=1;
-        bool running;
+        bool running, hasSignal;
+        long accepted, shortWrites;
         public Output(PhoneAudio device,IVirtualMemoryManager memory,SampleFormat format,uint rate,uint channels)
             :base(memory,format,rate,channels)
         {
@@ -83,6 +84,16 @@ internal sealed class PhoneAudio : IHardwareDeviceDriver
                     }
                     int result=AAudioStream_write(stream,data,(int)frames,15000000);
                     if(result<0) Disconnect(result);
+                    else
+                    {
+                        accepted+=result;
+                        if(result<(int)frames) shortWrites++;
+                        if(!hasSignal && data.AsSpan(0,result*(int)RequestedChannelCount*2).ContainsAnyExcept((byte)0))
+                        {
+                            hasSignal=true;
+                            Mobile.Log("AAudio 已接收非静音样本");
+                        }
+                    }
                 }
             }
             Interlocked.Add(ref played,frames);
@@ -117,6 +128,8 @@ internal sealed class PhoneAudio : IHardwareDeviceDriver
         {
             lock(this)
             {
+                if(accepted!=0) Mobile.Log($"AAudio 接收 {accepted} 个采样帧 · 部分写入 {shortWrites} 次");
+                accepted=0;
                 if(stream!=0) AAudioStream_close(stream);
                 stream=0;
             }

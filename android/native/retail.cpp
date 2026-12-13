@@ -79,6 +79,8 @@ struct Pad {
 std::mutex input_mutex;
 Pad pending, polled;
 uint16_t pressed = 0;
+// Zero is released. Other values are one plus the row-major 720p coordinate.
+int finger = 0, fingerDown = 0, polledFinger = 0;
 uint64_t polls_with_input = 0;
 
 // A controller motor callback can run on a core worker. Only the emulation
@@ -102,6 +104,8 @@ int motor_level() {
 void poll() {
     std::lock_guard<std::mutex> lock(input_mutex);
     polled = pending;
+    polledFinger = fingerDown ? fingerDown : finger;
+    fingerDown = 0;
     // Preserve a press and release that both arrived between two frames.
     polled.buttons |= pressed;
     if (polled.buttons || polled.sticks[0][0] || polled.sticks[0][1] ||
@@ -752,10 +756,20 @@ Java_org_hnr_experimental_RetailActivity_requestStop(JNIEnv*, jclass) {
     wake.notify_all();
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_org_hnr_experimental_RetailActivity_screenPoint(JNIEnv*, jclass, jint point) {
+    std::lock_guard<std::mutex> lock(input_mutex);
+    if (point < 0) fingerDown = 0; // Cancel a pending tap on focus loss.
+    if (point > 0 && !finger) fingerDown = point;
+    finger = std::clamp<int>(point, 0, 1280*720);
+}
+
 bool hnr_pad_state(int* values) {
     if (stop.load()) return true;
+    if (!values) return false; // precompile stop query, never consume controls
     poll();
     values[0] = polled.buttons;
+    values[5] = polledFinger;
     for (int stick = 0; stick < 2; ++stick)
         for (int axis = 0; axis < 2; ++axis)
             values[1 + 2*stick + axis] = polled.sticks[stick][axis];

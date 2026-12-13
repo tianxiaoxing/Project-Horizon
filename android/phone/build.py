@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Build the in-process Android guest. Only Android CoreCLR ships, never a desktop host."""
 from pathlib import Path
-import os, sys, subprocess, shutil, hashlib, zipfile, importlib.util
+import os, re, sys, subprocess, shutil, hashlib, zipfile, importlib.util
 
 here = Path(__file__).resolve().parent
 repo = here.parents[1]
@@ -28,10 +28,16 @@ def runtime_inputs():
         with zipfile.ZipFile(package) as source:
             source.extractall(base/rid)
 
+def apply_patch(folder, name):
+    subprocess.run(['git','apply','--directory='+folder.relative_to(repo).as_posix(),str(here/(name+'.patch'))],
+                   cwd=repo,check=True)
+
 def prepare():
     out.mkdir(exist_ok=True, parents=True)
     kenji.libraries()
     kenji.source()
+    apply_patch(out/'cpu/src', 'jit')
+    apply_patch(out/'guest/src', 'guest')
     # Register-allocation metadata is only valid during a single translation.
     # Kenji 2.0.5 leaves both 64 KiB scratch arenas live across ResetAll.
     allocator=out/'cpu/src/Allocators.cs'
@@ -50,6 +56,7 @@ def prepare():
                 target=out/'memory/src'/name[len(prefix):]
                 target.parent.mkdir(exist_ok=True,parents=True)
                 target.write_bytes(archive.read(name))
+    apply_patch(out/'memory/src', 'memory')
     proj=(repo/'probes/kenji/HnrCpu.csproj').read_text().replace("ARMeilleure","Ryujinx.Memory")
     (out/'memory/HnrMemory.csproj').write_text(proj)
     for path in [*(out/'memory/src').glob('Memory*.cs'),out/'cpu/src/CodeGen/Arm64/HardwareCapabilities.cs']:
@@ -87,7 +94,8 @@ def vulkan():
                 data=archive.read(name)
                 if name.endswith('.cs'): data=data.decode('utf-8-sig').replace('\r','').encode()
                 target.write_bytes(data)
-    subprocess.run(['git','apply','--directory='+folder.relative_to(repo).as_posix(),str(here/'vulkan.patch')],cwd=repo,check=True)
+    apply_patch(folder, 'vulkan')
+    shutil.copy(here/'vulkan/AdrenoCache.cs',folder)
     proj=(repo/'probes/kenji/HnrCpu.csproj').read_text().replace('ARMeilleure','Ryujinx.Graphics.Vulkan')
     proj=proj.replace('Exclude="','Exclude="../kenlibs/Ryujinx.Graphics.Device.dll;../kenlibs/Ryujinx.Graphics.Gpu.dll;../kenlibs/Ryujinx.HLE.dll;')
     proj=proj.replace('<AssemblyName>', '<RootNamespace>Ryujinx.Graphics.Vulkan</RootNamespace><AssemblyName>')
@@ -97,6 +105,69 @@ def vulkan():
     (out/'vulkan/MobileVulkan.csproj').write_text(proj)
     build('vulkan/MobileVulkan')
     shutil.copy(out/'vulkan/bin/Release/net9.0/Ryujinx.Graphics.Vulkan.dll',out/'kenlibs')
+
+def arm64():
+    # Rebuild Ryujinx.Cpu with the Android LP64 signal ABI. LightningJIT
+    # needs the host page tracking path even with checked guest addresses.
+    folder=out/'arm64/src'
+    with kenji.checked_zip('ken-source.zip','19f353f4afcc284ace056e71591dd64f7a155fc7aa885300a3366f4d88ddf77f') as archive:
+        prefix='kenji-nx/src/Ryujinx.Cpu/'
+        for name in archive.namelist():
+            if name.startswith(prefix) and name.endswith('.cs'):
+                target=folder/name[len(prefix):]
+                target.parent.mkdir(exist_ok=True,parents=True)
+                data=archive.read(name).decode('utf-8-sig').replace('\r','')
+                if name.endswith('/TickSource.cs'):
+                    data='\n'.join(row.rstrip() for row in data.splitlines())+'\n'
+                target.write_bytes(data.encode())
+    apply_patch(folder, 'arm64')
+    # Quick JIT can box the enum on each HasFlag in the A64 decoder.
+    # Some flags are composite, so require all specified bits.
+    root=folder/'LightningJit/Arm64'
+    for file in ['RegisterUtils.cs','Target/Arm64/InstEmitMemory.cs','Target/Arm64/Decoder.cs']:
+        code=(root/file).read_text(encoding='utf-8')
+        code=re.sub(r"flags\.HasFlag\((InstFlags\.\w+)\)", r"((flags & \1) == \1)", code)
+        (root/file).write_text(code,encoding='utf-8')
+    project=(repo/'probes/kenji/HnrCpu.csproj').read_text().replace('<AssemblyName>ARMeilleure','<AssemblyName>Ryujinx.Cpu')
+    project=project.replace('Exclude="','Exclude="../kenlibs/Ryujinx.Cpu.dll;')
+    project=project.replace('</ItemGroup>',"""  <Reference Include="../cpu/bin/Release/net9.0/ARMeilleure.dll"/>
+  </ItemGroup>""")
+    (out/'arm64/AndroidCpu.csproj').write_text(project)
+    build('arm64/AndroidCpu')
+    shutil.copy(out/'arm64/bin/Release/net9.0/Ryujinx.Cpu.dll',out/'kenlibs')
+
+def audio():
+    # Ryubing SDK20 / REV15 (LotP, GreemDev). Build only the audio library.
+    # https://github.com/Leuconoe/Ryubing/commit/e2143d43bcb6762340d8a01f20e7b5fdf104f02f
+    path=repo/'work/037/ryubing-source.zip'
+    if hashlib.sha256(path.read_bytes()).hexdigest()!='38bec3c8d347154e24a7cc2a619a700785d7ccf98811c71653f6486ca02d1b15':
+        raise ValueError('Expected Ryubing e2143d43bc sources')
+    folder=out/'audio'
+    folder.mkdir(parents=True,exist_ok=True)
+    with zipfile.ZipFile(path) as ryubing, kenji.checked_zip('ken-source.zip','19f353f4afcc284ace056e71591dd64f7a155fc7aa885300a3366f4d88ddf77f') as ken:
+        root='Ryubing-e2143d43bcb6762340d8a01f20e7b5fdf104f02f/'
+        (folder/'LICENSE.txt').write_bytes(ryubing.read(root+'LICENSE.txt'))
+        # Keep Kenji's device, session and IPC ABI. Use Ryubing only for
+        # rendering, effects, mixing and the versioned command structures.
+        for archive,sourceRoot in [(ken,'kenji-nx/'),(ryubing,root)]:
+            prefix=sourceRoot+'src/Ryujinx.Audio/'
+            for name in archive.namelist():
+                if not name.startswith(prefix) or not name.endswith('.cs'): continue
+                relative=name[len(prefix):]
+                renderer=relative.startswith('Renderer/') and not relative.startswith('Renderer/Device/')
+                if renderer != (archive is ryubing): continue
+                target=folder/'src'/relative
+                target.parent.mkdir(exist_ok=True,parents=True)
+                source=archive.read(name).decode('utf-8-sig').replace('\r','')
+                # Keep the name used by the existing Horizon audio IPC assembly.
+                target.write_bytes(source.replace('BehaviourInfo','BehaviourContext').encode())
+    apply_patch(folder/'src', 'audio')
+    project=(repo/'probes/kenji/HnrCpu.csproj').read_text().replace('<AssemblyName>ARMeilleure','<AssemblyName>Ryujinx.Audio')
+    project=project.replace('Exclude="','Exclude="../kenlibs/Ryujinx.Audio.dll;')
+    project=project.replace('</ItemGroup>','  <Reference Include="../cpu/bin/Release/net9.0/ARMeilleure.dll"/>\n  </ItemGroup>')
+    (folder/'MobileAudio.csproj').write_text(project)
+    build('audio/MobileAudio')
+    shutil.copy(folder/'bin/Release/net9.0/Ryujinx.Audio.dll',out/'kenlibs')
 
 def hle():
     # Build Kenji's filesystem and loader from the same pinned sources so that
@@ -112,6 +183,7 @@ def hle():
                     data=archive.read(name)
                     if name.endswith('.cs'): data=data.decode('utf-8-sig').replace('\r','').encode()
                     target.write_bytes(data)
+    apply_patch(out/'hle/src', 'hle')
     (out/'generators/SourceGen.csproj').write_text("""<Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup><TargetFramework>net9.0</TargetFramework><NuGetAudit>false</NuGetAudit></PropertyGroup>
     <ItemGroup><Reference Include="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis*.dll" Private="false"/></ItemGroup>
@@ -134,27 +206,31 @@ def hle():
     <EmbeddedResource Include="src/**/*.xml;src/**/*.npdm;src/**/*.png;src/**/*.jpg" Link="%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>""")
     (out/'hle/MobileHle.csproj').write_text(proj)
-    loader=out/'hle/src/Loaders/Processes/ProcessLoader.cs'
-    code=loader.read_text(encoding='utf-8')
-    entry='            FileStream stream = new(path, FileMode.Open, FileAccess.Read);'
-    if code.count(entry)!=1: raise ValueError("XCI load site changed")
-    loader.write_text(code.replace(entry, """            return LoadXciStream(new FileStream(path, FileMode.Open, FileAccess.Read), path, applicationId);
-        }
-
-        public bool LoadXciStream(FileStream stream, string path, ulong applicationId = 0)
-        {"""),encoding='utf-8')
     build('hle/MobileHle')
     shutil.copy(out/'hle/bin/Release/net9.0/Ryujinx.HLE.dll',out/'kenlibs')
 
+
+def test_cache():
+    folder=out/'cachetest'
+    folder.mkdir(exist_ok=True)
+    shutil.copy(here/'vulkan/AdrenoCache.cs',folder)
+    for path in (here.parent/'tests').glob('AdrenoCacheTest.cs*'):
+        shutil.copy(path,folder)
+    build('cachetest/AdrenoCacheTest')
+    runtime=next((dot/'sdk').glob('9.*/dotnet.runtimeconfig.json'))
+    subprocess.run([sdk,'exec','--runtimeconfig',runtime,folder/'bin/Release/net9.0/AdrenoCacheTest.dll'],check=True)
 
 def managed():
     if '--incremental' not in sys.argv:
         runtime_inputs()
         prepare()
         vulkan()
+        test_cache()
         build('memory/HnrMemory')
         shutil.copy(out/'memory/bin/Release/net9.0/Ryujinx.Memory.dll',out/'kenlibs')
         build('cpu/HnrCpu')
+        arm64()
+        audio()
         build('guest/HnrGpu')
         hle()
     for p in here.glob('*.cs*'):
@@ -186,11 +262,12 @@ def package(folder, lab=False):
             with zipfile.ZipFile(assets/('phone-'+abi+'.zip'),'w',zipfile.ZIP_DEFLATED,compresslevel=3) as archive:
                 for p in modules: archive.write(p,p.name)
         names={p.name.lower() for p in modules}
-        required={'system.private.corelib.dll','phone.dll','ryujinx.graphics.vulkan.dll',
+        required={'system.private.corelib.dll','phone.dll','ryujinx.audio.dll','ryujinx.graphics.vulkan.dll',
                   'ryujinx.graphics.gpu.dll','armeilleure.dll','libhac.dll','ryujinx.memory.dll'}
         if len(names)!=len(modules) or not required.issubset(names):
             raise ValueError('Duplicate or missing Android runtime modules')
     if not lab:
+        shutil.copy(out/'audio/LICENSE.txt',assets/'phone-ryubing-audio-LICENSE.txt')
         for name in ['LICENSE.txt','THIRDPARTY.md']:
             shutil.copy(out/'kenlibs'/name,assets/('phone-kenji-'+name))
         for name in ['LICENSE.TXT','THIRD-PARTY-NOTICES.TXT']:

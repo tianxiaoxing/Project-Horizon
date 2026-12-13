@@ -151,6 +151,7 @@ final class GameFolder {
                 if(asset==null || asset.getLength()<3072) continue;
                 try(FileInputStream in=asset.createInputStream()) {
                     byte[] bytes=reader.read(in.getChannel(),asset.getStartOffset(),asset.getLength(),"XCI".equals(game.format));
+                    if(reader.displayTitle()!=null) game.embeddedTitle=reader.displayTitle();
                     if(bytes==null) continue;
                     BitmapFactory.Options opt=new BitmapFactory.Options();
                     opt.inJustDecodeBounds=true;

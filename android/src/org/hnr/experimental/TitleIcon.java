@@ -133,12 +133,14 @@ final class TitleIcon {
     }
 
     byte[] read(FileChannel channel,long offset,long length,boolean card) throws IOException,GeneralSecurityException {
+        displayTitle=null;
         if(offset<0 || length<16 || offset>channel.size()-length) return null;
         return read((pos,size)->bytes(channel,offset+pos,size),length,card);
     }
 
     // Reuse the exact same bounded parser for a local file and HTTP Range.
     byte[] read(Source source,long length,boolean card) throws IOException,GeneralSecurityException {
+        displayTitle=null;
         if(!available() || length<16) return null;
         class Cursor extends InputStream {
             long pos;
@@ -198,7 +200,26 @@ final class TitleIcon {
         return null;
     }
 
-    private static byte[] icon(byte[] rom) {
+    private String displayTitle;
+    String displayTitle() { return displayTitle; }
+
+    // NACP begins with 16 fixed-size language records. Keep the source
+    // filename for the library and use the embedded title on screen.
+    static String title(byte[] rom,int offset) {
+        if(offset<0 || offset>rom.length-16*0x300) return null;
+        for(int language:new int[]{14,13,0,1,2,3,4,5,6,7,8,9,10,11,12,15}) {
+            int at=offset+language*0x300,end=at;
+            while(end<at+0x200 && rom[end]!=0) end++;
+            if(end==at) continue;
+            String text=new String(rom,at,end-at,StandardCharsets.UTF_8)
+                    .replaceAll("[\\p{Cntrl}\\p{Cf}\\p{Z}]+"," ").trim();
+            if(!text.isEmpty() && text.indexOf(0xfffd)<0) return text;
+        }
+        return null;
+    }
+
+    private byte[] icon(byte[] rom) {
+        displayTitle=null;
         ByteBuffer b=little(rom);
         if(b.getLong(0)!=80) return null;
         long table=b.getLong(56), size=b.getLong(64), data=b.getLong(72);
@@ -209,7 +230,11 @@ final class TitleIcon {
             int len=b.getInt(pos+28);
             if(len<0 || len>255 || len>table+size-pos-32) break;
             String name=new String(rom,pos+32,len,StandardCharsets.UTF_8);
-            if(name.startsWith("icon_") && name.endsWith(".dat")) {
+            if(name.equals("control.nacp")) {
+                long start=b.getLong(pos+8), bytes=b.getLong(pos+16);
+                if(start>=0 && bytes>=16*0x300 && start<=rom.length-data-bytes)
+                    displayTitle=title(rom,(int)(data+start));
+            } else if(name.startsWith("icon_") && name.endsWith(".dat")) {
                 int score=name.contains("SimplifiedChinese")?0:name.contains("AmericanEnglish")?1:2;
                 long start=b.getLong(pos+8), bytes=b.getLong(pos+16);
                 if(score<best && start>=0 && bytes>=4 && bytes<=1024*1024 && start<=rom.length-data-bytes) {

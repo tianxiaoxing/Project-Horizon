@@ -47,7 +47,7 @@
                      break;
                  }
              }
-@@ -479,7 +485,9 @@
+@@ -479,7 +485,10 @@
 
              lock (_gd.QueueLock)
              {
@@ -55,23 +55,38 @@
 +                var queued = _gd.SwapchainApi.QueuePresent(_gd.Queue, in presentInfo);
 +                if (queued != Result.SuboptimalKhr) queued.ThrowOnError();
 +                if (result != Result.SuboptimalKhr) result.ThrowOnError();
++                System.Threading.Interlocked.Increment(ref _gd.HnrPresents);
              }
          }
 
 --- a/VulkanRenderer.cs
 +++ b/VulkanRenderer.cs
-@@ -29,6 +29,10 @@
+@@ -29,6 +29,24 @@
          private bool _initialized;
 
          public uint ProgramCount { get; set; } = 0;
 +        public bool OptimizeAdreno => IsQualcommProprietary &&
 +            RuntimeInformation.ProcessArchitecture == Architecture.Arm64 &&
 +            GpuRenderer.EndsWith(" 750", StringComparison.Ordinal);
++        internal long HnrPresents;
++        public long HnrPresented => Interlocked.Read(ref HnrPresents);
 +        public int HnrOptimized => Volatile.Read(ref Shader.Optimized);
++        public AdrenoCache HnrCache { get; private set; }
++
++        // The program ID becomes available after the game is loaded. Import
++        // its driver cache before the first shader job or FIFO dispatch.
++        public unsafe void UseProgramCache(AdrenoCache cache)
++        {
++            Api.GetPhysicalDeviceProperties(_physicalDevice.PhysicalDevice, out var properties);
++            cache.Open(properties, OptimizeAdreno);
++            cache.Restore(Api, _device, _pipeline.PipelineCache);
++            HnrCache = cache;
++        }
++        public long HnrFullClears, HnrAreaClears;
 
          internal FormatCapabilities FormatCapabilities { get; private set; }
          internal HardwareCapabilities Capabilities;
-@@ -426,7 +430,7 @@
+@@ -426,7 +444,7 @@
                  _physicalDevice.IsDeviceExtensionPresent(ExtExtendedDynamicState.ExtensionName),
                  features2.Features.MultiViewport && !(IsMoltenVk && Vendor == Vendor.Amd), // Workaround for AMD on MoltenVK issue
                  featuresRobustness2.NullDescriptor || IsMoltenVk,
@@ -100,14 +115,18 @@
              var info = new DescriptorUpdateTemplateCreateInfo()
 --- a/DescriptorSetTemplateUpdater.cs
 +++ b/DescriptorSetTemplateUpdater.cs
-@@ -61,7 +61,36 @@
+@@ -61,7 +61,46 @@
 
          public void Commit(VulkanRenderer gd, Device device, DescriptorSet set)
          {
 -            gd.Api.UpdateDescriptorSetWithTemplate(device, set, _activeTemplate.Template, _data.Pointer);
 +            // Android drivers and virtual GPUs can disagree about the layout of
 +            // packed template data. Submit typed Vulkan descriptor writes instead.
-+            foreach (var entry in _activeTemplate.Entries)
++            // Keep typed writes but amortize the managed-to-driver call per set.
++            const int capacity = 32;
++            WriteDescriptorSet* batch = stackalloc WriteDescriptorSet[capacity];
++            uint count = 0;
++            foreach (ref readonly var entry in _activeTemplate.Entries.AsSpan())
 +            {
 +                var address = (byte*)_data.Pointer + entry.Offset;
 +                var write = new WriteDescriptorSet
@@ -133,8 +152,14 @@
 +                        write.PImageInfo = (DescriptorImageInfo*)address;
 +                        break;
 +                }
-+                gd.Api.UpdateDescriptorSets(device, 1, in write, 0, null);
++                batch[count++] = write;
++                if (count == capacity)
++                {
++                    gd.Api.UpdateDescriptorSets(device, count, batch, 0, null);
++                    count = 0;
++                }
 +            }
++            if (count != 0) gd.Api.UpdateDescriptorSets(device, count, batch, 0, null);
          }
 
          public void CommitPushDescriptor(VulkanRenderer gd, CommandBufferScoped cbs, DescriptorSetTemplate template, PipelineLayout layout)
@@ -146,7 +171,7 @@
              {
 -                var shader = new Shader(gd.Api, device, shaders[i]);
 +                var shader = new Shader(gd.Api, device, shaders[i],
-+                    gd.OptimizeAdreno);
++                    gd.OptimizeAdreno, gd.HnrCache);
 
                  stages |= 1u << shader.StageFlags switch
                  {
@@ -157,24 +182,23 @@
          public readonly Task CompileTask;
 
 -        public unsafe Shader(Vk api, Device device, ShaderSource shaderSource)
-+        public unsafe Shader(Vk api, Device device, ShaderSource shaderSource, bool optimizeAdreno = false)
++        public unsafe Shader(Vk api, Device device, ShaderSource shaderSource, bool optimizeAdreno = false, AdrenoCache cache = null)
          {
              _api = api;
              _device = device;
-@@ -56,6 +56,12 @@
+@@ -56,6 +56,11 @@
                      }
                  }
 
 +                if (optimizeAdreno)
 +                {
-+                    spirv = OptimizeForAdreno(spirv);
-+                    Interlocked.Increment(ref Optimized);
++                    spirv = cache == null ? OptimizeForAdreno(spirv) : cache.Get(spirv, OptimizeForAdreno);
 +                }
 +
                  fixed (byte* pCode = spirv)
                  {
                      var shaderModuleCreateInfo = new ShaderModuleCreateInfo
-@@ -70,6 +76,35 @@
+@@ -70,6 +75,36 @@
 
                  CompileStatus = ProgramLinkStatus.Success;
              });
@@ -192,6 +216,7 @@
 +        // Transform the module before the driver sees it, leaving the guest cache intact.
 +        private static byte[] OptimizeForAdreno(byte[] input)
 +        {
++            Interlocked.Increment(ref Optimized);
 +            nint data = hnr_optimize_spirv(input, input.Length, out int size);
 +            if (data == 0)
 +            {
@@ -210,3 +235,183 @@
          }
 
          private unsafe static byte[] GlslToSpirv(string glsl, ShaderStage stage)
+--- a/PipelineBase.cs
++++ b/PipelineBase.cs
+@@ -1722,19 +1722,36 @@
+             return true;
+         }
+
+-        private unsafe void BeginRenderPass()
++        protected void BeginLoadClear(ClearValue value)
++        {
++            if (_renderPass == null) CreateRenderPass();
++            Gd.Barriers.Flush(Cbs, RenderPassActive, _rpHolder, EndRenderPassDelegate);
++            bool full = ClearScissor.X == 0 && ClearScissor.Y == 0 &&
++                ClearScissor.Width >= FramebufferParams.Width && ClearScissor.Height >= FramebufferParams.Height;
++            BeginRenderPass(true, value);
++            if (full) Gd.HnrFullClears++;
++            else
++            {
++                // The following draw is not constrained to this scissor.
++                EndRenderPass();
++                Gd.HnrAreaClears++;
++            }
++        }
++
++        private unsafe void BeginRenderPass(bool clear = false, ClearValue clearValue = default)
+         {
+             if (!RenderPassActive)
+             {
+                 FramebufferParams.InsertLoadOpBarriers(Gd, Cbs);
+
+-                var renderArea = new Rect2D(null, new Extent2D(FramebufferParams.Width, FramebufferParams.Height));
+-                var clearValue = new ClearValue();
++                var renderArea = clear ? FramebufferParams.GetClearRect(ClearScissor, 0, 1).Rect :
++                    new Rect2D(null, new Extent2D(FramebufferParams.Width, FramebufferParams.Height));
++                var pass = clear ? _rpHolder.FullClearPass(Gd, Device, FramebufferParams) : _renderPass;
+
+                 var renderPassBeginInfo = new RenderPassBeginInfo
+                 {
+                     SType = StructureType.RenderPassBeginInfo,
+-                    RenderPass = _renderPass.Get(Cbs).Value,
++                    RenderPass = pass.Get(Cbs).Value,
+                     Framebuffer = _framebuffer.Get(Cbs).Value,
+                     RenderArea = renderArea,
+                     PClearValues = &clearValue,
+@@ -1814,6 +1831,7 @@
+
+                 unsafe
+                 {
++                    if (this is PipelineFull) Gd.HnrCache?.Save(Gd.Api, Device, PipelineCache);
+                     Gd.Api.DestroyPipelineCache(Device, PipelineCache, null);
+                 }
+             }
+--- a/PipelineFull.cs
++++ b/PipelineFull.cs
+@@ -42,10 +42,27 @@
+             _pendingQueryCopies.Clear();
+         }
+
++        // Only unconditional clears of a single attachment, covering all its
++        // layers and channels. Masked and multi-target operations use shaders.
++        private bool CanLoadClear(int layer, int count)
++        {
++            return Gd.OptimizeAdreno && _activeConditionalRender == null && !RenderPassActive &&
++                FramebufferParams.AttachmentsCount == 1 && layer == 0 && count == FramebufferParams.Layers &&
++                (uint)ClearScissor.X < FramebufferParams.Width && (uint)ClearScissor.Y < FramebufferParams.Height &&
++                ClearScissor.Width > 0 && ClearScissor.Height > 0;
++        }
++
+         public void ClearRenderTargetColor(int index, int layer, int layerCount, uint componentMask, ColorF color)
+         {
+             if (FramebufferParams == null)
+             {
++                return;
++            }
++
++            if (componentMask == 0xf && CanLoadClear(layer, layerCount) &&
++                FramebufferParams.IsValidColorAttachment(index) && FramebufferParams.AttachmentIntegerFormatMask == 0)
++            {
++                BeginLoadClear(new ClearValue(new ClearColorValue(color.Red, color.Green, color.Blue, color.Alpha)));
+                 return;
+             }
+
+@@ -88,6 +105,17 @@
+             if (FramebufferParams == null)
+             {
+                 return;
++            }
++
++            if (CanLoadClear(layer, layerCount) && FramebufferParams.HasDepthStencil)
++            {
++                var aspects = FramebufferParams.GetDepthStencilAspectFlags();
++                if ((depthMask || (aspects & ImageAspectFlags.DepthBit) == 0) &&
++                    (stencilMask == 0xff || (aspects & ImageAspectFlags.StencilBit) == 0))
++                {
++                    BeginLoadClear(new ClearValue(null, new ClearDepthStencilValue(depthValue, (uint)stencilValue)));
++                    return;
++                }
+             }
+
+             if ((stencilMask != 0 && stencilMask != 0xff) || Gd.IsQualcommProprietary)
+--- a/RenderPassHolder.cs
++++ b/RenderPassHolder.cs
+@@ -35,11 +35,12 @@
+
+         private readonly TextureView[] _textures;
+         private readonly Auto<DisposableRenderPass> _renderPass;
++        private Auto<DisposableRenderPass> _clearPass;
+         private readonly HashTableSlim<FramebufferCacheKey, Auto<DisposableFramebuffer>> _framebuffers;
+         private readonly RenderPassCacheKey _key;
+         private readonly List<ForcedFence> _forcedFences;
+
+-        public unsafe RenderPassHolder(VulkanRenderer gd, Device device, RenderPassCacheKey key, FramebufferParams fb)
++        private static unsafe Auto<DisposableRenderPass> CreatePass(VulkanRenderer gd, Device device, FramebufferParams fb, AttachmentLoadOp load)
+         {
+             // Create render pass using framebuffer params.
+
+@@ -66,9 +67,9 @@
+                         0,
+                         fb.AttachmentFormats[i],
+                         TextureStorage.ConvertToSampleCountFlags(gd.Capabilities.SupportedSampleCounts, fb.AttachmentSamples[i]),
+-                        AttachmentLoadOp.Load,
++                        load,
+                         AttachmentStoreOp.Store,
+-                        AttachmentLoadOp.Load,
++                        load,
+                         AttachmentStoreOp.Store,
+                         ImageLayout.General,
+                         ImageLayout.General);
+@@ -127,9 +128,19 @@
+
+                 gd.Api.CreateRenderPass(device, in renderPassCreateInfo, null, out var renderPass).ThrowOnError();
+
+-                _renderPass = new Auto<DisposableRenderPass>(new DisposableRenderPass(gd.Api, device, renderPass));
+-            }
+-
++                return new Auto<DisposableRenderPass>(new DisposableRenderPass(gd.Api, device, renderPass));
++            }
++
++        }
++
++        // Load/store ops do not affect pass compatibility. A single color or
++        // depth/stencil target can keep its framebuffer and pipeline objects.
++        public Auto<DisposableRenderPass> FullClearPass(VulkanRenderer gd, Device device, FramebufferParams fb)
++            => _clearPass ??= CreatePass(gd, device, fb, AttachmentLoadOp.Clear);
++
++        public RenderPassHolder(VulkanRenderer gd, Device device, RenderPassCacheKey key, FramebufferParams fb)
++        {
++            _renderPass = CreatePass(gd, device, fb, AttachmentLoadOp.Load);
+             _framebuffers = new HashTableSlim<FramebufferCacheKey, Auto<DisposableFramebuffer>>();
+
+             // Register this render pass with all render target views.
+@@ -219,6 +230,7 @@
+
+             // Dispose render pass.
+
++            _clearPass?.Dispose();
+             _renderPass.Dispose();
+         }
+     }
+--- a/PipelineState.cs
++++ b/PipelineState.cs
+@@ -367,7 +367,9 @@
+                     pipelineCreateInfo.Stage.PSpecializationInfo = info;
+                 }
+
++                long start = gd.HnrCache == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
+                 gd.Api.CreateComputePipelines(device, cache, 1, &pipelineCreateInfo, null, &pipelineHandle).ThrowOnError();
++                gd.HnrCache?.PipelineCreated(start);
+             }
+
+             pipeline = new Auto<DisposablePipeline>(new DisposablePipeline(gd.Api, device, pipelineHandle));
+@@ -635,7 +637,9 @@
+                     RenderPass = renderPass,
+                 };
+
++                long start = gd.HnrCache == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
+                 Result result = gd.Api.CreateGraphicsPipelines(device, cache, 1, &pipelineCreateInfo, null, &pipelineHandle);
++                if (result == Result.Success) gd.HnrCache?.PipelineCreated(start);
+
+                 if (throwOnError)
+                 {

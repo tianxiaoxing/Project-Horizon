@@ -1,0 +1,50 @@
+--- a/Signal/NativeSignalHandlerGenerator.cs
++++ b/Signal/NativeSignalHandlerGenerator.cs
+@@ -111,7 +111,7 @@
+                     return context.BitwiseAnd(err, Const(2ul));
+                 }
+             }
+-            else if (OperatingSystem.IsLinux())
++            else if (OperatingSystem.IsAndroid() || OperatingSystem.IsLinux())
+             {
+                 if (RuntimeInformation.ProcessArchitecture == Architecture.Arm64)
+                 {
+@@ -119,6 +119,9 @@
+
+                     Operand loopLabel = Label();
+                     Operand successLabel = Label();
++                    Operand finishLabel = Label();
++                    Operand write = context.AllocateLocal(OperandType.I64);
++                    context.Copy(write, Const(0ul));
+
+                     const ulong AuxOffset = 464; // uc_mcontext.__reserved
+                     const uint EsrMagic = 0x45535201;
+@@ -126,12 +129,17 @@
+                     context.Copy(auxPtr, context.Add(ucontextPtr, Const(AuxOffset)));
+
+                     context.MarkLabel(loopLabel);
++
++                    // A non-memory signal can lack an ESR record. Stop at the terminator
++                    // or end of the 4 KiB __reserved area instead of looping forever.
++                    context.BranchIf(finishLabel, auxPtr, context.Add(ucontextPtr, Const(AuxOffset + 4080)), Comparison.GreaterUI);
+
+                     // _aarch64_ctx::magic
+                     Operand magic = context.Load(OperandType.I32, auxPtr);
+                     // _aarch64_ctx::size
+                     Operand size = context.Load(OperandType.I32, context.Add(auxPtr, Const(4ul)));
+
++                    context.BranchIf(finishLabel, size, Const(16u), Comparison.LessUI);
+                     context.BranchIf(successLabel, magic, Const(EsrMagic), Comparison.Equal);
+
+                     context.Copy(auxPtr, context.Add(auxPtr, context.ZeroExtend32(OperandType.I64, size)));
+@@ -142,7 +150,9 @@
+
+                     // esr_context::esr
+                     Operand esr = context.Load(OperandType.I64, context.Add(auxPtr, Const(8ul)));
+-                    return context.BitwiseAnd(esr, Const(0x40ul));
++                    context.Copy(write, context.BitwiseAnd(esr, Const(0x40ul)));
++                    context.MarkLabel(finishLabel);
++                    return write;
+                 }
+                 else if (RuntimeInformation.ProcessArchitecture == Architecture.X64)
+                 {

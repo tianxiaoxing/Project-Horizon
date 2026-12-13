@@ -1,0 +1,217 @@
+--- a/Signal/UnixSignalHandlerRegistration.cs
++++ b/Signal/UnixSignalHandlerRegistration.cs
+@@ -7,18 +7,13 @@
+     [SuppressMessage("Interoperability", "CA1416:Validate platform compatibility")]
+     static partial class UnixSignalHandlerRegistration
+     {
+-        [StructLayout(LayoutKind.Sequential, Pack = 1)]
+-        public unsafe struct SigSet
+-        {
+-            fixed long sa_mask[16];
+-        }
+-
+-        [StructLayout(LayoutKind.Sequential, Pack = 1)]
++        // The Android LP64 bionic sigaction layout differs from glibc.
++        [StructLayout(LayoutKind.Sequential)]
+         public struct SigAction
+         {
++            public int sa_flags;
+             public IntPtr sa_handler;
+-            public SigSet sa_mask;
+-            public int sa_flags;
++            public ulong sa_mask;
+             public IntPtr sa_restorer;
+         }
+
+@@ -33,7 +28,7 @@
+         private static partial int sigaction(int signum, IntPtr sigAction, out SigAction oldAction);
+
+         [LibraryImport("libc", SetLastError = true)]
+-        private static partial int sigemptyset(ref SigSet set);
++        private static partial int sigemptyset(ref ulong set);
+
+         public static SigAction GetSegfaultExceptionHandler()
+         {
+--- a/Signal/NativeSignalHandler.cs
++++ b/Signal/NativeSignalHandler.cs
+@@ -89,7 +89,7 @@
+
+                 ref SignalHandlerConfig config = ref GetConfigRef();
+
+-                if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
++                if (OperatingSystem.IsAndroid())
+                 {
+                     _signalHandlerPtr = MapCode(NativeSignalHandlerGenerator.GenerateUnixSignalHandler(_handlerConfig, rangeStructSize));
+
+@@ -98,10 +98,14 @@
+                         _signalHandlerPtr = customSignalHandlerFactory(UnixSignalHandlerRegistration.GetSegfaultExceptionHandler().sa_handler, _signalHandlerPtr);
+                     }
+
+-                    var old = UnixSignalHandlerRegistration.RegisterExceptionHandler(_signalHandlerPtr);
+-
++                    var old = UnixSignalHandlerRegistration.GetSegfaultExceptionHandler();
++                    if ((nuint)old.sa_handler <= 1)
++                    {
++                        throw new InvalidOperationException("Missing runtime signal handler");
++                    }
+                     config.UnixOldSigaction = (nuint)(ulong)old.sa_handler;
+                     config.UnixOldSigaction3Arg = old.sa_flags & 4;
++                    UnixSignalHandlerRegistration.RegisterExceptionHandler(_signalHandlerPtr);
+                 }
+                 else
+                 {
+--- a/AddressTable.cs
++++ b/AddressTable.cs
+@@ -157,7 +157,7 @@
+             {
+                 // If the address table is sparse, allocate a fill block
+
+-                _sparseFill = new MemoryBlock(268435456ul, MemoryAllocationFlags.Mirrorable); //low Power TC uses size: 65536ul
++                _sparseFill = new MemoryBlock(1UL << 20, MemoryAllocationFlags.Mirrorable);
+
+                 ulong bottomLevelSize = (1ul << levels.Last().Length) * (ulong)sizeof(TEntry);
+
+@@ -183,7 +183,17 @@
+             // Assume software memory means that we don't want to use any signal handlers.
+             bool sparse = type != MemoryManagerType.SoftwareMmu && type != MemoryManagerType.SoftwarePageTable;
+
+-            return new AddressTable<TEntry>(AddressTablePresets.GetArmPreset(for64Bits, sparse), sparse);
++            // Keep the two-level inline lookup without a 512 GiB leaf reservation.
++            // 15 + 22 bits and 4-byte instruction alignment still cover A64's 39 bits.
++            if (sparse)
++            {
++                AddressTableLevel[] levels = for64Bits
++                    ? [new(24, 15), new(2, 22)]
++                    : [new(23, 9), new(1, 22)];
++                return new AddressTable<TEntry>(levels, true);
++            }
++
++            return new AddressTable<TEntry>(AddressTablePresets.GetArmPreset(for64Bits, false), false);
+         }
+
+         /// <summary>
+--- a/TickSource.cs
++++ b/TickSource.cs
+@@ -5,9 +5,9 @@
+ {
+     public class TickSource : ITickSource
+     {
+-        private static Stopwatch _tickCounter;
++        private readonly Stopwatch _tickCounter;
+
+-        private static double _hostTickFreq;
++        private readonly double _hostTickFreq;
+
+         /// <inheritdoc/>
+         public ulong Frequency { get; }
+@@ -19,16 +19,19 @@
+         public long TickScalar { get; set; }
+
+
+-        private static long _acumElapsedTicks;
++        private long _acumElapsedTicks;
+
+
+-        private static long _lastElapsedTicks;
++        private long _lastElapsedTicks;
+
+
+         private long ElapsedTicks
+         {
+             get
+             {
++                // HNR runs in real time. Don't race a shared accumulator on
++                // every system-tick read from the guest CPU threads.
++                if (TickScalar == ITickSource.RealityTickScalar) return _tickCounter.ElapsedTicks;
+                 long elapsedTicks = _tickCounter.ElapsedTicks;
+
+                 _acumElapsedTicks += (elapsedTicks - _lastElapsedTicks) * TickScalar / 100;
+--- a/LightningJit/LightningJitEngine.cs
++++ b/LightningJit/LightningJitEngine.cs
+@@ -4,6 +4,14 @@
+ {
+     public class LightningJitEngine : ICpuEngine
+     {
++        internal static long HnrTranslated, HnrCompileTicks, HnrMapTicks;
++
++        public static string HnrStats()
++        {
++            double ms = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
++            return $"JIT {HnrTranslated} · 编译/映射累计 {HnrCompileTicks * ms:F0}/{HnrMapTicks * ms:F0} ms";
++        }
++
+         private readonly ITickSource _tickSource;
+
+         public LightningJitEngine(ITickSource tickSource)
+--- a/LightningJit/Translator.cs
++++ b/LightningJit/Translator.cs
+@@ -120,8 +120,13 @@
+
+         private TranslatedFunction Translate(ulong address, ExecutionMode mode)
+         {
++            long begin = System.Diagnostics.Stopwatch.GetTimestamp();
+             CompiledFunction func = Compile(address, mode);
++            long compiled = System.Diagnostics.Stopwatch.GetTimestamp();
+             IntPtr funcPointer = JitCache.Map(func.Code);
++            Interlocked.Add(ref LightningJitEngine.HnrMapTicks, System.Diagnostics.Stopwatch.GetTimestamp()-compiled);
++            Interlocked.Add(ref LightningJitEngine.HnrCompileTicks, compiled-begin);
++            Interlocked.Increment(ref LightningJitEngine.HnrTranslated);
+
+             return new TranslatedFunction(funcPointer, (ulong)func.GuestCodeLength);
+         }
+--- a/LightningJit/Arm64/Target/Arm64/Decoder.cs
++++ b/LightningJit/Arm64/Target/Arm64/Decoder.cs
+@@ -8,6 +8,24 @@
+ {
+     static class Decoder
+     {
++        // Compilation and branch fixups finish synchronously. Keep a bounded
++        // set of scratch lists per CPU thread, never translated code or addresses.
++        [System.ThreadStatic] private static Stack<List<InstInfo>> _scratch;
++
++        internal static void Recycle(MultiBlock function)
++        {
++            var lists = _scratch ??= new Stack<List<InstInfo>>();
++            foreach (Block block in function.Blocks)
++            {
++                if (lists.Count >= 32) break;
++                if (block.Instructions.Capacity <= 128)
++                {
++                    block.Instructions.Clear();
++                    lists.Push(block.Instructions);
++                }
++            }
++        }
++
+         private const int MaxInstructionsPerFunction = 10000;
+
+         private const uint NzcvFlags = 0xfu << 28;
+@@ -238,7 +256,7 @@
+         {
+             ulong startAddress = address;
+
+-            List<InstInfo> insts = [];
++            List<InstInfo> insts = _scratch is { Count: > 0 } ? _scratch.Pop() : new(8);
+
+             uint gprUseMask = useMask.GprMask;
+             uint fpSimdUseMask = useMask.FpSimdMask;
+--- a/LightningJit/Arm64/Target/Arm64/Compiler.cs
++++ b/LightningJit/Arm64/Target/Arm64/Compiler.cs
+@@ -316,6 +316,8 @@
+             uint pStateUseMask = multiBlock.GlobalUseMask.PStateMask;
+
+             CodeWriter writer = new();
++            int guestWords = (int)((multiBlock.Blocks[^1].EndAddress - address) >> 2);
++            writer.GetList().EnsureCapacity(Math.Min(8192, 32 + guestWords * 2));
+             RegisterAllocator regAlloc = new(memoryManager.Type, gprUseMask, fpSimdUseMask, pStateUseMask, multiBlock.HasHostCall);
+             RegisterSaveRestore rsr = new(
+                 regAlloc.AllGprMask & AbiConstants.GprCalleeSavedRegsMask,
+@@ -478,7 +480,8 @@
+
+             tailMerger.WriteReturn(writer, context.WriteEpilogueWithoutContext);
+
++            Decoder.Recycle(multiBlock);
+             return new(writer.AsByteSpan(), (int)(pc - address));
+         }
+
+         private static int CalculateStackSizeForCallSpill(uint gprUseMask, uint fpSimdUseMask, uint pStateUseMask)

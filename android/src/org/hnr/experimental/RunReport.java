@@ -34,7 +34,8 @@ final class RunReport {
 
     static void event(Context c,String message) {
         Context app=c.getApplicationContext();
-        IO.execute(()->write(app,message,false));
+        long at=System.currentTimeMillis();
+        IO.execute(()->write(app,message,false,at));
     }
 
     static void boot(Activity activity,boolean cold) {
@@ -50,7 +51,9 @@ final class RunReport {
             write(app,"桌面启动 · "+device+" · "+TimeZone.getDefault().getID()+"\n"+resources(app)+"\n"+configuration(app),cold);
             try {
                 System.loadLibrary("hnr_runtime");
-                write(app,RetailContent.driverSummary(),false);
+                String driver=RetailContent.driverSummary();
+                PhoneRuntime.defaultSmooth=driver.contains("Adreno (TM) 750 ·");
+                write(app,driver,false);
                 if(cold) write(app,"HNR 分块画面自检 · 1280×720 × 2 · "+RetailContent.surfaceProbe(),false);
             } catch(LinkageError | RuntimeException e) {
                 write(app,"图形检测失败 · "+e.getClass().getSimpleName(),false);
@@ -78,6 +81,10 @@ final class RunReport {
 
     static void launch(Context c,String kind,boolean update) {
         event(c,BEGIN+" · "+kind+(update?" + 更新包":"")+" · "+resources(c));
+    }
+
+    static void cancelled(Context c) {
+        event(c,END+" · 已取消载入");
     }
 
     static void returned(Context c,boolean normal,boolean frame,boolean interrupted,long start) {
@@ -122,7 +129,11 @@ final class RunReport {
     }
 
     private static void write(Context c,String event,boolean cold) {
-        try { update(c,event,cold,true); }
+        write(c,event,cold,System.currentTimeMillis());
+    }
+
+    private static void write(Context c,String event,boolean cold,long at) {
+        try { update(c,event,cold,true,at); }
         catch(IOException | RuntimeException e) { Log.w(TAG,"Report write failed: "+e.getClass().getSimpleName()); }
     }
 
@@ -130,8 +141,38 @@ final class RunReport {
         String text,location;
     }
 
+    // Preserve the device, boot stages and first visible frame across a
+    // long play session. Cut only complete lines from the middle of the log.
+    static String compact(String log) {
+        if(log.length()<=24000) return log;
+        int boot=log.lastIndexOf("  桌面启动 · HNR ");
+        int start=log.lastIndexOf(BEGIN);
+        int tail=log.indexOf('\n',log.length()-16000)+1;
+        if(tail<=0) return log;
+        int from=log.lastIndexOf('\n',Math.max(start,boot))+1;
+        if(boot>=tail || (boot<0 && from>=tail)) return log.substring(log.indexOf('\n',log.length()-20000)+1);
+        String header="";
+        if(boot>=0 && boot<start) {
+            int at=log.lastIndexOf('\n',boot)+1;
+            int end=at;
+            for(int i=0;i<4 && end<from;i++) end=log.indexOf('\n',end)+1;
+            header=log.substring(at,Math.min(from,end));
+        }
+        if(from>=tail) return header+log.substring(from);
+        int first=log.indexOf("首个非纯色画面已提交",from);
+        int cut=log.lastIndexOf('\n',Math.min(tail-1,from+3200))+1;
+        String intro=log.substring(from,cut);
+        if(first>=cut && first<tail)
+            intro+=log.substring(log.lastIndexOf('\n',first)+1,log.indexOf('\n',first)+1);
+        return header+intro+"… 已省略中间记录 …\n"+log.substring(tail);
+    }
+
+    private static Snapshot update(Context c,String event,boolean cold,boolean publish) throws IOException {
+        return update(c,event,cold,publish,System.currentTimeMillis());
+    }
+
     // File locking orders writes between the two application processes.
-    private static synchronized Snapshot update(Context c,String event,boolean cold,boolean publish) throws IOException {
+    private static synchronized Snapshot update(Context c,String event,boolean cold,boolean publish,long at) throws IOException {
         File dir=c.getFilesDir();
         android.util.AtomicFile log=new android.util.AtomicFile(new File(dir,NAME));
         Snapshot result=new Snapshot();
@@ -146,9 +187,9 @@ final class RunReport {
             if(event!=null) {
                 if(cold && old.lastIndexOf(BEGIN)>old.lastIndexOf(END))
                     event+="\n"+END+" · 上次会话中断，未记录正常退出";
-                String time=new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z",Locale.ROOT).format(new Date());
+                String time=new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z",Locale.ROOT).format(new Date(at));
                 old+=time+"  "+event+"\n";
-                if(old.length()>24000) old=old.substring(old.indexOf('\n',old.length()-20000)+1);
+                old=compact(old);
                 FileOutputStream out=log.startWrite();
                 try { out.write(old.getBytes(StandardCharsets.UTF_8)); log.finishWrite(out); }
                 catch(IOException | RuntimeException e) { log.failWrite(out); throw e; }

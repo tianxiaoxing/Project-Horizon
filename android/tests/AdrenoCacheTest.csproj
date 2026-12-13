@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(DOTNET_ROOT)/shared/Microsoft.NETCore.App/$(HnrRuntime)/System*.dll;$(DOTNET_ROOT)/shared/Microsoft.NETCore.App/$(HnrRuntime)/Microsoft*.dll;$(DOTNET_ROOT)/shared/Microsoft.NETCore.App/$(HnrRuntime)/netstandard.dll;$(DOTNET_ROOT)/shared/Microsoft.NETCore.App/$(HnrRuntime)/mscorlib.dll" Private="false" />
+    <Reference Include="../kenlibs/Silk.NET*.dll" />
+  </ItemGroup>
+</Project>

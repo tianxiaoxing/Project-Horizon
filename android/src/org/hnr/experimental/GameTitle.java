@@ -10,6 +10,8 @@ final class GameTitle {
     static final String PONG="d3a4ca0db6aeb05b364c64738944b141d0c18bbd0b13d3ff456b6b9507135d40";
     final String id, title, format;
     android.graphics.Bitmap cover;
+    String embeddedTitle;
+    String displayName() { return embeddedTitle==null?title:embeddedTitle; }
     final android.net.Uri source;
     GameTitle(String id,String title,String format,android.net.Uri source) {
         this.source=source;

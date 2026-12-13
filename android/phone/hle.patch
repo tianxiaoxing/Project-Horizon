@@ -1,0 +1,585 @@
+--- a/HOS/Services/Hid/IHidServer.cs
++++ b/HOS/Services/Hid/IHidServer.cs
+@@ -1141,7 +1141,7 @@
+             NpadStyleIndex deviceType = (NpadStyleIndex)deviceHandle.DeviceType;
+             NpadIdType npadIdType = (NpadIdType)deviceHandle.PlayerId;
+
+-            if (deviceType is < NpadStyleIndex.System or >= NpadStyleIndex.FullKey)
++            if (deviceType is >= NpadStyleIndex.FullKey and <= NpadStyleIndex.System)
+             {
+                 if (!HidUtils.IsValidNpadIdType(npadIdType))
+                 {
+@@ -1196,10 +1196,15 @@
+             return ResultCode.InvalidNpadDeviceType;
+         }
+
++        // Vibration handles carry an NpadId, not a shared memory slot.
++        private static PlayerIndex VibrationPlayer(byte id) =>
++            id == (byte)NpadIdType.Handheld ? PlayerIndex.Handheld : (PlayerIndex)id;
++
+         [CommandCmif(201)]
+         // SendVibrationValue(nn::hid::VibrationDeviceHandle, nn::hid::VibrationValue, nn::applet::AppletResourceUserId)
+         public ResultCode SendVibrationValue(ServiceCtx context)
+         {
++            if (!_vibrationPermitted) return ResultCode.Success;
+             VibrationDeviceHandle deviceHandle = new()
+             {
+                 DeviceType = context.RequestData.ReadByte(),
+@@ -1225,7 +1230,7 @@
+                 [deviceHandle.Position] = vibrationValue,
+             };
+
+-            context.Device.Hid.Npads.UpdateRumbleQueue((PlayerIndex)deviceHandle.PlayerId, dualVibrationValues);
++            context.Device.Hid.Npads.UpdateRumbleQueue(VibrationPlayer(deviceHandle.PlayerId), dualVibrationValues);
+
+             return ResultCode.Success;
+         }
+@@ -1246,7 +1251,7 @@
+             long appletResourceUserId = context.RequestData.ReadInt64();
+ #pragma warning restore IDE0059
+
+-            VibrationValue vibrationValue = context.Device.Hid.Npads.GetLastVibrationValue((PlayerIndex)deviceHandle.PlayerId, deviceHandle.Position);
++            VibrationValue vibrationValue = context.Device.Hid.Npads.GetLastVibrationValue(VibrationPlayer(deviceHandle.PlayerId), deviceHandle.Position);
+
+             context.ResponseData.Write(vibrationValue.AmplitudeLow);
+             context.ResponseData.Write(vibrationValue.FrequencyLow);
+@@ -1289,6 +1294,7 @@
+         // SendVibrationValues(nn::applet::AppletResourceUserId, buffer<array<nn::hid::VibrationDeviceHandle>, type: 9>, buffer<array<nn::hid::VibrationValue>, type: 9>)
+         public ResultCode SendVibrationValues(ServiceCtx context)
+         {
++            if (!_vibrationPermitted) return ResultCode.Success;
+ #pragma warning disable IDE0059 // Remove unnecessary value assignment
+             long appletResourceUserId = context.RequestData.ReadInt64();
+ #pragma warning restore IDE0059
+@@ -1307,11 +1313,11 @@
+             if (!deviceHandles.IsEmpty && vibrationValues.Length == deviceHandles.Length)
+             {
+                 Dictionary<byte, VibrationValue> dualVibrationValues = new();
+-                PlayerIndex currentIndex = (PlayerIndex)deviceHandles[0].PlayerId;
++                PlayerIndex currentIndex = VibrationPlayer(deviceHandles[0].PlayerId);
+
+                 for (int deviceCounter = 0; deviceCounter < deviceHandles.Length; deviceCounter++)
+                 {
+-                    PlayerIndex index = (PlayerIndex)deviceHandles[deviceCounter].PlayerId;
++                    PlayerIndex index = VibrationPlayer(deviceHandles[deviceCounter].PlayerId);
+                     byte position = deviceHandles[deviceCounter].Position;
+
+                     if (index != currentIndex || dualVibrationValues.Count == 2)
+--- a/HOS/Services/Am/AppletOE/ApplicationProxyService/ApplicationProxy/IApplicationFunctions.cs
++++ b/HOS/Services/Am/AppletOE/ApplicationProxyService/ApplicationProxy/IApplicationFunctions.cs
+@@ -540,6 +540,15 @@
+
+             Logger.Stub?.PrintStub(LogClass.ServiceAm, new { kind, value });
+
++            if (kind != ProgramSpecifyKind.ExecuteProgram && kind != ProgramSpecifyKind.RestartProgram)
++            {
++                return ResultCode.NotAvailable;
++            }
++            if (kind == ProgramSpecifyKind.ExecuteProgram && value > 0xF)
++            {
++                return ResultCode.InvalidParameters;
++            }
++
+             context.Device.UIHandler.ExecuteProgram(context.Device, kind, value);
+
+             return ResultCode.Success;
+--- a/HOS/Services/Hid/HidDevices/NpadDevices.cs
++++ b/HOS/Services/Hid/HidDevices/NpadDevices.cs
+@@ -98,16 +98,15 @@
+
+             for (int i = 0; i < MaxControllers; ++i)
+             {
+-                ControllerType npad = _configuredTypes[i];
++                // Validate the style actually advertised after remapping.
++                ControllerType npad = (ControllerType)nPadsSpan[i].InternalState.StyleSet;
+
+                 if (npad == ControllerType.Handheld && _device.System.State.DockedMode)
+                 {
+                     continue;
+                 }
+
+-                ControllerType currentType = (ControllerType)nPadsSpan[i].InternalState.StyleSet;
+-
+-                if (currentType != ControllerType.None && (npad & acceptedTypes) != 0 && _supportedPlayers[i])
++                if (npad != ControllerType.None && (npad & acceptedTypes) != 0 && _supportedPlayers[i])
+                 {
+                     configuredCount++;
+                     if (primaryIndex == PlayerIndex.Unknown)
+@@ -152,7 +151,13 @@
+
+         public void Update(IList<GamepadInput> states)
+         {
+-            Remap();
++            // HNR exposes one controller. Switch to the handheld slot if the
++            // title has not enabled a full controller or paired Joy-Cons on P1.
++            bool handheld = _configuredTypes[0] == ControllerType.ProController &&
++                !_device.System.State.DockedMode && _supportedPlayers[(int)PlayerIndex.Handheld] &&
++                (SupportedStyleSets & ControllerType.Handheld) != 0 &&
++                (!_supportedPlayers[0] || (SupportedStyleSets & (ControllerType.ProController | ControllerType.JoyconPair)) == 0);
++            Remap(handheld);
+
+             Span<bool> updated = stackalloc bool[10];
+
+@@ -160,6 +165,7 @@
+             for (int i = 0; i < states.Count; ++i)
+             {
+                 GamepadInput state = states[i];
++                if (handheld && state.PlayerId == PlayerIndex.Player1) state.PlayerId = PlayerIndex.Handheld;
+
+                 updated[(int)state.PlayerId] = true;
+
+@@ -175,12 +181,17 @@
+             }
+         }
+
+-        private void Remap()
++        private void Remap(bool handheld)
+         {
+             // Remap/Init if necessary
+             for (int i = 0; i < MaxControllers; ++i)
+             {
+                 ControllerType config = _configuredTypes[i];
++                if (handheld)
++                {
++                    if (i == 0) config = ControllerType.None;
++                    if (i == (int)PlayerIndex.Handheld) config = ControllerType.Handheld;
++                }
+
+                 // Remove Handheld config when Docked
+                 if (config == ControllerType.Handheld && _device.System.State.DockedMode)
+@@ -308,7 +319,7 @@
+             }
+
+             _styleSetUpdateEvents[(int)player].ReadableEvent.Signal();
+-            _activeCount++;
++            if (oldType == ControllerType.None) _activeCount++;
+
+             Logger.Info?.Print(LogClass.Hid, $"Connected Controller {type} to {player}");
+         }
+@@ -604,12 +615,12 @@
+             {
+                 if (!dualVibrationValues.TryGetValue(0, out VibrationValue leftVibrationValue))
+                 {
+-                    leftVibrationValue = _neutralVibrationValue;
++                    leftVibrationValue = GetLastVibrationValue(index, 0);
+                 }
+
+                 if (!dualVibrationValues.TryGetValue(1, out VibrationValue rightVibrationValue))
+                 {
+-                    rightVibrationValue = _neutralVibrationValue;
++                    rightVibrationValue = GetLastVibrationValue(index, 1);
+                 }
+
+                 if (!LastVibrationValues.TryGetValue(index, out (VibrationValue, VibrationValue) dualVibrationValue) || !leftVibrationValue.Equals(dualVibrationValue.Item1) || !rightVibrationValue.Equals(dualVibrationValue.Item2))
+--- a/HOS/Applets/SoftwareKeyboard/SoftwareKeyboardUIArgs.cs
++++ b/HOS/Applets/SoftwareKeyboard/SoftwareKeyboardUIArgs.cs
+@@ -12,5 +12,9 @@
+         public string SubmitText;
+         public int StringLengthMin;
+         public int StringLengthMax;
++        public global::System.Threading.CancellationToken Cancellation;
++        public bool Password;
++        public bool Multiline;
++        public uint InvalidCharacters;
+     }
+ }
+--- a/HOS/Applets/SoftwareKeyboard/SoftwareKeyboardApplet.cs
++++ b/HOS/Applets/SoftwareKeyboard/SoftwareKeyboardApplet.cs
+@@ -54,6 +54,7 @@
+
+         private string _textValue = "";
+         private int _cursorBegin = 0;
++        private CancellationTokenSource _mobileEditor;
+         private Encoding _encoding = Encoding.Unicode;
+         private KeyboardResult _lastResult = KeyboardResult.NotSet;
+
+@@ -97,7 +98,7 @@
+                     {
+                         Logger.Error?.Print(LogClass.ServiceAm, "GUI Handler is not set, software keyboard applet will not work properly");
+                     }
+-                    else
++                    else if (!OperatingSystem.IsAndroid())
+                     {
+                         // Create a text handler that converts keyboard strokes to strings.
+                         _dynamicTextInputHandler = _device.UIHandler.CreateDynamicTextInputHandler();
+@@ -206,6 +207,9 @@
+                 var args = new SoftwareKeyboardUIArgs
+                 {
+                     KeyboardMode = _keyboardForegroundConfig.Mode,
++                    Password = _keyboardForegroundConfig.PasswordMode == PasswordMode.Enabled,
++                    Multiline = _keyboardForegroundConfig.UseNewLine,
++                    InvalidCharacters = (uint)_keyboardForegroundConfig.InvalidCharFlag,
+                     HeaderText = StripUnicodeControlCodes(_keyboardForegroundConfig.HeaderText),
+                     SubtitleText = StripUnicodeControlCodes(_keyboardForegroundConfig.SubtitleText),
+                     GuideText = StripUnicodeControlCodes(_keyboardForegroundConfig.GuideText),
+@@ -220,24 +224,15 @@
+                 _textValue ??= initialText ?? DefaultInputText;
+             }
+
+-            // If the game requests a string with a minimum length less
+-            // than our default text, repeat our default text until we meet
+-            // the minimum length requirement.
+-            // This should always be done before the text truncation step.
+-            while (_textValue.Length < _keyboardForegroundConfig.StringLengthMin)
+-            {
+-                _textValue = String.Join(" ", _textValue, _textValue);
+-            }
+-
+-            // If our default text is longer than the allowed length,
+-            // we truncate it.
+-            if (_textValue.Length > _keyboardForegroundConfig.StringLengthMax)
+-            {
+-                _textValue = _textValue[.._keyboardForegroundConfig.StringLengthMax];
++            // Android enforces the bounds before confirmation. Cancellation
++            // must not synthesize content or ask the game to validate it.
++            if (_lastResult == KeyboardResult.Cancel)
++            {
++                _textValue = string.Empty;
+             }
+
+             // Does the application want to validate the text itself?
+-            if (_keyboardForegroundConfig.CheckText)
++            if (_keyboardForegroundConfig.CheckText && _lastResult == KeyboardResult.Accept)
+             {
+                 // The application needs to validate the response, so we
+                 // submit it to the interactive output buffer, and poll it
+@@ -445,12 +440,12 @@
+
+                     if ((newCalc.Flags & KeyboardCalcFlags.SetUtf8Mode) != 0)
+                     {
+-                        _encoding = newCalc.UseUtf8 ? Encoding.UTF8 : Encoding.Default;
++                        _encoding = newCalc.UseUtf8 ? Encoding.UTF8 : Encoding.Unicode;
+
+                         Logger.Debug?.Print(LogClass.ServiceAm, $"Encoding set to {_encoding}");
+                     }
+
+-                    if (updateText)
++                    if (updateText && !OperatingSystem.IsAndroid())
+                     {
+                         _dynamicTextInputHandler.SetText(_textValue, _cursorBegin);
+                         _keyboardRenderer.UpdateTextState(_textValue, _cursorBegin, _cursorBegin, null, null);
+@@ -458,7 +453,14 @@
+
+                     if ((newCalc.Flags & KeyboardCalcFlags.MustShow) != 0)
+                     {
+-                        ActivateFrontend();
++                        if (OperatingSystem.IsAndroid())
++                        {
++                            if (_mobileEditor == null) OpenMobileEditor(newCalc.Appear);
++                        }
++                        else
++                        {
++                            ActivateFrontend();
++                        }
+
+                         _backgroundState = InlineKeyboardState.Shown;
+
+@@ -469,6 +471,8 @@
+                     _interactiveSession.Push(InlineResponses.Default(_backgroundState));
+                     break;
+                 case InlineKeyboardRequest.Finalize:
++                    _mobileEditor?.Cancel();
++                    _mobileEditor = null;
+                     // Destroy the frontend.
+                     DestroyFrontend();
+                     // The calling application wants to close the keyboard applet and will wait for a state change.
+@@ -483,6 +487,37 @@
+             }
+         }
+
++        // Opening the platform editor must not block Calc or Finalize.
++        // The applet still owns the guest response ordering and encoding.
++        private void OpenMobileEditor(SoftwareKeyboardAppearEx appearance)
++        {
++            var source = _mobileEditor = new CancellationTokenSource();
++            SoftwareKeyboardUIArgs args = new()
++            {
++                Cancellation = source.Token,
++                KeyboardMode = appearance.KeyboardMode,
++                SubmitText = appearance.OkText,
++                StringLengthMin = appearance.TextMinLength,
++                StringLengthMax = appearance.TextMaxLength > 0 ? Math.Min(appearance.TextMaxLength, MaxUiTextSize) : MaxUiTextSize,
++                InitialText = _textValue,
++                Multiline = appearance.UseNewLine,
++                InvalidCharacters = (uint)appearance.InvalidChars,
++            };
++            ThreadPool.QueueUserWorkItem(_ =>
++            {
++                bool accept = _device.UIHandler.DisplayInputDialog(args, out string reply);
++                lock (_lock)
++                {
++                    source.Dispose();
++                    if (_mobileEditor != source) return;
++                    _mobileEditor = null;
++                    if (!IsKeyboardActive()) return;
++                    if (accept) PushUpdatedState(reply, _cursorBegin = reply.Length, KeyboardResult.NotSet);
++                    PushUpdatedState(_textValue, _cursorBegin, accept ? KeyboardResult.Accept : KeyboardResult.Cancel);
++                }
++            });
++        }
++
+         private void ActivateFrontend()
+         {
+             Logger.Debug?.Print(LogClass.ServiceAm, "Activating software keyboard frontend");
+@@ -662,7 +697,7 @@
+             else
+             {
+                 // Disable the frontend.
+-                DeactivateFrontend();
++                if (!OperatingSystem.IsAndroid()) DeactivateFrontend();
+
+                 // The 'Complete' state indicates the Calc request has been fulfilled by the applet.
+                 _backgroundState = InlineKeyboardState.Disappearing;
+--- a/HOS/Services/Hid/Types/SharedMemory/Common/AtomicStorage.cs
++++ b/HOS/Services/Hid/Types/SharedMemory/Common/AtomicStorage.cs
+@@ -16,11 +16,10 @@
+         {
+             ulong samplingNumber = ISampledDataStruct.GetSamplingNumber(ref obj);
+
++            // Keep readers out of this slot while the payload changes.
++            Interlocked.Exchange(ref SamplingNumber, samplingNumber | 1UL);
++            Object = obj;
+             Interlocked.Exchange(ref SamplingNumber, samplingNumber);
+-
+-            Thread.MemoryBarrier();
+-
+-            Object = obj;
+         }
+     }
+ }
+--- a/HOS/Services/Hid/Types/SharedMemory/Common/ISampledDataStruct.cs
++++ b/HOS/Services/Hid/Types/SharedMemory/Common/ISampledDataStruct.cs
+@@ -50,7 +50,9 @@
+
+             ulong value = BinaryPrimitives.ReadUInt64LittleEndian(byteSpan);
+
+-            return value;
++            // SDK 20 reads bit 0 as the write-in-progress flag. Keep the
++            // sample in the payload unchanged, publish an even sequence number.
++            return value << 1;
+         }
+
+         private static int GetSamplingNumberFieldOffset<T>(ref T sampledDataStruct) where T : unmanaged, ISampledDataStruct
+--- a/HOS/ArmProcessContextFactory.cs
++++ b/HOS/ArmProcessContextFactory.cs
+@@ -69,12 +69,6 @@
+                     mode = MemoryManagerMode.SoftwarePageTable;
+                 }
+
+-                ICpuEngine cpuEngine = isArm64Host &&
+-                                       mode is MemoryManagerMode.HostMapped or MemoryManagerMode.HostMappedUnsafe &&
+-                                       !context.Device.Configuration.EnableGdbStub
+-                    ? new LightningJitEngine(_tickSource)
+-                    : new JitEngine(_tickSource);
+-
+                 AddressSpace addressSpace = null;
+
+                 // We want to use host tracked mode if the host page size is > 4KB.
+@@ -89,6 +83,14 @@
+                     }
+                 }
+
++                ICpuEngine cpuEngine = isArm64Host &&
++                                       mode is MemoryManagerMode.HostMapped or MemoryManagerMode.HostMappedUnsafe &&
++                                       !context.Device.Configuration.EnableGdbStub
++                    ? new LightningJitEngine(_tickSource)
++                    : new JitEngine(_tickSource);
++
++                context.Device.Configuration.LightningActive = cpuEngine is LightningJitEngine;
++                context.Device.Configuration.ActiveCpu = $"{cpuEngine.GetType().Name} · {mode}";
+                 switch (mode)
+                 {
+                     case MemoryManagerMode.SoftwarePageTable:
+--- a/HLEConfiguration.cs
++++ b/HLEConfiguration.cs
+@@ -142,6 +142,13 @@
+         /// Type of the memory manager used on CPU emulation.
+         /// </summary>
+         public MemoryManagerMode MemoryManagerMode { internal get; set; }
++        public string ActiveCpu { get; internal set; }
++        public bool LightningActive { get; internal set; }
++        public string GameUpdatePath { internal get; set; }
++        public bool GameUpdateMatched { get; internal set; }
++        public bool EmbeddedUpdate { get; internal set; }
++        public System.Action ApplicationExit { internal get; set; }
++        public System.Action<ulong, uint?> ReportBreak { internal get; set; }
+
+         /// <summary>
+         /// Control the initial state of the ignore missing services setting.
+--- a/Loaders/Processes/Extensions/NcaExtensions.cs
++++ b/Loaders/Processes/Extensions/NcaExtensions.cs
+@@ -2,6 +2,7 @@
+ using LibHac.Common;
+ using LibHac.Fs;
+ using LibHac.Fs.Fsa;
++using LibHac.FsSystem;
+ using LibHac.Loader;
+ using LibHac.Ncm;
+ using LibHac.Ns;
+@@ -127,10 +128,8 @@
+             return nca.Header.ContentType == NcaContentType.Control;
+         }
+
+-        public static (Nca, Nca) GetUpdateData(this Nca mainNca, VirtualFileSystem fileSystem, IntegrityCheckLevel checkLevel, int programIndex, out string updatePath)
+-        {
+-            updatePath = null;
+-
++        public static (Nca, Nca) GetUpdateData(this Nca mainNca, VirtualFileSystem fileSystem, IntegrityCheckLevel checkLevel, int programIndex, string updatePath)
++        {
+             // Load Update NCAs.
+             Nca updatePatchNca = null;
+             Nca updateControlNca = null;
+@@ -140,12 +139,28 @@
+
+             // Load update information if exists.
+             string titleUpdateMetadataPath = Path.Combine(AppDataManager.GamesDirPath, titleIdBase.ToString("x16"), "updates.json");
+-            if (File.Exists(titleUpdateMetadataPath))
+-            {
+-                updatePath = JsonHelper.DeserializeFromFile(titleUpdateMetadataPath, _applicationSerializerContext.TitleUpdateMetadata).Selected;
+-                if (File.Exists(updatePath))
+-                {
+-                    IFileSystem updatePartitionFileSystem = PartitionFileSystemUtils.OpenApplicationFileSystem(updatePath, fileSystem);
++            if (updatePath != null || File.Exists(titleUpdateMetadataPath))
++            {
++                bool direct = updatePath?.StartsWith("nsp-fd:", System.StringComparison.Ordinal) == true;
++                updatePath ??= JsonHelper.DeserializeFromFile(titleUpdateMetadataPath, _applicationSerializerContext.TitleUpdateMetadata).Selected;
++                if (direct || File.Exists(updatePath))
++                {
++                    IFileSystem updatePartitionFileSystem;
++                    if (direct)
++                    {
++                        // The provider owns the descriptor until the retail process shuts down.
++                        var handle = new Microsoft.Win32.SafeHandles.SafeFileHandle((nint)int.Parse(updatePath.Substring(7)), false);
++                        var stream = new FileStream(handle, FileAccess.Read);
++                        stream.Position = 0;
++                        var package = new PartitionFileSystem();
++                        package.Initialize(stream.AsStorage()).ThrowIfFailure();
++                        fileSystem.ImportTickets(package);
++                        updatePartitionFileSystem = package;
++                    }
++                    else
++                    {
++                        updatePartitionFileSystem = PartitionFileSystemUtils.OpenApplicationFileSystem(updatePath, fileSystem);
++                    }
+
+                     foreach ((ulong applicationTitleId, ContentMetaData content) in updatePartitionFileSystem.GetContentData(ContentMetaType.Patch, fileSystem, checkLevel))
+                     {
+--- a/Loaders/Processes/Extensions/PartitionFileSystemExtensions.cs
++++ b/Loaders/Processes/Extensions/PartitionFileSystemExtensions.cs
+@@ -46,7 +46,16 @@
+                     continue;
+                 }
+
+-                programs.TryAdd(content.ApplicationId, content);
++                if (contentType == ContentMetaType.Patch &&
++                    programs.TryGetValue(content.ApplicationId, out ContentMetaData previous) &&
++                    content.Version.Version > previous.Version.Version)
++                {
++                    programs[content.ApplicationId] = content;
++                }
++                else
++                {
++                    programs.TryAdd(content.ApplicationId, content);
++                }
+             }
+
+             return programs;
+@@ -102,7 +111,34 @@
+                     return (false, ProcessResult.Failed);
+                 }
+
+-                (Nca updatePatchNca, Nca updateControlNca) = mainNca.GetUpdateData(device.FileSystem, device.System.FsIntegrityCheckLevel, device.Configuration.UserChannelPersistence.Index, out string _);
++                (Nca updatePatchNca, Nca updateControlNca) = mainNca.GetUpdateData(device.FileSystem, device.System.FsIntegrityCheckLevel, device.Configuration.UserChannelPersistence.Index, device.Configuration.GameUpdatePath);
++                if (updatePatchNca == null && device.Configuration.GameUpdatePath != null)
++                {
++                    throw new System.IO.InvalidDataException("No matching update program");
++                }
++                // An explicit update has priority. Otherwise use the matching
++                // update inside this XCI/NSP. Never pair unrelated programs.
++                if (updatePatchNca == null)
++                {
++                    var patches = partitionFileSystem.GetContentData(ContentMetaType.Patch, device.FileSystem, device.System.FsIntegrityCheckLevel);
++                    if (patches.TryGetValue(mainNca.GetProgramIdBase(), out ContentMetaData patch))
++                    {
++                        int index = device.Configuration.UserChannelPersistence.Index;
++                        updatePatchNca = patch.GetNcaByType(device.FileSystem.KeySet, ContentType.Program, index);
++                        if (updatePatchNca == null)
++                        {
++                            throw new InvalidDataException("Missing embedded update program");
++                        }
++                        updateControlNca = patch.GetNcaByType(device.FileSystem.KeySet, ContentType.Control, index);
++                        device.Configuration.EmbeddedUpdate = true;
++                    }
++                }
++                if (updatePatchNca != null && (updatePatchNca.GetProgramIdBase() != mainNca.GetProgramIdBase() ||
++                    updatePatchNca.GetProgramIndex() != mainNca.GetProgramIndex() || !updatePatchNca.IsProgram()))
++                {
++                    throw new InvalidDataException("Update program mismatch");
++                }
++                device.Configuration.GameUpdateMatched = updatePatchNca != null;
+
+                 if (updatePatchNca != null)
+                 {
+--- a/Loaders/Processes/ProcessLoader.cs
++++ b/Loaders/Processes/ProcessLoader.cs
+@@ -33,7 +33,11 @@
+
+         public bool LoadXci(string path, ulong applicationId)
+         {
+-            FileStream stream = new(path, FileMode.Open, FileAccess.Read);
++            return LoadXciStream(new FileStream(path, FileMode.Open, FileAccess.Read), path, applicationId);
++        }
++
++        public bool LoadXciStream(FileStream stream, string path, ulong applicationId = 0)
++        {
+             Xci xci = new(_device.Configuration.VirtualFileSystem.KeySet, stream.AsStorage());
+
+             if (!xci.HasPartition(XciPartitionType.Secure))
+@@ -67,7 +71,11 @@
+
+         public bool LoadNsp(string path, ulong applicationId)
+         {
+-            FileStream file = new(path, FileMode.Open, FileAccess.Read);
++            return LoadNspStream(new FileStream(path, FileMode.Open, FileAccess.Read), path, applicationId);
++        }
++
++        public bool LoadNspStream(FileStream file, string path, ulong applicationId = 0)
++        {
+             PartitionFileSystem partitionFileSystem = new();
+             partitionFileSystem.Initialize(file.AsStorage()).ThrowIfFailure();
+
+--- a/HOS/Kernel/SupervisorCall/Syscall.cs
++++ b/HOS/Kernel/SupervisorCall/Syscall.cs
+@@ -1776,7 +1776,9 @@
+         [Svc(7)]
+         public void ExitProcess()
+         {
+-            KernelStatic.GetCurrentProcess().TerminateCurrentProcess();
++            KProcess process = KernelStatic.GetCurrentProcess();
++            if (process.IsApplication) _context.Device.Configuration.ApplicationExit?.Invoke();
++            process.TerminateCurrentProcess();
+         }
+
+         [Svc(0x11)]
+@@ -1870,7 +1872,7 @@
+         }
+
+         [Svc(0x26)]
+-        public void Break(ulong reason)
++        public void Break(ulong reason, [PointerSized] ulong info = 0, [PointerSized] ulong size = 0)
+         {
+             KThread currentThread = KernelStatic.GetCurrentThread();
+
+@@ -1885,7 +1887,11 @@
+                     return;
+                 }
+
+-                // TODO: Debug events.
++                // Only expose a four-byte result. Other guest diagnostics can contain private data.
++                uint? error = size == 4 && info != 0 && info <= ulong.MaxValue - 4 &&
++                    currentThread.Owner.CpuMemory.IsMapped(info) && KernelTransfer.UserToKernel(out uint rc, info)
++                    ? rc : null;
++                _context.Device.Configuration.ReportBreak?.Invoke(reason, error);
+                 currentThread.Owner.TerminateCurrentProcess();
+
+                 throw new GuestBrokeExecutionException();

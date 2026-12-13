@@ -19,7 +19,8 @@ public static unsafe class HnrGraphics
 
 #if HNR_MOBILE
     private const string Library = "libhnr_runtime.so";
-    private static long lists, words;
+    private static long lists, words, translationTicks;
+    public static long TranslationMs => (long)(Interlocked.Read(ref translationTicks) * (1000d / System.Diagnostics.Stopwatch.Frequency));
     internal static void Commands(int length) { ++lists; words += length; }
 #else
     private const string Library = "hnr_graphics";
@@ -36,7 +37,7 @@ public static unsafe class HnrGraphics
     private static readonly bool Compare = Environment.GetEnvironmentVariable("HNR_COMPARE") == "1";
 
 #if HNR_MOBILE
-    public static string Stats() => $"GPFIFO {lists}/{words} · 纹理 {planes}（压缩 {compressed}）· SPIR-V {programs} · 重绑 {bindings}";
+    public static string Stats() => $"GPFIFO {lists}/{words} · 纹理 {planes}（压缩 {compressed}）· SPIR-V {programs} · 重绑 {bindings} · CPU 转译累计 {TranslationMs} ms";
 #else
     public static string Stats() => $"HNR graphics planes={planes} compressed={compressed} bytes={bytes} compared={checkedPlanes} otherLayouts={otherLayouts} spirv={programs} rebound={bindings}";
 
@@ -55,6 +56,9 @@ public static unsafe class HnrGraphics
 
     internal static ShaderProgram Translate(Func<ShaderProgram> translate)
     {
+#if HNR_MOBILE
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
         var previous = active;
         active = new();
         try
@@ -97,7 +101,13 @@ public static unsafe class HnrGraphics
                 i.UsesRtLayer, i.ClipDistancesWritten, i.FragmentOutputMap);
             return new ShaderProgram(info, program.Language, program.BinaryCode);
         }
-        finally { active = previous; }
+        finally
+        {
+            active = previous;
+#if HNR_MOBILE
+            Interlocked.Add(ref translationTicks, System.Diagnostics.Stopwatch.GetTimestamp() - start);
+#endif
+        }
     }
 
     internal static MemoryOwner<byte> Upload(int width, int height, int depth, int sliceDepth,

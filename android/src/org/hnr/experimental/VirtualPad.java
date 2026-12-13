@@ -28,6 +28,7 @@ final class VirtualPad extends FrameLayout {
     private Stick left,right;
     private TextView readout;
     int touch;
+    FrameMeter meter;
 
     VirtualPad(Context c,int size,int opacity,boolean haptic,Runnable changed,Runnable exit) {
         super(c);
@@ -151,6 +152,10 @@ final class VirtualPad extends FrameLayout {
             button.setOnClickListener(v->exit.run());
         } else {
             button.setOnClickListener(v->{visible=!visible; arrange();});
+            if(meter!=null) {
+                button.setContentDescription(text+"，长按开关原帧监视器");
+                button.setOnLongClickListener(v->{meter.toggle();return true;});
+            }
         }
         place(button,x,y,width,height);
     }
@@ -167,6 +172,12 @@ final class VirtualPad extends FrameLayout {
         padButton(visible?"隐藏":"手柄",0,w/2-.72f*unit,.58f*unit,1.33f*unit,.79f*unit);
         padButton(preview?"返回":"退出",0,w/2+.72f*unit,.58f*unit,1.33f*unit,.79f*unit);
         if(preview) showReadout(w,h,unit);
+        if(meter!=null) {
+            float space=w/2-6.4f*unit;
+            if(space>=2.3f*unit)
+                place(meter,4.84f*unit+space/2,.64f*unit,Math.min(space,3.65f*unit),.99f*unit);
+            else place(meter,w/2,1.57f*unit,3.65f*unit,.96f*unit);
+        }
         if(!visible) return;
         float x=2.12f*unit,top=h-4.65f*unit,bottom=h-1.96f*unit,d=.91f*unit;
         left=new Stick("左摇杆");

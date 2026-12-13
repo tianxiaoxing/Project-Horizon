@@ -173,7 +173,7 @@ final class HorizonPackage {
             in.readFully(header,16,size-16);
             files=entries(new DataInputStream(new ByteArrayInputStream(header)),false,
                     length<0?Long.MAX_VALUE:length,null);
-            int raw=0,packed=0;
+            int raw=0,packed=0,manifests=0;
             boolean update=false,other=false;
             Set<String> outputs=new HashSet<>();
             for(String item:files.keySet()) {
@@ -182,6 +182,7 @@ final class HorizonPackage {
                     packed++;
                     n=n.substring(0,n.length()-1)+"a";
                 } else if(n.endsWith(".nca")) raw++;
+                if(n.endsWith(".cnmt.nca")) manifests++;
                 if(!outputs.add(n)) throw new IOException("NSP 中存在重复内容");
                 if(n.matches("01[0-9a-f]{30}\\.tik")) {
                     if(n.regionMatches(13,"800",0,3)) update=true;
@@ -190,7 +191,9 @@ final class HorizonPackage {
             }
             archives=raw;
             compressed=packed;
-            updateOnly=update && !other;
+            // A ticketless base can share a package with a ticketed
+            // update. The loader matches the actual application metadata.
+            updateOnly=update && !other && manifests<=1;
         }
         InputStream replay(InputStream tail) {
             return new SequenceInputStream(new ByteArrayInputStream(header),tail);

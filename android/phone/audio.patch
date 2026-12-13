@@ -1,0 +1,12 @@
+--- a/Renderer/Parameter/Effect/BiquadFilterEffectParameter2.cs
++++ b/Renderer/Parameter/Effect/BiquadFilterEffectParameter2.cs
+@@ -19,6 +19,9 @@
+         /// The output channel indices that will be used by the <see cref="Dsp.AudioProcessor"/>.
+         /// </summary>
+         public Array6<byte> Output;
++
++        // REV15 coefficients start at offset 0x10. ChannelCount is at 0x24.
++        private readonly uint _reservedBeforeCoefficients;
+
+         /// <summary>
+         /// Biquad filter numerator (b0, b1, b2).

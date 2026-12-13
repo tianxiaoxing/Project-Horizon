@@ -24,6 +24,7 @@ final class HorizonHome extends LinearLayout {
         boolean available();
         void tools();
         void report();
+        void validate(GameTitle game);
     }
     private final Actions actions;
     private final HomeFeedback feedback;
@@ -91,7 +92,7 @@ final class HorizonHome extends LinearLayout {
         LinearLayout group=line();
         group.setOrientation(VERTICAL);
         group.setGravity(Gravity.CENTER);
-        group.setContentDescription(type==HomeArt.UPDATE?"带更新启动":caption);
+        group.setContentDescription(type==HomeArt.UPDATE?"游戏更新":caption);
         ImageView icon=picture(resources.available && type==HomeArt.UPDATE?
                 resources.mask("IcoGameCardIn_64",color):HomeArt.glyph(type,color),null);
         int pad=u(18);
@@ -288,31 +289,53 @@ final class HorizonHome extends LinearLayout {
         build();
         cue(HomeFeedback.OK);
     }
-    private static final String[] MODES={"标准 · suyu","兼容 · suyu","Vulkan 显示 · suyu","本机 Vulkan · HNR 实验"};
-    private void graphics() {
-        android.content.SharedPreferences prefs=getContext().getSharedPreferences("desktop",0);
-        dialog().setTitle("游戏图形  ·  下次启动生效")
-            .setSingleChoiceItems(MODES,prefs.getInt("graphics",PhoneRuntime.MODE),(d,i)->{
-                prefs.edit().putInt("graphics",i).apply();
-                cue(HomeFeedback.OK);
+    private void compatibility() {
+        String[] modes={"suyu 标准","suyu 兼容","suyu Vulkan 显示","HNR 本机 Vulkan（默认）"};
+        int previous=PhoneRuntime.mode(getContext());
+        dialog().setTitle("兼容性设置")
+            .setSingleChoiceItems(modes,previous,(d,i)->{
                 d.dismiss();
-                notice(MODES[i]+"   ·   下次启动游戏生效");
-            }).setNegativeButton("取消",null).show();
+                if(i==previous) return;
+                Runnable change=()->{
+                    getContext().getSharedPreferences("desktop",0).edit().putInt("graphics",i).apply();
+                    cue(HomeFeedback.OK);
+                    notice(modes[i]+"   ·   下次启动生效");
+                };
+                if(previous==PhoneRuntime.MODE || i==PhoneRuntime.MODE) {
+                    dialog().setTitle("切换运行环境？")
+                        .setMessage("两种环境分别保存游戏进度。切换后会读取另一套存档，原有存档会保留。切回原环境即可继续。")
+                        .setNegativeButton("取消",null).setPositiveButton("切换",(choice,index)->change.run()).show();
+                } else change.run();
+            }).setNegativeButton("返回",(d,i)->developer()).show();
     }
+
+    private void validateGraphics() {
+        List<GameTitle> titles=new ArrayList<>();
+        if(games!=null) for(GameTitle game:games)
+            if(game.source!=null && !"NSZ".equals(game.format)) titles.add(game);
+        if(titles.isEmpty()) {notice("请先添加一款 XCI 或 NSP 游戏");return;}
+        String[] names=new String[titles.size()];
+        for(int i=0;i<titles.size();i++) names[i]=titles.get(i).displayName();
+        dialog().setTitle("独立图形验证 · 选择本体")
+            .setItems(names,(d,i)->actions.validate(titles.get(i)))
+            .setNegativeButton("返回",(d,i)->developer()).show();
+    }
+
     private void settings() {
         ScrollView scroll=new ScrollView(getContext());
         LinearLayout list=line();list.setOrientation(VERTICAL);
         list.setPadding(dp(17),dp(6),dp(17),dp(6));scroll.addView(list);
         AlertDialog panel=dialog().setTitle("系统设置").setView(scroll)
                 .setNegativeButton("关闭",(d,i)->cue(HomeFeedback.BACK)).create();
-        String[] captions={"外观","菜单音效","按键触感","游戏震动","游戏图形","游戏目录","开发者设置"};
+        String[] captions={"外观","菜单音效","按键触感","游戏震动","运动插帧","游戏目录","开发者设置"};
         String[] keys={"","sound","haptic","rumble"};
         for(int i=0;i<captions.length;i++) {
+            if(i==4 && PhoneRuntime.mode(getContext())!=PhoneRuntime.MODE) continue;
             final int choice=i;
             LinearLayout item=line();item.setPadding(dp(9),0,dp(9),0);
             item.addView(label(captions[i],22,ink,true),new LayoutParams(0,-2,1));
             String value=i==0?(dark?"深色":"浅色"):i<4?(feedback.enabled(keys[i])?"开启":"关闭"):
-                    i==4?MODES[getContext().getSharedPreferences("desktop",0).getInt("graphics",PhoneRuntime.MODE)]:"›";
+                    i==4?(PhoneRuntime.smooth(getContext())?"开启":"关闭"):"›";
             TextView state=label(value,21,aqua,true);item.addView(state);
             tap(item,()->{
                 if(choice>=1 && choice<=3) {
@@ -320,10 +343,17 @@ final class HorizonHome extends LinearLayout {
                     state.setText(feedback.enabled(keys[choice])?"开启":"关闭");
                     return;
                 }
+                if(choice==4) {
+                    boolean enable=!PhoneRuntime.smooth(getContext());
+                    getContext().getSharedPreferences("desktop",0).edit().putBoolean("smoothFrames",enable).apply();
+                    state.setText(enable?"开启":"关闭");
+                    cue(HomeFeedback.OK);
+                    Toast.makeText(getContext(),enable?"下次启动生效，快速转动时可能出现重影或延迟":"下次启动生效，直接显示游戏原帧",Toast.LENGTH_SHORT).show();
+                    return;
+                }
                 panel.dismiss();
                 switch(choice) {
                     case 0:switchTheme();break;
-                    case 4:graphics();break;
                     case 5:actions.folder();break;
                     case 6:developer();break;
                 }
@@ -335,14 +365,16 @@ final class HorizonHome extends LinearLayout {
         panel.show();panel.getWindow().setBackgroundDrawable(shape(paper,dp(14)));
     }
     private void developer() {
-        dialog().setTitle("开发者设置    ·    HNR 0.36").setItems(new String[]{"运行报告","导入密钥或固件",
-                "原版 hbmenu","开发工具","试听菜单音效"},(d,i)->{
+        dialog().setTitle("开发者设置    ·    HNR 0.37").setItems(new String[]{"运行报告","导入密钥或固件",
+                "原版 hbmenu","开发工具","试听菜单音效","兼容性设置","独立图形验证"},(d,i)->{
             switch(i) {
                 case 0:actions.report();break;
                 case 1:actions.document();break;
                 case 2:actions.open(-1);break;
                 case 3:actions.tools();break;
                 case 4:Toast.makeText(getContext(),feedback.preview(),Toast.LENGTH_SHORT).show();break;
+                case 5:compatibility();break;
+                case 6:validateGraphics();break;
             }
         }).setNegativeButton("返回",(d,i)->settings()).show();
     }
@@ -406,7 +438,7 @@ final class HorizonHome extends LinearLayout {
         this.games=games;
         for(int i=0;i<games.size();i++) {
             GameTitle game=games.get(i);
-            if(!hidden(game)) addTile(-2-i,game.title,HomeArt.game(game,games.size()>48));
+            if(!hidden(game)) addTile(-2-i,game.displayName(),HomeArt.game(game,games.size()>48));
         }
         if(ids.isEmpty()) addTile(ADD_GAME,"添加游戏",addIcon());
         refreshStatus();

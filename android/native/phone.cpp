@@ -17,7 +17,7 @@ namespace {
 struct Host {
     JavaVM* vm{};
     jclass owner{};
-    jmethodID report{};
+    jmethodID report{}, prompt{};
     ANativeWindow* window{};
     std::atomic<bool> detached{false};
 };
@@ -42,10 +42,12 @@ int hnr_report(int kind, long long number, const char* text) {
     if (!vm || host.detached.load()) return -1;
     bool attach = vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK;
     if (attach && vm->AttachCurrentThread(&env,nullptr) != JNI_OK) return -1;
-    auto msg=env->NewStringUTF(text ? text : "");
-    if (msg) {
+    // Periodic and per-frame callbacks carry only a counter.
+    bool numeric=kind==3 || kind==4 || kind==6 || kind==8;
+    jstring msg=numeric?nullptr:env->NewStringUTF(text ? text : "");
+    if (numeric || msg) {
         env->CallStaticVoidMethod(host.owner,host.report,jint(kind),jlong(number),msg);
-        env->DeleteLocalRef(msg);
+        if (msg) env->DeleteLocalRef(msg);
     }
     if (env->ExceptionCheck()) {
         env->ExceptionDescribe();
@@ -54,6 +56,36 @@ int hnr_report(int kind, long long number, const char* text) {
     }
     if (attach) vm->DetachCurrentThread();
     return host.detached ? -1 : 0;
+}
+
+// Called by the guest applet thread, never the Android UI thread. The JSON
+// request is ASCII-escaped. Return UTF-16 directly, preserving surrogate pairs.
+extern "C" __attribute__((visibility("default")))
+int hnr_dialog(const char* request, uint16_t* answer, int capacity) {
+    if (!host.vm || host.detached.load() || !answer || !request || capacity<1) return -2;
+    JNIEnv* env=nullptr;
+    bool attach=host.vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK;
+    if (attach && host.vm->AttachCurrentThread(&env,nullptr)!=JNI_OK) return -2;
+    int result=-1;
+    jstring body=env->NewStringUTF(request);
+    if (body) {
+        auto reply=static_cast<jstring>(env->CallStaticObjectMethod(host.owner,host.prompt,body));
+        env->DeleteLocalRef(body);
+        if (reply && !env->ExceptionCheck()) {
+            jsize n=env->GetStringLength(reply);
+            if (n<=capacity) {
+                env->GetStringRegion(reply,0,n,answer);
+                result=n;
+            } else result=-2;
+            env->DeleteLocalRef(reply);
+        }
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        result=-2;
+    }
+    if (attach) host.vm->DetachCurrentThread();
+    return result;
 }
 
 extern "C" __attribute__((visibility("default")))
@@ -87,6 +119,8 @@ Java_org_hnr_experimental_PhoneRuntime_run(JNIEnv* env,jclass type,jobject view,
     if (!window) return -3;
     host.report=env->GetStaticMethodID(type,"event","(IJLjava/lang/String;)V");
     if (!host.report) return -4;
+    host.prompt=env->GetStaticMethodID(type,"prompt","(Ljava/lang/String;)Ljava/lang/String;");
+    if (!host.prompt) return -4;
     host.owner=static_cast<jclass>(env->NewGlobalRef(type));
     if (!host.owner || env->GetJavaVM(&host.vm)!=JNI_OK) return -5;
     host.window=window.get();
@@ -121,7 +155,9 @@ Java_org_hnr_experimental_PhoneRuntime_run(JNIEnv* env,jclass type,jobject view,
     // Bound the managed heap separately from guest physical RAM and Vulkan.
     setenv("DOTNET_GCHeapHardLimit","30000000",1);
     setenv("DOTNET_GCConserveMemory","6",1);
-    setenv("DOTNET_TieredCompilation","0",1);
+    setenv("DOTNET_GCgen0size","1000000",1);
+    setenv("DOTNET_TieredCompilation","1",1);
+    setenv("DOTNET_TieredPGO","1",1);
     void* handle=nullptr;
     unsigned domain=0,code=0;
     hnr_report(0,0,"启动 Android 本地运行库");
