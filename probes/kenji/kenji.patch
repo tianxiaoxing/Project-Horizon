@@ -1,0 +1,302 @@
+--- a/host/Headless/HeadlessRyujinx.cs
++++ b/host/Headless/HeadlessRyujinx.cs
+@@ -52,5 +52,5 @@
+             ForceDpiAware.Windows();
+
+-            Console.Title = $"Ryujinx Console {Program.Version} (Headless)";
++            Console.Title = "HNR (Kenji-NX headless)";
+
+             if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())
+@@ -147,16 +147,8 @@
+                 option.UserProfile = profile.Name;
+
+-            // Check if keys exists.
+-            if (!File.Exists(Path.Combine(AppDataManager.KeysDirPath, "prod.keys")))
+-            {
+-                if (!(AppDataManager.Mode == AppDataManager.LaunchMode.UserProfile && File.Exists(Path.Combine(AppDataManager.KeysDirPathUser, "prod.keys"))))
+-                {
+-                    Logger.Error?.Print(LogClass.Application, "Keys not found");
+-                }
+-            }
+-
+             ReloadConfig();
+
+             _virtualFileSystem = VirtualFileSystem.CreateInstance();
++            LibHac.Common.Keys.ExternalKeyReader.ReadKeyFile(_virtualFileSystem.KeySet,Environment.GetEnvironmentVariable("HNR_TEST_CONFIG"),null,null,null,null);
+             _libHacHorizonManager = new LibHacHorizonManager();
+
+@@ -167,4 +159,6 @@
+
+             _contentManager = new ContentManager(_virtualFileSystem);
++            if(_contentManager.GetCurrentFirmwareVersion()==null && Environment.GetEnvironmentVariable("HNR_TEST_FW") is string fw)
++                _contentManager.InstallFirmware(fw);
+             _accountManager = new AccountManager(_libHacHorizonManager.RyujinxClient, option.UserProfile);
+             _userChannelPersistence = new UserChannelPersistence();
+@@ -346,6 +340,10 @@
+             _window.Execute();
+
++            Console.WriteLine("HNR closing guest");
+             _emulationContext.Dispose();
++            Console.WriteLine("HNR closing Vulkan");
++            if (_window is VulkanWindow) _emulationContext.DisposeGpu();
+             _window.Dispose();
++            Console.WriteLine("HNR closed window");
+
+             if (OperatingSystem.IsWindows())
+--- a/host/Headless/HeadlessRyujinx.Init.cs
++++ b/host/Headless/HeadlessRyujinx.Init.cs
+@@ -36,13 +36,12 @@
+         {
+             // Ensure Discord presence timestamp begins at the absolute start of when Ryujinx is launched
+-            DiscordIntegrationModule.StartedAt = Timestamps.Now;
+
+             // Delete backup files after updating.
+-            Task.Run(Updater.CleanupUpdate);
++
+
+             // Hook unhandled exception and process exit events.
+             AppDomain.CurrentDomain.UnhandledException += (_, e)
+-                => Program.ProcessUnhandledException(e.ExceptionObject as Exception, e.IsTerminating);
+-            AppDomain.CurrentDomain.ProcessExit += (_, _) => Program.Exit();
++                => Console.Error.WriteLine(e.ExceptionObject);
++            AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.WriteLine("HNR exit");
+
+             // Initialize the configuration.
+@@ -50,8 +49,7 @@
+
+             // Initialize Discord integration.
+-            DiscordIntegrationModule.Initialize();
+
+             // Logging system information.
+-            Program.PrintSystemInfo();
++            Console.WriteLine("HNR Vulkan backend");
+         }
+
+--- a/host/Headless/Vulkan/VulkanWindow.cs
++++ b/host/Headless/Vulkan/VulkanWindow.cs
+@@ -106,5 +106,5 @@
+         protected override void FinalizeWindowRenderer()
+         {
+-            Device.DisposeGpu();
++            // HNR disposes GPU after closing the guest GPU service channels.
+         }
+
+--- a/host/Headless/WindowBase.cs
++++ b/host/Headless/WindowBase.cs
+@@ -34,12 +34,12 @@
+         protected const int DefaultHeight = 720;
+         private const int TargetFps = 60;
+-        private SDL_WindowFlags DefaultFlags = SDL_WindowFlags.SDL_WINDOW_ALLOW_HIGHDPI | SDL_WindowFlags.SDL_WINDOW_RESIZABLE | SDL_WindowFlags.SDL_WINDOW_INPUT_FOCUS | SDL_WindowFlags.SDL_WINDOW_SHOWN;
++        private SDL_WindowFlags DefaultFlags = SDL_WindowFlags.SDL_WINDOW_ALLOW_HIGHDPI | SDL_WindowFlags.SDL_WINDOW_RESIZABLE | SDL_WindowFlags.SDL_WINDOW_HIDDEN;
+         private SDL_WindowFlags FullscreenFlag = 0;
+
+         private static readonly ConcurrentQueue<Action> _mainThreadActions = new();
+
+-        [LibraryImport("SDL2")]
++        [DllImport("SDL2")]
+         // TODO: Remove this as soon as SDL2-CS was updated to expose this method publicly
+-        private static partial IntPtr SDL_LoadBMP_RW(IntPtr src, int freesrc);
++        private static extern IntPtr SDL_LoadBMP_RW(IntPtr src, int freesrc);
+
+         public static void QueueMainThreadAction(Action action)
+@@ -191,5 +191,5 @@
+             }
+
+-            WindowHandle = SDL_CreateWindow($"Ryujinx {Program.Version}{titleNameSection}{titleVersionSection}{titleIdSection}{titleArchSection}", SDL_WINDOWPOS_CENTERED_DISPLAY(DisplayId), SDL_WINDOWPOS_CENTERED_DISPLAY(DisplayId), Width, Height, DefaultFlags | FullscreenFlag | GetWindowFlags());
++            WindowHandle = SDL_CreateWindow($"HNR (Kenji-NX){titleNameSection}{titleVersionSection}{titleIdSection}{titleArchSection}", SDL_WINDOWPOS_CENTERED_DISPLAY(DisplayId), SDL_WINDOWPOS_CENTERED_DISPLAY(DisplayId), Width, Height, DefaultFlags | FullscreenFlag | GetWindowFlags());
+
+             if (WindowHandle == IntPtr.Zero)
+@@ -269,4 +269,5 @@
+
+             Device.Gpu.Renderer.Initialize(_glLogLevel);
++            Device.Gpu.Renderer.ScreenCaptured += HNR.Frame;
+
+             InitializeRenderer();
+@@ -303,5 +304,13 @@
+                     while (Device.ConsumeFrameAvailable())
+                     {
++                        int n=++HNR.Count;
++                        if(n==1 || n==10 || n%30==0) Device.Gpu.Renderer.Screenshot();
+                         Device.PresentFrame(SwapBuffers);
++                        if (n >= 3060 || File.Exists("stop-hnr"))
++                        {
++                            _isActive = false;
++                            _gpuCancellationTokenSource.Cancel();
++                            break;
++                        }
+                     }
+
+@@ -414,5 +423,5 @@
+             }
+
+-            NpadManager.Update();
++            if (!HNR.Drive(Device)) NpadManager.Update();
+
+             // Touchscreen
+@@ -467,4 +476,5 @@
+             _gpuDoneEvent.WaitOne();
+             _gpuDoneEvent.Dispose();
++            renderLoopThread.Join();
+             nvidiaStutterWorkaround?.Join();
+
+--- a/guest/src/Image/Texture.cs
++++ b/guest/src/Image/Texture.cs
+@@ -771,5 +771,5 @@
+             else
+             {
+-                linear = LayoutConverter.ConvertBlockLinearToLinear(
++                linear = HnrGraphics.Upload(
+                     width,
+                     height,
+--- a/guest/src/Shader/DiskCache/ParallelDiskCacheLoader.cs
++++ b/guest/src/Shader/DiskCache/ParallelDiskCacheLoader.cs
+@@ -668,5 +668,5 @@
+                     if (stageIndex == 0 && guestShaders[0].HasValue)
+                     {
+-                        program = currentStage.Translate(translatorContexts[0]);
++                        program = HnrGraphics.Translate(() => currentStage.Translate(translatorContexts[0]));
+
+                         byte[] guestCodeA = guestShaders[0].Value.Code;
+@@ -678,5 +678,5 @@
+                     else
+                     {
+-                        program = currentStage.Translate();
++                        program = HnrGraphics.Translate(() => currentStage.Translate());
+
+                         shaders[stageIndex + 1] = new CachedShaderStage(program.Info, guestCode, cb1Data);
+@@ -719,5 +719,5 @@
+             TranslatorContext translatorContext = DecodeComputeShader(gpuAccessor, _context.Capabilities.Api, 0);
+
+-            ShaderProgram program = translatorContext.Translate();
++            ShaderProgram program = HnrGraphics.Translate(() => translatorContext.Translate());
+
+             CachedShaderStage[] shaders = [new(program.Info, shader.Code, shader.Cb1Data)];
+--- a/guest/src/Shader/GpuAccessorBase.cs
++++ b/guest/src/Shader/GpuAccessorBase.cs
+@@ -84,4 +84,5 @@
+
+                     binding = GetBindingFromIndex(index, _context.Capabilities.MaximumImagesPerStage * 2, "Image");
++                    return HnrGraphics.Resource(_context.Capabilities.ImageSetIndex, index + _reservedImages, binding + _reservedImages);
+                 }
+                 else
+@@ -132,4 +133,5 @@
+
+                     binding = GetBindingFromIndex(index, _context.Capabilities.MaximumTexturesPerStage * 2, "Texture");
++                    return HnrGraphics.Resource(_context.Capabilities.TextureSetIndex, index + _reservedTextures, binding + _reservedTextures);
+                 }
+                 else
+--- a/guest/src/Shader/ShaderCache.cs
++++ b/guest/src/Shader/ShaderCache.cs
+@@ -756,5 +756,5 @@
+             }
+
+-            ShaderProgram program = currentStage.Translate(vertexA, asCompute);
++            ShaderProgram program = HnrGraphics.Translate(() => currentStage.Translate(vertexA, asCompute));
+
+             pathsB.Prepend(program);
+@@ -788,5 +788,5 @@
+
+             ShaderDumpPaths paths = dumper?.Dump(code, context.Stage == ShaderStage.Compute) ?? default;
+-            ShaderProgram program = context.Translate(asCompute);
++            ShaderProgram program = HnrGraphics.Translate(() => context.Translate(asCompute));
+
+             paths.Prepend(program);
+--- a/guest/src/Synchronization/SynchronizationManager.cs
++++ b/guest/src/Synchronization/SynchronizationManager.cs
+@@ -84,4 +84,6 @@
+             if (timeout == Timeout.InfiniteTimeSpan)
+             {
+-                timeout = TimeSpan.FromSeconds(1);
++                // ADB-backed compilation can span multiple seconds. Only extend
++                // the synthetic deadline, never a finite guest timeout.
++                timeout = TimeSpan.FromSeconds(Environment.GetEnvironmentVariable("HNR_CHECK_ADB") == null ? 1 : 30);
+             }
+--- a/cpu/src/Translation/Cache/JitCache.cs
++++ b/cpu/src/Translation/Cache/JitCache.cs
+@@ -27,5 +27,5 @@
+         private static List<CacheMemoryAllocator> _cacheAllocators = [];
+
+-        private static readonly List<CacheEntry> _cacheEntries = [];
++        private static readonly List<List<CacheEntry>> _entriesPerRegion = [];
+
+         private static readonly Lock _lock = new();
+@@ -58,4 +58,5 @@
+                     _jitRegions.Clear();
+                     _cacheAllocators.Clear();
++                    _entriesPerRegion.Clear();
+                 }
+                 else
+@@ -68,4 +69,5 @@
+                 var firstRegion = new ReservedRegion(allocator, CacheSize);
+                 _jitRegions.Add(firstRegion);
++                _entriesPerRegion.Add([]);
+
+                 CacheMemoryAllocator firstCacheAllocator = new(CacheSize);
+@@ -136,6 +138,7 @@
+                 Debug.Assert(_initialized);
+
+-                foreach (var region in _jitRegions)
+-                {
++                for (int i = 0; i < _jitRegions.Count; i++)
++                {
++                    var region = _jitRegions[i];
+                     if (pointer.ToInt64() < region.Pointer.ToInt64() ||
+                         pointer.ToInt64() >= (region.Pointer + CacheSize).ToInt64())
+@@ -146,8 +149,12 @@
+                     int funcOffset = (int)(pointer.ToInt64() - region.Pointer.ToInt64());
+
+-                    if (TryFind(funcOffset, out CacheEntry entry, out int entryIndex) && entry.Offset == funcOffset)
+-                    {
+-                        _cacheAllocators[_activeRegionIndex].Free(funcOffset, AlignCodeSize(entry.Size));
+-                        _cacheEntries.RemoveAt(entryIndex);
++                    // Offsets repeat across regions. Release in the original region even
++                    // when background recompilation has opened another one.
++                    var entries = _entriesPerRegion[i];
++                    int index = entries.BinarySearch(new CacheEntry(funcOffset, 0, default));
++                    if (index >= 0)
++                    {
++                        _cacheAllocators[i].Free(funcOffset, AlignCodeSize(entries[index].Size));
++                        entries.RemoveAt(index);
+                     }
+
+@@ -190,4 +197,5 @@
+             var newRegion = new ReservedRegion(_jitRegions[0].Allocator, CacheSize);
+             _jitRegions.Add(newRegion);
++            _entriesPerRegion.Add([]);
+             _activeRegionIndex = _jitRegions.Count - 1;
+
+@@ -215,5 +223,6 @@
+             CacheEntry entry = new(offset, size, unwindInfo);
+
+-            int index = _cacheEntries.BinarySearch(entry);
++            var entries = _entriesPerRegion[_activeRegionIndex];
++            int index = entries.BinarySearch(entry);
+
+             if (index < 0)
+@@ -222,5 +231,5 @@
+             }
+
+-            _cacheEntries.Insert(index, entry);
++            entries.Insert(index, entry);
+         }
+
+@@ -229,7 +238,9 @@
+             lock (_lock)
+             {
+-                foreach (var region in _jitRegions)
+-                {
+-                    int index = _cacheEntries.BinarySearch(new CacheEntry(offset, 0, default));
++                // The Win64 unwind callback was registered for the first region.
++                if (_entriesPerRegion.Count != 0)
++                {
++                    var entries = _entriesPerRegion[0];
++                    int index = entries.BinarySearch(new CacheEntry(offset, 0, default));
+
+                     if (index < 0)
+@@ -240,5 +251,5 @@
+                     if (index >= 0)
+                     {
+-                        entry = _cacheEntries[index];
++                        entry = entries[index];
+                         entryIndex = index;
+                         return true;

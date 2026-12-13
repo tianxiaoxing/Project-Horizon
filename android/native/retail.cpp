@@ -13,6 +13,7 @@
 #include <jni.h>
 #include <vulkan/vulkan.h>
 #include "libretro.h"
+#include "retail_vulkan.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -134,6 +135,9 @@ struct Session {
     Clock::time_point black_since{};
     retro_audio_set_state_callback_t set_state = nullptr;
     bool compatibility = false;
+    bool vulkan = false;
+    std::unique_ptr<hnr::RetailPresenter> presenter{};
+    VkResult present_error = VK_SUCCESS;
     int shader_peak = -1, shaders = -1;
     float game_fps = -1;
 };
@@ -307,6 +311,36 @@ void video(const void* frame, unsigned width, unsigned height, size_t pitch) {
             return;
         }
     } else s.black_since = {};
+    if (s.vulkan) {
+        auto* data = static_cast<const uint8_t*>(frame);
+        if (s.presenter && (s.presenter->width != width || s.presenter->height != height))
+            s.presenter.reset();
+        if (!s.presenter) s.presenter = hnr::open_presenter(s.window, width, height, s.present_error);
+        if (s.presenter) s.present_error = s.presenter->present(data, pitch);
+        if (s.present_error != VK_SUCCESS) {
+            s.window_lost = s.present_error == VK_ERROR_OUT_OF_DATE_KHR ||
+                            s.present_error == VK_ERROR_SURFACE_LOST_KHR;
+            s.error = s.presenter ? "HNR Vulkan 提交失败，可切回标准显示" : "HNR Vulkan 显示初始化失败，可切回标准显示";
+            s.presenter.reset();
+            return;
+        }
+        s.buffer_width = width;
+        s.buffer_height = height;
+        // Count only visible, successfully presented frames. Ignore X and row padding.
+        if (!black && !s.visible) {
+            uint32_t first;
+            std::memcpy(&first, data, 4);
+            for (unsigned y = 0; y < height && !s.visible; ++y) {
+                for (unsigned x = 0; x < width; ++x) {
+                    uint32_t pixel;
+                    std::memcpy(&pixel, data + y*pitch + x*4, 4);
+                    if ((pixel ^ first) & 0xffffffu) { s.visible = true; break; }
+                }
+            }
+        }
+        if (s.visible && !black) ++s.presented;
+        return;
+    }
     // Let SurfaceFlinger scale the posted buffer. Preserve the content aspect
     // even if the host surface is wider or taller than the guest.
     const int w = std::max<int>(width, (int64_t(height) * s.view_width + s.view_height / 2) / s.view_height);
@@ -577,6 +611,7 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
         if (!window) break;
         if (last_revision != revision) {
             last_revision = revision;
+            session->presenter.reset();
             session->buffer_width = session->buffer_height = 0;
             session->view_width = ANativeWindow_getWidth(window.get());
             session->view_height = ANativeWindow_getHeight(window.get());
@@ -603,7 +638,10 @@ const char* run(JNIEnv* env, jclass activity, jmethodID loaded, jmethodID first_
         if (session->window_lost) {
             std::unique_lock<std::mutex> lock(window_mutex);
             wake.wait_for(lock, std::chrono::milliseconds(300), [&]{ return generation != revision || stop.load(); });
-            if (generation != revision || stop.load()) session->error = nullptr;
+            if (generation != revision || stop.load()) {
+                session->error = nullptr;
+                session->present_error = VK_SUCCESS;
+            }
             session->window_lost = false;
         }
         if (stop.load() || session->error) break;
@@ -686,9 +724,14 @@ Java_org_hnr_experimental_RetailActivity_runCore(JNIEnv* env, jclass activity, j
         return env->NewStringUTF("游戏路径不可用");
     Session state{nullptr, system.bytes, saves.bytes, 0, 0};
     state.compatibility = graphics == 1;
+    state.vulkan = graphics == 2;
     session = &state;
     const char* error = run(env, activity, loaded, first, file.bytes);
     session = nullptr;
+    if (error && !env->ExceptionCheck() && state.present_error != VK_SUCCESS) {
+        auto details = std::string(error) + " · VkResult " + std::to_string(int(state.present_error));
+        return env->NewStringUTF(details.c_str());
+    }
     return error && !env->ExceptionCheck() ? env->NewStringUTF(error) : nullptr;
 }
 

@@ -288,7 +288,7 @@ final class HorizonHome extends LinearLayout {
         build();
         cue(HomeFeedback.OK);
     }
-    private static final String[] MODES={"标准 · 1×","兼容 · 1×"};
+    private static final String[] MODES={"标准 · 1×","兼容 · 1×","HNR Vulkan 显示 · 实验"};
     private void graphics() {
         android.content.SharedPreferences prefs=getContext().getSharedPreferences("desktop",0);
         dialog().setTitle("游戏图形  ·  下次启动生效")
@@ -335,7 +335,7 @@ final class HorizonHome extends LinearLayout {
         panel.show();panel.getWindow().setBackgroundDrawable(shape(paper,dp(14)));
     }
     private void developer() {
-        dialog().setTitle("开发者设置    ·    HNR 0.33.1").setItems(new String[]{"运行报告","导入密钥或固件",
+        dialog().setTitle("开发者设置    ·    HNR 0.34").setItems(new String[]{"运行报告","导入密钥或固件",
                 "原版 hbmenu","开发工具","试听菜单音效"},(d,i)->{
             switch(i) {
                 case 0:actions.report();break;

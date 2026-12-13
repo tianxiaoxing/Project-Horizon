@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <NoWarn>0436;0618</NoWarn>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(DOTNET_ROOT)/shared/Microsoft.NETCore.App/$(HnrRuntime)/System*.dll;$(DOTNET_ROOT)/shared/Microsoft.NETCore.App/$(HnrRuntime)/Microsoft*.dll;$(DOTNET_ROOT)/shared/Microsoft.NETCore.App/$(HnrRuntime)/netstandard.dll;$(DOTNET_ROOT)/shared/Microsoft.NETCore.App/$(HnrRuntime)/mscorlib.dll" Private="false" />
+    <Reference Include="../kenlibs/*.dll" Exclude="../kenlibs/ARMeilleure.dll;../kenlibs/Ryujinx.Graphics.Gpu.dll;../kenlibs/SDL2.dll;../kenlibs/av*.dll;../kenlibs/OpenAL32.dll;../kenlibs/glfw3.dll;../kenlibs/lib*.dll;../kenlibs/System.*.dll"/>
+    <Reference Include="../kenlibs/LibHac.dll" />
+    <Reference Include="../cpu/bin/Release/net9.0/ARMeilleure.dll" />
+    <Reference Include="../guest/bin/Release/net9.0/Ryujinx.Graphics.Gpu.dll" />
+    <None Include="../kenlibs/SDL2.dll;../kenlibs/av*.dll;../kenlibs/glfw3.dll;../kenlibs/libSkiaSharp.dll;../kenlibs/libHarfBuzzSharp.dll" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)"/>
+  </ItemGroup>
+</Project>

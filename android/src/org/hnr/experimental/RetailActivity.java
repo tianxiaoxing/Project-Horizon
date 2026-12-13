@@ -185,7 +185,8 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         RetailActivity activity=current;
         if(activity==null || activity.stopping || activity.receivedFrame) return;
         activity.receivedFrame=true;
-        RunReport.local(activity,"首个非纯色画面已提交 · 完整游戏核心 XRGB8888 → Android Surface · "+RunReport.resources(activity));
+        String output=activity.getIntent().getIntExtra("graphics",0)==2?"HNR Vulkan 纹理采样 → 交换链":"Android Surface";
+        RunReport.local(activity,"首个非纯色画面已提交 · 完整游戏核心 XRGB8888 → "+output+" · "+RunReport.resources(activity));
         activity.main.post(()->{
             activity.main.removeCallbacks(activity.firstFrameTimeout);
             if(!activity.stopping && !activity.finished) {
@@ -358,7 +359,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
                 String save=directory(new File(Players.home(this,player),"switch/save"));
                 int graphics=getIntent().getIntExtra("graphics",0);
                 RunReport.local(this,graphics==1?"兼容 1× · Accurate · 最近邻 · 短黑帧保护 150 ms":
-                        "标准 1× · Auto · 双线性");
+                        graphics==2?"HNR Vulkan 显示 · suyu 输出成帧 · 实验性纹理采样":"标准 1× · Auto · 双线性");
                 if(!stopping && !"QLaunch".equals(getIntent().getStringExtra("format"))) {
                     if(update!=null) update.probeBeforePlay(this,false,true);
                     else file.probeBeforePlay(this,"XCI".equals(getIntent().getStringExtra("format")),false);

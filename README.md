@@ -1,5 +1,7 @@
 # Horizon Native Runtime
 
+[0.34-test](docs/HNR-0.34-test.md) adds HNR block-linear texture conversion, SPIR-V resource linking and optional Vulkan presentation on Android. A separate Kenji-NX Windows test host used these resources in a live Tears of the Kingdom v1.0.0 session, including movement, camera control and shutdown. The APK still runs retail games with suyu. The new display option takes completed XRGB frames. Android device performance and standalone gameplay without suyu remain unverified.
+
 [0.33.1-test](docs/HNR-0.33.1-test.md) adds one-tap copying of the current launch report in error dialogs and removes the 150 MiB Java heap requirement for the independent NVN probe. It streams verified blocks into one temporary native image. Both supported programs passed on an Android virtual device with 24 MiB and 64 MiB managed heaps. This covers the offscreen probe only.
 
 [0.33-test](docs/HNR-0.33-test.md) executes the original NVN procedure loader, regional clear and submission routines from two verified Tears of the Kingdom revisions. HNR checks two Vulkan submissions on the same offscreen target without loading suyu. The test supplies the object state and inputs. Full game sessions still use the bundled core. Android virtual-device tests passed, physical Adreno testing is pending.

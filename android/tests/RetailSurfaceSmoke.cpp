@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Native Android callback test, built separately from the app. Exercise the
 // actual ANativeWindow producer and read its output via an ImageReader.
-// No game, emulator core or private console data is used.
+// Default input is synthetic. --rgbx accepts a single raw 1280x720 frame on stdin.
 // After preparing the app's NDK and libretro.h, run from the repository root:
 // $clang = 'work/native-toolchain/android-ndk-r28c/toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe'
-// & $clang --target=x86_64-linux-android26 -std=c++17 -O2 -Wall -Wextra -Werror -Iwork/021 -static-libstdc++ android/tests/RetailSurfaceSmoke.cpp android/native/graphics_vulkan.cpp -landroid -lmediandk -lvulkan -llog -ldl -o work/021/smoke
+// & $clang --target=x86_64-linux-android26 -std=c++17 -O2 -Wall -Wextra -Werror -Iwork/021 -Iwork/android-compat-build/native-x86_64 -static-libstdc++ android/tests/RetailSurfaceSmoke.cpp android/native/graphics_vulkan.cpp android/native/retail_vulkan.cpp android/native/nvn_resources.cpp -landroid -lmediandk -lvulkan -llog -ldl -o work/021/smoke
 // $adb = 'work/android-tools/platform-tools/adb.exe'
 // & $adb -s $serial push work/021/smoke /data/local/tmp/hnr-retail-check
 // & $adb -s $serial shell chmod 700 /data/local/tmp/hnr-retail-check
 // & $adb -s $serial shell /data/local/tmp/hnr-retail-check
 #include "../native/retail.cpp"
 #include "../native/graphics.hpp"
+#include "../native/nvn_resources.h"
 
 #include <media/NdkImageReader.h>
 #include <cstdio>
@@ -170,9 +171,81 @@ void test_vulkan(AImageReader* reader) {
     }
     std::puts("PASS GPU0 Vulkan BGRA8 1280x720 to Surface: Right moves the colored region");
 }
+void test_resources() {
+    // Two Z groups, two GOBs in Y. Check pitch, partial lanes and bounds.
+    std::vector<uint8_t> src(8192);
+    for (size_t i = 0; i < src.size(); ++i) src[i] = uint8_t(i + i / 512);
+    std::vector<uint8_t> out(68 * 9, 0xee);
+    CHECK(hnr_untile_slice(src.data(), src.size(), out.data(), out.size(), 65, 9, 2, 2, 2, 3)==0);
+    CHECK(out[0] == 10 && out[16] == 42 && out[32] == 10 && out[68] == 26);
+    CHECK(out[8*68+64] == 15 && out[8*68+65] == 0);
+    CHECK(hnr_untile_slice(src.data(), 7680, out.data(), out.size(), 65, 9, 2, 2, 2, 3)<0);
+    CHECK(hnr_untile_slice(src.data(), src.size(), out.data(), out.size()-1, 65, 9, 2, 2, 2, 3)<0);
+    uint32_t spv[] = {0x07230203,0x10000,0,4,0, 0x40047,1,33,0, 0x40047,1,34,1,
+                      0x40047,2,34,0, 0x40047,2,33,0, 0};
+    HnrSlot slots[] = {{1,0,27},{1,1,27}};
+    CHECK(hnr_link_spirv(spv,sizeof(spv),slots,1) < 0 && !spv[8]);
+    CHECK(hnr_link_spirv(spv,sizeof(spv)-4,slots,2) < 0 && !spv[8]);
+    CHECK(hnr_link_spirv(spv,sizeof(spv)-4,slots,1) == 1 && spv[8]==27 && !spv[20]);
+    std::puts("PASS 3D block-linear GOB, bounds, SPIR-V set isolation and malformed input");
+}
+
+void test_presenter(bool read_frame) {
+    AImageReader* reader = nullptr;
+    CHECK(AImageReader_newWithUsage(W, H, AIMAGE_FORMAT_RGBA_8888,
+        AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT, 3, &reader) == AMEDIA_OK);
+    ANativeWindow* window = nullptr;
+    CHECK(AImageReader_getWindow(reader, &window) == AMEDIA_OK && window);
+    Session state{window, "/system-test", "/save-test", W, H};
+    state.vulkan = state.accepted_format = true;
+    session = &state;
+    const int pitch = W*4+7;
+    std::vector<uint8_t> source(pitch * H, 0xee);
+    for (int y = 0; y < H; ++y) {
+        auto row = &source[y*pitch];
+        if (read_frame) CHECK(std::fread(row, 1, W*4, stdin) == W*4);
+        for (int x = 0; x < W; ++x) {
+            if (read_frame) std::swap(row[x*4], row[x*4+2]);
+            else {
+                row[x*4] = x;
+                row[x*4+1] = y;
+                row[x*4+2] = (x+y)/3;
+            }
+            row[x*4+3] = x+y;
+        }
+    }
+    for (int i = 0; i < 6; ++i) {
+        if (i == 4) state.presenter.reset();
+        if (!read_frame) source[0] ^= 1;
+        video(source.data(), W, H, pitch);
+        if (state.error) std::fprintf(stderr, "%s (%d)\n", state.error, state.present_error);
+        CHECK(!state.error && state.visible && state.presented == uint64_t(i+1));
+        AImage* image = nullptr;
+        CHECK(AImageReader_acquireNextImage(reader, &image)==AMEDIA_OK && image);
+        int stride, length;
+        uint8_t* data = nullptr;
+        CHECK(AImage_getPlaneRowStride(image, 0, &stride) == AMEDIA_OK && stride >= W*4);
+        CHECK(AImage_getPlaneData(image, 0, &data, &length) == AMEDIA_OK && data);
+        CHECK(length >= (H-1)*stride + W*4);
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                const uint8_t* p = &source[pitch*y+4*x];
+                const uint8_t* actual = &data[stride*y+4*x];
+                CHECK(actual[0]==p[2] && actual[1]==p[1] && actual[2]==p[0] && actual[3]==255);
+            }
+        AImage_delete(image);
+    }
+    state.presenter.reset();
+    session = nullptr;
+    AImageReader_delete(reader);
+    std::printf("PASS %s 1280x720 XRGB + padded pitch -> HNR Vulkan -> Android swapchain, 6 frames and recreation, exact RGBA\n",
+                read_frame ? "stdin RGBX" : "pattern");
+}
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    test_resources();
+    test_presenter(argc == 2 && std::strcmp(argv[1],"--rgbx")==0);
     test_input();
     test_fixed_buffers();
     AImageReader* reader = nullptr;
