@@ -132,7 +132,36 @@ public final class PackageCheck {
         }
     }
 
+    // Exercise wraparound of the 64 KiB history with the longest possible
+    // distance, overlapping matches and a nonzero offset in the destination.
+    static void streamingLz4() throws Exception {
+        ByteArrayOutputStream packed=new ByteArrayOutputStream();
+        int literals=65537, distance=65535, match=2*65536+7;
+        packed.write(0xff);
+        int n=literals-15;
+        while(n>=255) { packed.write(255); n-=255; }
+        packed.write(n);
+        byte[] reference=new byte[literals+match+5];
+        new Random(1).nextBytes(reference);
+        packed.write(reference,0,literals);
+        packed.write(distance&255);
+        packed.write(distance>>>8);
+        n=match-19;
+        while(n>=255) { packed.write(255); n-=255; }
+        packed.write(n);
+        for(int i=literals;i<literals+match;i++) reference[i]=reference[i-distance];
+        packed.write(0x50);
+        packed.write(reference,literals+match,5);
+        byte[] actual=new byte[reference.length+2];
+        HorizonPackage.inflate(packed.toByteArray(),0,packed.size(),actual,1,reference.length);
+        if(actual[0]!=0 || actual[actual.length-1]!=0 ||
+                !Arrays.equals(reference,Arrays.copyOfRange(actual,1,actual.length-1)))
+            throw new AssertionError("Sliding LZ4 history mismatch");
+        System.out.println("PASS LZ4 literal and overlapping match across multiple 64 KiB windows");
+    }
+
     public static void main(String[] argv) throws Exception {
+        streamingLz4();
         byte[] nsp=Files.readAllBytes(Path.of(argv[0]));
         byte[] code=HorizonPackage.load(new ByteArrayInputStream(nsp),nsp.length,false);
         if(code.length!=0x12000 || code[0x80]==0) throw new AssertionError("NSO image");

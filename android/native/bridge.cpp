@@ -210,6 +210,7 @@ Java_org_hnr_experimental_NativeRuntime_faultName(JNIEnv* env, jclass, jint inde
 #if defined(HNR_ENABLE_COMPAT_CPU)
 #include "menu_session.hpp"
 #include "nvn.hpp"
+#include <sys/mman.h>
 #include <fstream>
 #include <cstring>
 namespace {
@@ -274,21 +275,30 @@ public:
 #endif
 
 #if defined(HNR_ENABLE_COMPAT_CPU)
-// NvnProgram accepts only SHA-256 pinned NSOs and verifies all three segments.
+// A single anonymous mapping owns the decoded image until the trial ends.
+// The callback writes verified chunks directly into it. No Java image array,
+// GetByteArrayElements copy, temporary file or persistent native handle.
 extern "C" JNIEXPORT jstring JNICALL
-Java_org_hnr_experimental_NvnProgram_replay(JNIEnv* env, jclass, jbyteArray image) {
-    const jsize len=env->GetArrayLength(image);
-    auto* bytes=env->GetByteArrayElements(image,nullptr);
-    if (!bytes) return nullptr;
-    std::string result;
+Java_org_hnr_experimental_NvnProgram_replay(JNIEnv* env, jobject program, jint len) {
+    if (len<=0 || len>80*1024*1024) return env->NewStringUTF("未执行 · 程序镜像大小异常");
+    auto cls=env->GetObjectClass(program);
+    if (!cls) return nullptr;
+    auto decode=env->GetMethodID(cls,"decodeInto","(Ljava/nio/ByteBuffer;)V");
+    if (!decode) return nullptr;
+    auto* bytes=static_cast<uint8_t*>(mmap(nullptr,len,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0));
+    if (bytes==MAP_FAILED) return env->NewStringUTF("未执行 · 无法分配程序镜像内存");
+    auto release=[len](uint8_t* memory){ munmap(memory,len); };
+    std::unique_ptr<uint8_t,decltype(release)> image(bytes,release);
+    auto buffer=env->NewDirectByteBuffer(bytes,len);
+    if (!buffer) return nullptr;
+    env->CallVoidMethod(program,decode,buffer);
+    env->DeleteLocalRef(buffer);
+    if (env->ExceptionCheck()) return nullptr;
     try {
-        result=hnr::replay_nvn(reinterpret_cast<const uint8_t*>(bytes),len);
+        return env->NewStringUTF(hnr::replay_nvn(bytes,len).c_str());
     } catch (const std::bad_alloc&) {
-        env->ReleaseByteArrayElements(image,bytes,JNI_ABORT);
         return env->NewStringUTF("未通过 · 验证内存不足");
     }
-    env->ReleaseByteArrayElements(image,bytes,JNI_ABORT);
-    return env->NewStringUTF(result.c_str());
 }
 
 // Independent of the retail renderer and guest content. Exercise every tile,

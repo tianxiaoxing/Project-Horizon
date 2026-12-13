@@ -347,26 +347,66 @@ final class HorizonPackage {
         return ram;
     }
 
-    // LZ4 raw block, including overlapping matches.
+    // Raw LZ4 matches can reach back at most 65535 bytes. A circular history
+    // lets the same decoder write to a small Java array or a native mapping.
     static void inflate(byte[] src,int i,int packed,byte[] dst,int o,int size) throws IOException {
         require(i>=0 && packed>0 && i<=src.length-packed && o>=0 && size>0 && o<=dst.length-size);
-        int end=i+packed, base=o, limit=o+size;
-        while(i<end) {
-            int token=src[i++]&255, n=token>>>4;
-            if(n==15) { int x; do { require(i<end); x=src[i++]&255; require(x<=limit-o-n); n+=x; } while(x==255); }
-            require(n<=end-i && n<=limit-o);
-            System.arraycopy(src,i,dst,o,n);
-            i+=n; o+=n;
-            if(i==end) break;
-            require(end-i>=2);
-            int distance=(src[i]&255)|((src[i+1]&255)<<8);
-            i+=2;
-            require(distance>0 && distance<=o-base);
+        inflate(new DataInputStream(new ByteArrayInputStream(src,i,packed)),packed,ByteBuffer.wrap(dst,o,size));
+    }
+
+    static void inflate(DataInputStream src,int packed,ByteBuffer dst) throws IOException {
+        final int window=65536,mask=window-1;
+        byte[] history=new byte[window];
+        int size=dst.remaining(),o=0;
+        while(packed>0) {
+            int token=src.readUnsignedByte(), n=token>>>4;
+            packed--;
+            if(n==15) {
+                int x;
+                do {
+                    require(packed>0);
+                    packed--;
+                    x=src.readUnsignedByte();
+                    require(x<=size-o-n);
+                    n+=x;
+                } while(x==255);
+            }
+            require(n<=packed && n<=size-o);
+            packed-=n;
+            while(n>0) {
+                int count=Math.min(n,window-(o&mask));
+                src.readFully(history,o&mask,count);
+                n-=count;
+                o+=count;
+                if((o&mask)==0) dst.put(history);
+            }
+            if(packed==0) break;
+            require(packed>=2);
+            int distance=src.readUnsignedByte()|(src.readUnsignedByte()<<8);
+            packed-=2;
+            require(distance>0 && distance<=o);
             n=(token&15)+4;
-            if(n==19) { int x; do { require(i<end); x=src[i++]&255; require(x<=limit-o-n); n+=x; } while(x==255); }
-            require(n<=limit-o);
-            for(int j=0;j<n;j++,o++) dst[o]=dst[o-distance];
+            if(n==19) {
+                int x;
+                do {
+                    require(packed>0);
+                    packed--;
+                    x=src.readUnsignedByte();
+                    require(x<=size-o-n);
+                    n+=x;
+                } while(x==255);
+            }
+            require(n<=size-o);
+            while(n>0) {
+                int count=Math.min(n,window-(o&mask));
+                int start=o&mask;
+                for(int at=start;at<start+count;at++) history[at]=history[(at-distance)&mask];
+                n-=count;
+                o+=count;
+                if((o&mask)==0) dst.put(history);
+            }
         }
-        require(o==limit);
+        require(o==size);
+        dst.put(history,0,o&mask);
     }
 }

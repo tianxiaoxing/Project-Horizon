@@ -28,12 +28,13 @@ function Run($cmd, [string[]]$arguments) {
     <instrumentation android:name="org.hnr.experimental.NetDriveCheck" android:targetPackage="org.hnr.experimental" />
     <instrumentation android:name="org.hnr.experimental.DriveResumeCheck" android:targetPackage="org.hnr.experimental" />
     <instrumentation android:name="org.hnr.experimental.PlayersCheck" android:targetPackage="org.hnr.experimental" />
+    <instrumentation android:name="org.hnr.experimental.ReportCheck" android:targetPackage="org.hnr.experimental" />
     <instrumentation android:name="org.hnr.experimental.VirtualPadCheck" android:targetPackage="org.hnr.experimental" />
 </manifest>
 "@ | Set-Content -LiteralPath "$work/AndroidManifest.xml" -Encoding utf8
 
 Run "$javaBin/javac.exe" @('-encoding','UTF-8','--release','11','-classpath',"$androidJar;$targetClasses",
-    '-d',$classes,"$PSScriptRoot/NativeIntegration.java","$PSScriptRoot/NszCheck.java","$PSScriptRoot/NetDriveCheck.java","$PSScriptRoot/DriveResumeCheck.java","$PSScriptRoot/PlayersCheck.java","$PSScriptRoot/VirtualPadCheck.java")
+    '-d',$classes,"$PSScriptRoot/NativeIntegration.java","$PSScriptRoot/NszCheck.java","$PSScriptRoot/NetDriveCheck.java","$PSScriptRoot/DriveResumeCheck.java","$PSScriptRoot/PlayersCheck.java","$PSScriptRoot/VirtualPadCheck.java","$PSScriptRoot/ReportCheck.java")
 Run "$javaBin/jar.exe" @('--create','--file',"$work/classes.jar",'-C',$classes,'.')
 Run "$javaBin/java.exe" @('-cp',"$bt/lib/d8.jar",'com.android.tools.r8.D8','--min-api','26','--lib',$androidJar,
     '--classpath',$targetClasses,'--output',$work,"$work/classes.jar")

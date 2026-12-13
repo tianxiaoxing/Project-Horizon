@@ -33,6 +33,7 @@ public final class DriveService extends Service {
         } catch(RuntimeException failed) {
             temporaryLink=null;
             transfer.status="系统未允许启动后台下载，请回到 HNR 前台重试";
+            RunReport.event(activity,"网盘 · "+transfer.status);
             running=false;
         }
     }
@@ -49,6 +50,7 @@ public final class DriveService extends Service {
             startForeground(ID,notice());
         } catch(RuntimeException blocked) {
             job.status="系统未允许启动下载服务，请检查 HNR 后台权限";
+            RunReport.event(this,"网盘 · "+job.status);
             running=false;
             stopSelf();
             return START_NOT_STICKY;

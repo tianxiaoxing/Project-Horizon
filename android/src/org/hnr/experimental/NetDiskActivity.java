@@ -193,7 +193,10 @@ public final class NetDiskActivity extends Activity {
                     cookies.flush();
                     if(!isFinishing() && !isDestroyed()) welcome(null);
                 });
-            } catch(RuntimeException failure) { welcome("无法清除网页登录状态，请检查系统 WebView"); }
+            } catch(RuntimeException failure) {
+            RunReport.event(this,"网盘 · 网页登录状态清除失败");
+            welcome("无法清除网页登录状态，请检查系统 WebView");
+        }
         }).show();
     }
     private void destination() {
@@ -255,7 +258,10 @@ public final class NetDiskActivity extends Activity {
         center.addView(hint,F,dp(compact?36:52));
         LinearLayout controls=row();
         add(controls,button("登录"+drive.title,true,this::login));
-        if(error!=null) add(controls,button("重试",false,()->load(current==null?favorite():current)));
+        if(error!=null) {
+            add(controls,button("重试",false,()->load(current==null?favorite():current)));
+            add(controls,reportButton());
+        }
         center.addView(controls,W,W);
         body(center);
         location=text("下载到   "+new DriveDestination(this).path,13,muted);
@@ -322,6 +328,7 @@ public final class NetDiskActivity extends Activity {
             browser.loadUrl(drive.home);
         } catch(RuntimeException failure) {
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            RunReport.event(this,"网盘 · 登录页面启动失败");
             if(transfer!=null) {transfer.status="请更新系统 WebView 后重试";showTransfer();}
             else welcome("无法打开登录页，请更新 Android System WebView");
         }
@@ -546,6 +553,12 @@ public final class NetDiskActivity extends Activity {
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},30);
         }
     }
+    private TextView reportButton() {
+        TextView copy=button("复制本次报告",false,null);
+        copy.setOnClickListener(v->RunReport.copyCurrent(this,v));
+        return copy;
+    }
+
     private void showTransfer() {
         refresh.removeCallbacks(tick);
         resetView();
@@ -565,7 +578,10 @@ public final class NetDiskActivity extends Activity {
         amount=text("",15,ink);
         content.addView(amount,F,dp(30));
         stage=text("",14,muted);stage.setSingleLine(false);stage.setMaxLines(2);
-        content.addView(stage,F,dp(52));
+        LinearLayout status=row();
+        flex(status,stage);
+        if(!showingRunning) add(status,reportButton());
+        content.addView(status,F,dp(52));
         LinearLayout actions=row();
         if(showingRunning) {
             add(actions,button("暂停下载",true,()->transfer.pause=true));
@@ -616,7 +632,11 @@ public final class NetDiskActivity extends Activity {
                     });
                 } catch(IOException | RuntimeException error) {
                     runOnUiThread(()->{
-                        if(!isDestroyed() && !isFinishing()) {transfer.status=problem(error);showTransfer();}
+                        if(!isDestroyed() && !isFinishing()) {
+                            RunReport.event(this,"网盘 · 移除任务失败 · "+error.getClass().getSimpleName());
+                            transfer.status=problem(error);
+                            showTransfer();
+                        }
                     });
                 }
             });

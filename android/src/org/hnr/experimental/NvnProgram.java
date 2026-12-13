@@ -13,7 +13,7 @@ import javax.crypto.Cipher;
 
 /** Loads only the tested executable from the user's local, read-only package.
  * No decrypted program, file name or key material goes to disk or to the report. */
-final class NvnProgram {
+final class NvnProgram extends InputStream {
     private static final long TITLE=0x0100f2c0115b6000L;
     private static final String V0="faf81f8a609ff61a6322d04948132b5929af9f6e2398e0e0ebbe819b8ba3eaab";
     private static final String UPDATE="1664b8cf664524d90ca64deb3ce41709266457df966dcb499485267554eb8cec";
@@ -22,13 +22,7 @@ final class NvnProgram {
     private static ByteBuffer le(byte[] b) { return ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN); }
 
     // Null means there is no matching program. A bad program stops this check only.
-    static NsoImage load(File file,File config,boolean card) throws IOException,GeneralSecurityException {
-        try(FileInputStream in=new FileInputStream(file)) {
-            return load(in,config,card);
-        }
-    }
-
-    private static NsoImage load(FileInputStream in,File config,boolean card) throws IOException,GeneralSecurityException {
+    static NvnProgram open(FileInputStream in,File config,boolean card) throws IOException,GeneralSecurityException {
         TitleIcon reader=new TitleIcon(config,true);
         if(!reader.available()) throw new IOException("本机配置不可用");
         FileChannel ch=in.getChannel();
@@ -69,37 +63,100 @@ final class NvnProgram {
             byte[] hashes=meta.doFinal(TitleIcon.bytes(ch,start+begin+table,(int)tableSize));
             match(digest.digest(hashes),fs,8);
             Cipher cipher=reader.sectionCipher(h,fs,begin+pfs,ticket);
-            long pos=start+begin+pfs;
-            byte[] first=block(ch,pos,BLOCK,cipher,hashes,0,digest);
-            ByteArrayInputStream names=new ByteArrayInputStream(first);
-            HorizonPackage.Entry main=HorizonPackage.index(new DataInputStream(names),bytes,false,false).get("main");
-            if(main==null || (main.length!=36549681L && main.length!=36957366L)) throw new IOException(UNKNOWN);
-            long offset=first.length-names.available()+main.offset;
-            if(offset<0 || offset>bytes-main.length) throw new IOException("main 越界");
-            // Bound the peak heap before reading a large image in the game process.
-            Runtime vm=Runtime.getRuntime();
-            if(vm.maxMemory()-vm.totalMemory()+vm.freeMemory()<150L*1024*1024)
-                throw new IOException("可用应用堆不足，跳过独立验证");
-            byte[] executable=new byte[(int)main.length];
-            for(int at=0;at<bytes;at+=BLOCK) {
-                byte[] chunk=at==0 ? first : block(ch,pos+at,(int)Math.min(BLOCK,bytes-at),cipher,hashes,at/BLOCK,digest);
-                long from=Math.max(at,offset),to=Math.min(at+chunk.length,offset+main.length);
-                if(to>from) System.arraycopy(chunk,(int)(from-at),executable,(int)(from-offset),(int)(to-from));
-            }
-            String identity=RuntimeCore.imageId(executable);
-            if(!V0.equals(identity) && !UPDATE.equals(identity)) throw new IOException(UNKNOWN);
-            return NsoImage.decodeVerifiedMain(executable);
+            return new NvnProgram(ch,start+begin+pfs,(int)bytes,cipher,hashes);
         }
         return null;
     }
 
-    private static byte[] block(FileChannel ch,long pos,int size,Cipher cipher,byte[] hashes,int number,MessageDigest sha)
+    private final FileChannel channel;
+    private final long origin;
+    private final int length,begin,end;
+    final int imageSize;
+    private final Cipher cipher;
+    private final byte[] hashes;
+    private final MessageDigest blockDigest,programDigest;
+    private final byte[] encrypted=new byte[BLOCK],plain=new byte[BLOCK];
+    private int next,at,stop;
+
+    private NvnProgram(FileChannel channel,long origin,int length,Cipher cipher,byte[] hashes)
             throws IOException,GeneralSecurityException {
-        byte[] src=TitleIcon.bytes(ch,pos,size);
-        byte[] data=hashes.length==(number+1)*32 ? cipher.doFinal(src) : cipher.update(src);
-        if(data==null || data.length!=size) throw new IOException("本机 CTR 流未返回完整数据块");
-        match(sha.digest(data),hashes,number*32);
-        return data;
+        this.channel=channel;
+        this.origin=origin;
+        this.length=length;
+        this.cipher=cipher;
+        this.hashes=hashes;
+        blockDigest=MessageDigest.getInstance("SHA-256");
+        programDigest=MessageDigest.getInstance("SHA-256");
+        readBlock();
+        ByteArrayInputStream names=new ByteArrayInputStream(plain);
+        HorizonPackage.Entry main=HorizonPackage.index(new DataInputStream(names),length,false,false).get("main");
+        if(main==null || (main.length!=36549681L && main.length!=36957366L)) throw new IOException(UNKNOWN);
+        long offset=BLOCK-names.available()+main.offset;
+        if(offset<0 || offset>length-main.length) throw new IOException("main 越界");
+        begin=(int)offset;
+        end=begin+(int)main.length;
+        imageSize=main.length==36549681L?0x4597990:0x4672c50;
+        exposeMain(0);
+    }
+
+    // One checked ExeFS block at a time. Hash the exact bytes delivered to
+    // the decoder (including NSO padding), without retaining a second image.
+    private void readBlock() throws IOException {
+        int count=Math.min(BLOCK,length-next);
+        ByteBuffer src=ByteBuffer.wrap(encrypted,0,count);
+        while(src.hasRemaining()) if(channel.read(src,origin+next+src.position())<=0) throw new EOFException();
+        try {
+            int written=next+count==length?cipher.doFinal(encrypted,0,count,plain):cipher.update(encrypted,0,count,plain);
+            if(written!=count) throw new IOException("本机 CTR 流未返回完整数据块");
+        } catch(GeneralSecurityException failure) {
+            throw new IOException("ExeFS 分块读取失败",failure);
+        }
+        blockDigest.update(plain,0,count);
+        match(blockDigest.digest(),hashes,(next/BLOCK)*32);
+        next+=count;
+    }
+
+    private void exposeMain(int start) {
+        stop=Math.min(next,end)-start;
+        at=Math.min(stop,Math.max(0,begin-start));
+        programDigest.update(plain,at,stop-at);
+    }
+
+    private boolean availableBlock() throws IOException {
+        while(at==stop && next<end) {
+            int start=next;
+            readBlock();
+            exposeMain(start);
+        }
+        return at<stop;
+    }
+
+    @Override public int read() throws IOException {
+        return availableBlock()?plain[at++]&255:-1;
+    }
+
+    @Override public int read(byte[] dst,int off,int len) throws IOException {
+        if(off<0 || len<0 || off>dst.length-len) throw new IndexOutOfBoundsException();
+        if(len==0) return 0;
+        if(!availableBlock()) return -1;
+        int count=Math.min(len,stop-at);
+        System.arraycopy(plain,at,dst,off,count);
+        at+=count;
+        return count;
+    }
+
+    // JNI calls this synchronously on a zeroed anonymous mapping. Do not
+    // retain its buffer. No guest instruction runs until all checks succeed.
+    void decodeInto(ByteBuffer image) throws IOException {
+        NsoImage.decodeMain(new DataInputStream(this),end-begin,image);
+        if(availableBlock()) throw new IOException("NSO0 主程序读取不完整");
+        while(next<length) readBlock();
+        StringBuilder hex=new StringBuilder(64);
+        for(byte value:programDigest.digest()) {
+            hex.append(Character.forDigit((value>>>4)&15,16));
+            hex.append(Character.forDigit(value&15,16));
+        }
+        if(!(imageSize==0x4597990?V0:UPDATE).contentEquals(hex)) throw new IOException(UNKNOWN);
     }
 
     private static void match(byte[] actual,byte[] expected,int offset) throws IOException {
@@ -108,12 +165,12 @@ final class NvnProgram {
     }
 
     static String verify(FileInputStream source,File config,boolean card) throws IOException,GeneralSecurityException {
-        NsoImage main=load(source,config,card);
+        NvnProgram main=open(source,config,card);
         if(main==null) return UNKNOWN;
         System.loadLibrary("hnr_runtime");
-        String version=main.image.length==0x4597990?"v0":"1.1.0";
-        return "王国之泪 "+version+" · "+replay(main.image);
+        String version=main.imageSize==0x4597990?"v0":"1.1.0";
+        return "王国之泪 "+version+" · "+main.replay(main.imageSize);
     }
 
-    private static native String replay(byte[] image);
+    private native String replay(int bytes) throws IOException;
 }

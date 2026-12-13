@@ -1,5 +1,7 @@
 # Horizon Native Runtime
 
+[0.33.1-test](docs/HNR-0.33.1-test.md) adds one-tap copying of the current launch report in error dialogs and removes the 150 MiB Java heap requirement for the independent NVN probe. It streams verified blocks into one temporary native image. Both supported programs passed on an Android virtual device with 24 MiB and 64 MiB managed heaps. This covers the offscreen probe only.
+
 [0.33-test](docs/HNR-0.33-test.md) executes the original NVN procedure loader, regional clear and submission routines from two verified Tears of the Kingdom revisions. HNR checks two Vulkan submissions on the same offscreen target without loading suyu. The test supplies the object state and inputs. Full game sessions still use the bundled core. Android virtual-device tests passed, physical Adreno testing is pending.
 
 [0.32-test](docs/HNR-0.32-test.md) routes the tested libnx applications' own framebuffer requests through HNR nvdrv, NvMap and VI. A reusable Vulkan compute pipeline converts tiled RGBA8 frames. The original hbmenu still uses its graphics bridge. Commercial games still render in the bundled core. Android virtual-device tests passed, physical Adreno verification is pending.

@@ -2,15 +2,26 @@
 package org.hnr.experimental;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
 
 /** Host regression for the two locally supplied, read-only program revisions.
  * The game, local configuration and decoded code never go in the test APK. */
 public final class NvnProgramCheck {
     private static void check(File source, File config, boolean card, String digest) throws Exception {
-        NsoImage program=NvnProgram.load(source,config,card);
-        if(program==null || !digest.equals(RuntimeCore.imageId(program.image)))
-            throw new AssertionError("Decoded title image mismatch");
-        System.out.println("PASS "+(card?"v0":"1.1.0")+" ExeFS and decoded main ("+program.image.length+" bytes)");
+        try(FileInputStream in=new FileInputStream(source)) {
+            NvnProgram program=NvnProgram.open(in,config,card);
+            if(program==null) throw new AssertionError("Program not found");
+            ByteBuffer image=ByteBuffer.allocateDirect(program.imageSize);
+            program.decodeInto(image);
+            MessageDigest sha=MessageDigest.getInstance("SHA-256");
+            sha.update(image);
+            StringBuilder hex=new StringBuilder();
+            for(byte b:sha.digest()) hex.append(String.format("%02x",b&255));
+            if(!digest.contentEquals(hex)) throw new AssertionError("Decoded title image mismatch");
+            System.out.println("PASS "+(card?"v0":"1.1.0")+" ExeFS and decoded main ("+program.imageSize+" bytes)");
+        }
     }
 
     public static void main(String[] args) throws Exception {

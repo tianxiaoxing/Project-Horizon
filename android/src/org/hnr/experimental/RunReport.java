@@ -221,6 +221,63 @@ final class RunReport {
         return boot<0?log:log.substring(log.lastIndexOf('\n',boot)+1);
     }
 
+    static AlertDialog showCopyable(Activity a,AlertDialog.Builder builder) {
+        AlertDialog box=builder.setNeutralButton("复制本次报告",null).show();
+        // Keep the message and the original actions visible after copying.
+        box.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->copyCurrent(a,v));
+        return box;
+    }
+
+    // The queue drains pending error and return events before the local read.
+    // Never copy the visible dialog message, which can include provider data.
+    static void copyCurrent(Activity a,android.view.View button) {
+        button.setEnabled(false);
+        Context app=a.getApplicationContext();
+        IO.execute(()->{
+            String body;
+            try { body=copyText(update(app,null,false,false).text); }
+            catch(IOException | RuntimeException failure) {
+                Log.w(TAG,"Report read failed: "+failure.getClass().getSimpleName());
+                body=null;
+            }
+            String text=body;
+            a.runOnUiThread(()->{
+                if(a.isFinishing() || a.isDestroyed()) return;
+                button.setEnabled(true);
+                if(text==null || text.isEmpty()) {
+                    Toast.makeText(a,"本次报告暂不可用，请稍后重试",Toast.LENGTH_LONG).show();
+                    return;
+                }
+                try {
+                    ClipboardManager clipboard=a.getSystemService(ClipboardManager.class);
+                    if(clipboard==null) throw new IllegalStateException("clipboard unavailable");
+                    clipboard.setPrimaryClip(ClipData.newPlainText("HNR 本次报告",text));
+                    if(button instanceof Button) {
+                        Button b=(Button)button;
+                        b.setText("已复制");
+                        b.postDelayed(()->b.setText("复制本次报告"),1800);
+                    } else Toast.makeText(a,"本次报告已复制",Toast.LENGTH_SHORT).show();
+                } catch(RuntimeException unavailable) {
+                    Log.w(TAG,"Clipboard unavailable: "+unavailable.getClass().getSimpleName());
+                    Toast.makeText(a,"无法访问剪贴板，请在运行报告中分享",Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+    }
+
+    // The journal uses fixed events. Also remove sensitive tokens from
+    // historical entries before exposing a report to other apps.
+    private static String redact(String text) {
+        return text.replaceAll("(?i)(?:content|https?|file)://[^\\r\\n]*|/(?:sdcard|storage|data|mnt)/[^\\r\\n]*","[已隐藏地址]")
+                   .replaceAll("(?i)(?:\\b(?:authorization|cookie|access_token|refresh_token|password|secret|token|[a-z0-9_]*key(?:_[0-9a-f]{2})?)\\s*[:=])[^\\r\\n]*","[已隐藏凭据]")
+                   .replaceAll("(?i)\\b[0-9a-f]{32,}\\b","[已隐藏数据]");
+    }
+
+    static String copyText(String journal) {
+        String recent=latestBoot(journal).trim();
+        return recent.isEmpty()?"":INSTRUCTIONS+"\n\n"+redact(recent);
+    }
+
     private static void show(Activity a,Snapshot report) {
         if(a.isFinishing() || a.isDestroyed()) return;
         ScrollView scroll=new ScrollView(a);
@@ -231,18 +288,16 @@ final class RunReport {
         body.setTextIsSelectable(true);
         body.setText(report.text);
         scroll.addView(body);
-        String text=INSTRUCTIONS+"\n\n"+report.text;
-        new AlertDialog.Builder(a).setTitle("运行报告 · "+report.location).setView(scroll)
+        String text=INSTRUCTIONS+"\n\n"+redact(report.text);
+        AlertDialog dialog=new AlertDialog.Builder(a).setTitle("运行报告 · "+report.location).setView(scroll)
             .setNegativeButton("关闭",null)
             .setNeutralButton("分享报告",(d,i)->{
                 Intent share=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,text);
                 try { a.startActivity(Intent.createChooser(share,"分享运行报告")); }
                 catch(ActivityNotFoundException e) { Toast.makeText(a,"没有可用的分享应用",Toast.LENGTH_SHORT).show(); }
             })
-            .setPositiveButton("复制给 DShGo",(d,i)->{
-                a.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("HNR 本次启动",INSTRUCTIONS+"\n\n"+latestBoot(report.text)));
-                Toast.makeText(a,"已复制本次启动记录，完整历史可用「分享报告」",Toast.LENGTH_SHORT).show();
-            }).show();
+            .setPositiveButton("复制本次报告",null).show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->copyCurrent(a,v));
         scroll.post(()->scroll.fullScroll(android.view.View.FOCUS_DOWN));
     }
 }

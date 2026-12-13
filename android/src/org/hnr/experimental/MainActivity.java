@@ -58,6 +58,7 @@ public final class MainActivity extends Activity {
     private byte[] pendingMain;
     private String retailId, retailOutcome, updateFor;
     private long retailStart;
+    private boolean retailFailed;
     private volatile int homebrewActions;
     private boolean onHome;
     private int quickLaunch=-1;
@@ -238,7 +239,11 @@ public final class MainActivity extends Activity {
                     "口袋迷宫".equals(title) ? "口袋迷宫    方向键移动蓝块，抵达金色出口通关。B 返回程序库" : title,editor);
                 runSelected();
             }
-            public void error(String detail) { libraryStatus.setText("菜单运行失败 · " + detail); }
+            public void error(String detail) {
+                RunReport.event(MainActivity.this,"hbmenu 运行失败 · "+CoreDiagnosis.category(detail));
+                libraryStatus.setText("菜单运行失败 · " + detail);
+                showProblem("菜单运行失败",detail);
+            }
         });
         libraryPage.addView(menu,new LinearLayout.LayoutParams(-1,0,1));
         libraryStatus = new TextView(this);
@@ -424,7 +429,8 @@ public final class MainActivity extends Activity {
             desktop();
             if(i>=0) home.selectGame(i);
             home.cue(HomeFeedback.RETURN);
-            home.notice(result);
+            if(result.startsWith("无法运行 · ")) showProblem("程序运行失败",result);
+            else home.notice(result);
             return;
         }
         showPage(libraryPage);
@@ -676,8 +682,12 @@ public final class MainActivity extends Activity {
             } catch(IOException | RuntimeException error) {
                 RunReport.event(this,"网盘目录暂不可用 · "+error.getClass().getSimpleName());
                 runOnUiThread(()->{
-                    if(!closed) new android.app.AlertDialog.Builder(this).setTitle("网盘目录暂不可用")
-                        .setMessage("可能正在同步，请检查网盘登录状态、网络及目录权限。")
+                    if(closed) return;
+                    android.widget.Button copy=new android.widget.Button(this);
+                    copy.setText("复制本次报告");
+                    copy.setOnClickListener(v->RunReport.copyCurrent(this,v));
+                    new android.app.AlertDialog.Builder(this,gameTheme()).setTitle("网盘目录暂不可用")
+                        .setMessage("可能正在同步，请检查网盘登录状态、网络及目录权限。").setView(copy)
                         .setNeutralButton("管理",(d,k)->cloudOptions())
                         .setPositiveButton("重试",(d,k)->browseCloud(parent,title,back)).setNegativeButton("关闭",null).show();
                 });
@@ -738,7 +748,8 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->{
                 if(closed) return;
                 dialog.dismiss();
-                if(message!=null) lastOutcome=message;
+                if(message!=null && !cancelTransfer.get()) showProblem("网盘下载未完成",message);
+                else if(message!=null) lastOutcome=message;
                 else lastOutcome="已下载 · "+lastOutcome;
                 home.cue(message==null?HomeFeedback.OK:cancelTransfer.get()?HomeFeedback.BACK:HomeFeedback.ERROR);
             });
@@ -768,9 +779,15 @@ public final class MainActivity extends Activity {
             else {updateFor=game.id;pickDocument(PICK_UPDATE);}
         }).setNegativeButton("取消",null).show();
     }
+    private void showProblem(String title,String message) {
+        if(closed || isFinishing() || isDestroyed()) return;
+        RunReport.showCopyable(this,new android.app.AlertDialog.Builder(this,gameTheme())
+            .setTitle(title).setMessage(message).setPositiveButton("知道了",null));
+    }
+
     private void checkNvn(GameTitle game) {
         android.app.AlertDialog progress=new android.app.AlertDialog.Builder(this,gameTheme())
-                .setTitle("HNR NVN → Vulkan").setMessage("正在只读检查游戏程序…")
+                .setTitle("HNR NVN → Vulkan").setMessage("正在分块读取并验证游戏程序…")
                 .setCancelable(false).show();
         submit(()->{
             String text;
@@ -789,9 +806,9 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->{
                 if(closed || isFinishing()) return;
                 progress.dismiss();
-                new android.app.AlertDialog.Builder(this,gameTheme()).setTitle("HNR NVN → Vulkan")
+                RunReport.showCopyable(this,new android.app.AlertDialog.Builder(this,gameTheme()).setTitle("HNR NVN → Vulkan")
                         .setMessage(result+"\n\n仅检查原程序的部分图形调用。使用测试参数，不启动完整游戏，不读写存档。")
-                        .setPositiveButton("返回桌面",null).show();
+                        .setPositiveButton("返回桌面",null));
             });
         });
     }
@@ -830,7 +847,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(()->{games.remove(game);lastOutcome="已卸载，存档已保留";});
             } catch(IOException | RuntimeException e) {
                 RunReport.event(this,"卸载失败 · "+e.getClass().getSimpleName());
-                runOnUiThread(()->lastOutcome="未能完成卸载，请检查游戏文件和访问权限");
+                runOnUiThread(()->showProblem("未能完成卸载","请检查游戏文件和访问权限"));
             }
         })).show();
     }
@@ -882,7 +899,10 @@ public final class MainActivity extends Activity {
             return true;
         } catch(IOException | RuntimeException e) {
             RunReport.event(this,"游戏目录读取失败 · "+e.getClass().getSimpleName());
-            runOnUiThread(()->lastOutcome="目录不可用，请在游戏目录中重新选择本机文件夹");
+            runOnUiThread(()->{
+                lastOutcome="目录不可用，请在游戏目录中重新选择本机文件夹";
+                if(manual) showProblem("游戏目录读取失败",lastOutcome);
+            });
             return false;
         }
     }
@@ -904,8 +924,8 @@ public final class MainActivity extends Activity {
             } catch(HorizonPackage.FullPackage full) {
                 runOnUiThread(()->pendingGame=source);
             } catch(IOException | SecurityException error) {
-                runOnUiThread(()->lastOutcome="无法读取目录游戏，请刷新目录并检查文件完整性");
                 RunReport.event(this,"目录游戏读取失败 · "+error.getClass().getSimpleName());
+                runOnUiThread(()->showProblem("无法读取目录游戏","请刷新目录并检查文件完整性"));
             }
         });
     }
@@ -918,7 +938,7 @@ public final class MainActivity extends Activity {
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         try { startActivityForResult(intent, request); }
-        catch (android.content.ActivityNotFoundException error) { event("fault", "", "NO_DOCUMENT_PICKER"); }
+        catch (android.content.ActivityNotFoundException error) { importFailure("系统没有可用的文件选择器"); }
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
@@ -990,6 +1010,7 @@ public final class MainActivity extends Activity {
             retailOutcome=returned ? data.getStringExtra("outcome") : "游戏进程异常中止";
             boolean frame=returned && data.getBooleanExtra("frame",false);
             boolean cleanExit=frame && data.getBooleanExtra("cleanExit",false);
+            retailFailed=!cleanExit && !"已取消载入".equals(retailOutcome);
             if(!cleanExit && returned) RunReport.event(this,"会话结果 · "+CoreDiagnosis.category(retailOutcome));
             RunReport.returned(this,cleanExit,frame,!returned,retailStart);
             home.cue(cleanExit?HomeFeedback.RETURN:retailOutcome.contains("取消")?HomeFeedback.BACK:HomeFeedback.ERROR);
@@ -1185,8 +1206,7 @@ public final class MainActivity extends Activity {
             if(closed) return;
             lastOutcome=message;
             home.cue(HomeFeedback.ERROR);
-            new android.app.AlertDialog.Builder(this).setTitle("无法导入")
-                .setMessage(message).setPositiveButton("知道了",null).show();
+            showProblem("无法导入",message);
         });
     }
 
@@ -1199,6 +1219,7 @@ public final class MainActivity extends Activity {
 
     private void launchRetail(GameTitle game,android.net.Uri update) {
         if(retailId!=null) return;
+        retailFailed=false;
         retailId=game.id;
         retailStart=System.currentTimeMillis();
         RunReport.launch(this,GameFolder.scanned(game)?"目录 "+game.format:game.source==null?"原生桌面 qlaunch 23.5.0":"完整 "+game.format,update!=null);
@@ -1222,6 +1243,7 @@ public final class MainActivity extends Activity {
             startActivityForResult(request,RETAIL);
             overridePendingTransition(android.R.anim.fade_in,android.R.anim.fade_out);
         } catch(android.content.ActivityNotFoundException | SecurityException error) {
+            retailFailed=true;
             retailOutcome="系统拒绝启动游戏进程，请重新选择游戏文件";
             RunReport.event(this,"系统拒绝启动游戏进程");
             RunReport.returned(this,false,false,false,retailStart);
@@ -1235,7 +1257,9 @@ public final class MainActivity extends Activity {
             if(games.get(i).id.equals(retailId)) { home.selectGame(i); break; }
         if("qlaunch".equals(retailId)) retailOutcome="qlaunch  ·  "+retailOutcome;
         lastOutcome=retailOutcome;
-        home.notice(retailOutcome);
+        if(retailFailed) showProblem("游戏运行异常",retailOutcome);
+        else home.notice(retailOutcome);
+        retailFailed=false;
         retailOutcome=retailId=null;
     }
 
@@ -1318,6 +1342,7 @@ public final class MainActivity extends Activity {
                 }
             } catch(IOException error) {
                 String reason=String.valueOf(error.getMessage());
+                RunReport.event(this,"自制程序运行失败 · "+CoreDiagnosis.category(reason));
                 publishNativeOutcome("无法运行 · "+reason,eventLine("fault",session,reason));
             } finally {
                 RunReport.event(this,"自制程序提交帧数 "+frames[0]+" · 按键事件 "+homebrewActions);
@@ -1359,6 +1384,7 @@ public final class MainActivity extends Activity {
                     } else {
                         String reason=outcome==null ? "NATIVE_MAP" : outcome;
                         RunReport.event(this,"EdiZon SE · 运行失败");
+                        runOnUiThread(()->showProblem("EdiZon SE 运行失败",reason));
                         publishNativeOutcome("EdiZon SE 运行失败 · "+reason,eventLine("fault",session,reason));
                     }
                 } else if (program.usesNroBackend()) {

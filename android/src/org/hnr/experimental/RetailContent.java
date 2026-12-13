@@ -163,24 +163,32 @@ final class RetailContent implements Closeable {
     }
 
     static String checkNvn(Context context,FileInputStream source,boolean card) {
+        String result;
+        Runtime vm=Runtime.getRuntime();
+        long max=vm.maxMemory(), remaining=max-vm.totalMemory()+vm.freeMemory();
         try {
-            return NvnProgram.verify(source,new File(system(context),"suyu/keys/prod.keys"),card);
+            result=NvnProgram.verify(source,new File(system(context),"suyu/keys/prod.keys"),card);
+            if(result.equals(NvnProgram.UNKNOWN)) return result;
+        } catch(OutOfMemoryError exhausted) {
+            // This optional probe must release its mapping and let normal launch proceed.
+            result="未执行 · 验证期间应用内存分配失败";
         } catch(IOException | java.security.GeneralSecurityException | RuntimeException | LinkageError failure) {
             // Never copy file names, key data or arbitrary exception text to the journal.
             String reason=failure.getMessage();
             if(failure instanceof IOException && reason!=null && (reason.startsWith("ExeFS ") ||
-                    reason.startsWith("本机配置") || reason.startsWith("可用应用堆") ||
+                    reason.startsWith("本机配置") || reason.startsWith("NSO0 ") ||
                     reason.equals(NvnProgram.UNKNOWN) || reason.startsWith("当前包无匹配")))
-                return "未执行 · "+reason;
-            return "未执行 · 读取或验证失败 · "+failure.getClass().getSimpleName();
+                result="未执行 · "+reason;
+            else result="未执行 · 读取或验证失败 · "+failure.getClass().getSimpleName();
         }
+        return result+" · 分块读取 · 开始时应用堆可用 "+(remaining>>20)+"/"+(max>>20)+" MiB";
     }
 
     // Run the isolated check once on a supported program. Never count it as a
     // launch, a guest frame, or the combined base and update running together.
     void probeBeforePlay(Context context,boolean card,boolean patch) {
         String key=patch?"update110":"base";
-        android.content.SharedPreferences state=context.getSharedPreferences("nvn-033",0);
+        android.content.SharedPreferences state=context.getSharedPreferences("nvn-0331",0);
         if(state.getBoolean(key,false)) return;
         try(FileInputStream in=new FileInputStream(path)) {
             String result=checkNvn(context,in,card);
