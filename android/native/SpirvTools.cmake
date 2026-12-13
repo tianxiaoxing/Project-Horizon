@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+set(spv "${CMAKE_ANDROID_NDK}/sources/third_party/shaderc/third_party/spirv-tools")
+set(tables "${CMAKE_CURRENT_BINARY_DIR}/spv")
+file(READ "${spv}/Android.mk" mk)
+string(REGEX MATCHALL "source/[a-z0-9_/]+[.]cpp" sources "${mk}")
+list(TRANSFORM sources PREPEND "${spv}/")
+set(python "$ENV{HNR_PYTHON}")
+if(NOT python)
+    find_program(python_bin python3 python REQUIRED)
+    set(python "${python_bin}")
+endif()
+if(NOT EXISTS "${tables}/ready" OR "${CMAKE_CURRENT_LIST_DIR}/spirv_tables.py" IS_NEWER_THAN "${tables}/ready")
+    execute_process(COMMAND "${python}" "${CMAKE_CURRENT_LIST_DIR}/spirv_tables.py" "${spv}" "${tables}"
+                    COMMAND_ERROR_IS_FATAL ANY)
+    file(TOUCH "${tables}/ready")
+endif()
+add_library(hnr_spirv_opt STATIC ${sources})
+target_include_directories(hnr_spirv_opt PUBLIC "${spv}/include" PRIVATE
+    "${spv}" "${spv}/source" "${spv}/external/spirv-headers/include" "${tables}")
+target_compile_options(hnr_spirv_opt PRIVATE -O2 -g0 -fno-rtti -fno-exceptions -fvisibility=hidden)

@@ -59,6 +59,7 @@ final class CoreDiagnosis {
         if(message.contains("ARM64")) return "ARM64 运行环境不可用";
         if(message.contains("prod.keys") || message.contains("头密钥")) return "检查本机密钥配置";
         if(message.contains("运行资料") || message.contains("title.keys")) return "本机配置不可用";
+        if(message.startsWith("HNR 本机 Vulkan")) return "本机游戏进程未完成，请核对最近的运行阶段和异常代码";
         if(message.contains("Vulkan")) return "Vulkan 检查未通过";
         if(message.contains("权限") || message.contains("读取")) return "文档读取失败或授权失效";
         if(message.contains("更新")) return "更新包错误";

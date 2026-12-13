@@ -37,6 +37,7 @@ internal sealed class Mobile : IHostUIHandler
     static bool visible;
     static string sampled;
     static long inputEvents;
+    static int leftMoves, rightMoves, previousSticks;
     static int previousButtons;
     static readonly int[] pad = new int[5];
     static readonly GamepadInput[] input = new GamepadInput[1];
@@ -76,6 +77,13 @@ internal sealed class Mobile : IHostUIHandler
     {
         if ((pad[0] & ~previousButtons)!=0) ++inputEvents;
         previousButtons=pad[0];
+        // Count stick gestures once, with a dead zone for physical controllers.
+        int sticks=(Math.Max(Math.Abs(pad[1]),Math.Abs(pad[2]))>8192 ? 1 : 0)
+                 | (Math.Max(Math.Abs(pad[3]),Math.Abs(pad[4]))>8192 ? 2 : 0);
+        int moved=sticks & ~previousSticks;
+        if ((moved & 1)!=0) ++leftMoves;
+        if ((moved & 2)!=0) ++rightMoves;
+        previousSticks=sticks;
         ControllerKeys active = 0;
         for (int i=0;i<buttons.Length;i++)
             if ((pad[0] & 1<<i)!=0) active |= buttons[i];
@@ -93,11 +101,13 @@ internal sealed class Mobile : IHostUIHandler
         renderer.ScreenCaptured += Sample;
         var info=renderer.GetHardwareInfo();
         Log("Vulkan · "+info.GpuVendor+" · "+info.GpuModel+" · "+info.GpuDriver);
+        string GraphicsStats() => HnrGraphics.Stats() +
+            (renderer.OptimizeAdreno ? $" · Adreno 750 优化 {renderer.HnrOptimized}" : "");
         ((IRenderer)renderer).RunLoop(() => {
             device.Gpu.SetGpuThread();
             device.Gpu.InitializeShaderCache(CancellationToken.None);
             Log("GPU 指令队列就绪");
-            long heartbeat=Environment.TickCount64, report=heartbeat;
+            long heartbeat=Environment.TickCount64, report=heartbeat, reportedFrames=0;
             while (hnr_input(pad)==0)
             {
                 Controls(device);
@@ -126,11 +136,13 @@ internal sealed class Mobile : IHostUIHandler
                 }
                 if (now-report>=10000)
                 {
+                    double rate=1000.0*(frames-reportedFrames)/(now-report);
+                    Log($"Vulkan 已提交 {frames} · 最近 {(now-report)/1000} 秒 {rate:F1} 帧/秒 · {GraphicsStats()} · 按键 {inputEvents} · 左右摇杆 {leftMoves}/{rightMoves} · 托管堆 {GC.GetTotalMemory(false)>>20} MiB");
                     report=now;
-                    Log($"Vulkan 已提交 {frames} · {HnrGraphics.Stats()} · 按键 {inputEvents} · 托管堆 {GC.GetTotalMemory(false)>>20} MiB");
+                    reportedFrames=frames;
                 }
             }
-            Log($"GPU 结束 · {frames} 帧 · {HnrGraphics.Stats()} · 按键 {inputEvents} · 托管堆 {GC.GetTotalMemory(false)>>20} MiB");
+            Log($"GPU 结束 · {frames} 帧 · {GraphicsStats()} · 按键 {inputEvents} · 左右摇杆 {leftMoves}/{rightMoves} · 托管堆 {GC.GetTotalMemory(false)>>20} MiB");
         });
     }
 
@@ -175,11 +187,13 @@ internal sealed class Mobile : IHostUIHandler
         GraphicsConfig.ResScale=1f;
         Log("创建安卓 Vulkan 实例");
         var renderer=new VulkanRenderer(new Vk(new VulkanLibrary()),Surface,() => ["VK_KHR_surface","VK_KHR_android_surface"],null);
+        string zone=args.Length>5 ? args[5] : "UTC";
+        Log("请求游戏时区 · "+zone);
         var config=new HLEConfiguration(fs,manager,content,account,channel,renderer,
             new PhoneAudio(),
             MemoryConfiguration.MemoryConfiguration4GiB,new Mobile(),SystemLanguage.SimplifiedChinese,
             RegionCode.China,Ryujinx.Common.Configuration.VSyncMode.Switch,false,false,ITickSource.RealityTickScalar,false,
-            IntegrityCheckLevel.ErrorOnInvalid,0,0,"UTC",MemoryManagerMode.SoftwarePageTable,
+            IntegrityCheckLevel.ErrorOnInvalid,0,0,zone,MemoryManagerMode.SoftwarePageTable,
             true,AspectRatio.Fixed16x9,1f,false,"",MultiplayerMode.Disabled,false,"","",false,0,false,0);
         Log("初始化 ARM 与 GPU 通道");
         var device=new Device(config);
@@ -189,7 +203,16 @@ internal sealed class Mobile : IHostUIHandler
             renderer.Initialize(GraphicsDebugLevel.None);
             initialized=true;
             Log("载入游戏程序");
-            bool ok=game.EndsWith(".xci",StringComparison.OrdinalIgnoreCase) ? device.LoadXci(game) : device.LoadNsp(game);
+            bool ok;
+            if (game.StartsWith("xci-fd:",StringComparison.Ordinal))
+            {
+                // RetailContent owns this descriptor through device.Dispose().
+                var handle=new Microsoft.Win32.SafeHandles.SafeFileHandle((nint)int.Parse(game.AsSpan(7)),false);
+                var input=new FileStream(handle,FileAccess.Read);
+                input.Position=0;
+                ok=device.Processes.LoadXciStream(input,"current.xci");
+            }
+            else ok=game.EndsWith(".xci",StringComparison.OrdinalIgnoreCase) ? device.LoadXci(game) : device.LoadNsp(game);
             if (!ok) return 5;
             device.Hid.Npads.Configure(new ControllerConfig { Player=PlayerIndex.Player1,Type=ControllerType.ProController });
             hnr_report(1,0,"游戏进程已载入");
@@ -208,10 +231,25 @@ internal sealed class Mobile : IHostUIHandler
 
     static void Failure(Exception e)
     {
-        while (e.InnerException!=null) e=e.InnerException;
-        string diagnostic=e.GetType().Name+" · "+new System.Diagnostics.StackTrace(e,false).GetFrame(0)?.GetMethod()?.Name;
-        if (e is FileNotFoundException fn) diagnostic+=" "+Path.GetFileName(fn.FileName)?.Split(',')[0];
-        Log("本地运行异常 · "+diagnostic);
+        // Persist the result and managed call sites before the runtime aborts.
+        // Exception messages and arguments may include private document paths.
+        var trace=e;
+        while (e is not LibHac.Common.HorizonResultException && e.InnerException!=null)
+        {
+            e=e.InnerException;
+            if (e.StackTrace!=null) trace=e;
+        }
+        string diagnostic=e.GetType().Name;
+        if (e is LibHac.Common.HorizonResultException failure)
+        {
+            var result=failure.ResultValue;
+            diagnostic+=$" · 0x{result.Value:X8} · 模块 {result.Module} · 描述 {result.Description}";
+        }
+        var sites=new System.Diagnostics.StackTrace(trace,false).GetFrames()
+            .Select(f=>f.GetMethod()).Where(m=>m?.DeclaringType!=null)
+            .Select(m=>m.DeclaringType.Name+"."+m.Name).Take(16);
+        Log($"本地运行异常 · {diagnostic} · 已提交 {Interlocked.Read(ref frames)} 帧 · {HnrGraphics.Stats()}");
+        Log("异常调用 · "+string.Join(" ← ",sites));
 #if HNR_LAB
         Console.Error.WriteLine(e);
 #endif

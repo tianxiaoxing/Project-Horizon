@@ -60,7 +60,18 @@
 
 --- a/VulkanRenderer.cs
 +++ b/VulkanRenderer.cs
-@@ -426,7 +426,7 @@
+@@ -29,6 +29,10 @@
+         private bool _initialized;
+
+         public uint ProgramCount { get; set; } = 0;
++        public bool OptimizeAdreno => IsQualcommProprietary &&
++            RuntimeInformation.ProcessArchitecture == Architecture.Arm64 &&
++            GpuRenderer.EndsWith(" 750", StringComparison.Ordinal);
++        public int HnrOptimized => Volatile.Read(ref Shader.Optimized);
+
+         internal FormatCapabilities FormatCapabilities { get; private set; }
+         internal HardwareCapabilities Capabilities;
+@@ -426,7 +430,7 @@
                  _physicalDevice.IsDeviceExtensionPresent(ExtExtendedDynamicState.ExtensionName),
                  features2.Features.MultiViewport && !(IsMoltenVk && Vendor == Vendor.Amd), // Workaround for AMD on MoltenVK issue
                  featuresRobustness2.NullDescriptor || IsMoltenVk,
@@ -127,3 +138,75 @@
          }
 
          public void CommitPushDescriptor(VulkanRenderer gd, CommandBufferScoped cbs, DescriptorSetTemplate template, PipelineLayout layout)
+--- a/ShaderCollection.cs
++++ b/ShaderCollection.cs
+@@ -93,7 +93,8 @@
+
+             for (int i = 0; i < shaders.Length; i++)
+             {
+-                var shader = new Shader(gd.Api, device, shaders[i]);
++                var shader = new Shader(gd.Api, device, shaders[i],
++                    gd.OptimizeAdreno);
+
+                 stages |= 1u << shader.StageFlags switch
+                 {
+--- a/Shader.cs
++++ b/Shader.cs
+@@ -31,7 +31,7 @@
+
+         public readonly Task CompileTask;
+
+-        public unsafe Shader(Vk api, Device device, ShaderSource shaderSource)
++        public unsafe Shader(Vk api, Device device, ShaderSource shaderSource, bool optimizeAdreno = false)
+         {
+             _api = api;
+             _device = device;
+@@ -56,6 +56,12 @@
+                     }
+                 }
+
++                if (optimizeAdreno)
++                {
++                    spirv = OptimizeForAdreno(spirv);
++                    Interlocked.Increment(ref Optimized);
++                }
++
+                 fixed (byte* pCode = spirv)
+                 {
+                     var shaderModuleCreateInfo = new ShaderModuleCreateInfo
+@@ -70,6 +76,35 @@
+
+                 CompileStatus = ProgramLinkStatus.Success;
+             });
++        }
++
++        internal static int Optimized;
++
++        [DllImport("libhnr_runtime.so")]
++        private static extern nint hnr_optimize_spirv(byte[] input, int bytes, out int size);
++
++        [DllImport("libhnr_runtime.so")]
++        private static extern void hnr_free_spirv(nint data);
++
++        // Adreno 750 can fault in vkCreateGraphicsPipelines on valid guest shaders.
++        // Transform the module before the driver sees it, leaving the guest cache intact.
++        private static byte[] OptimizeForAdreno(byte[] input)
++        {
++            nint data = hnr_optimize_spirv(input, input.Length, out int size);
++            if (data == 0)
++            {
++                throw new InvalidOperationException("Adreno 750 SPIR-V optimization failed");
++            }
++            try
++            {
++                byte[] output = new byte[size];
++                Marshal.Copy(data, output, 0, size);
++                return output;
++            }
++            finally
++            {
++                hnr_free_spirv(data);
++            }
+         }
+
+         private unsafe static byte[] GlslToSpirv(string glsl, ShaderStage stage)

@@ -78,9 +78,9 @@ int hnr_input(int* values) {
 
 extern "C" JNIEXPORT jint JNICALL
 Java_org_hnr_experimental_PhoneRuntime_run(JNIEnv* env,jclass type,jobject view,jstring root,
-        jstring game,jstring shared,jstring modules,jstring libs) {
+        jstring game,jstring shared,jstring modules,jstring libs,jstring timeZone) {
     if (host.vm || !view) return -1;
-    Text data(env,root), path(env,game), system(env,shared), clr(env,modules), native(env,libs);
+    Text data(env,root), path(env,game), system(env,shared), clr(env,modules), native(env,libs), zone(env,timeZone);
     if (env->ExceptionCheck()) return -2;
     std::unique_ptr<ANativeWindow,decltype(&ANativeWindow_release)> window(
         ANativeWindow_fromSurface(env,view),ANativeWindow_release);
@@ -129,7 +129,7 @@ Java_org_hnr_experimental_PhoneRuntime_run(JNIEnv* env,jclass type,jobject view,
     if (result<0) return result;
     std::string width=std::to_string(ANativeWindow_getWidth(window.get()));
     std::string height=std::to_string(ANativeWindow_getHeight(window.get()));
-    const char* args[]={data.value,path.value,system.value,width.c_str(),height.c_str()};
+    const char* args[]={data.value,path.value,system.value,width.c_str(),height.c_str(),zone.value};
     result=execute(handle,domain,int(std::size(args)),args,assembly.c_str(),&code);
     host.detached.store(true);
     return result<0 ? result : static_cast<int>(code);

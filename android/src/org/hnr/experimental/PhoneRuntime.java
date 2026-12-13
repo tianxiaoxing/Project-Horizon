@@ -11,7 +11,7 @@ import java.util.zip.*;
 final class PhoneRuntime {
     static final int MODE=3;
     private static native int run(Surface view,String root,String game,String shared,
-                                  String modules,String libraries);
+                                  String modules,String libraries,String timeZone);
 
     private static void event(int type,long value,String text) {
         if(type==3) { RetailActivity.framePulse(value,0,0,0); return; }
@@ -92,7 +92,8 @@ final class PhoneRuntime {
         System.loadLibrary("System.Security.Cryptography.Native.Android");
         if(!view.isValid()) return "启动时游戏窗口已关闭";
         int rc=run(view,root.getAbsolutePath(),path,shared.getAbsolutePath(),
-                   code.getAbsolutePath(),context.getApplicationInfo().nativeLibraryDir);
+                   code.getAbsolutePath(),context.getApplicationInfo().nativeLibraryDir,
+                   java.util.TimeZone.getDefault().getID());
         return rc==0?null:"HNR 本机 Vulkan 启动或运行中断 · "+rc+" · 请复制本次报告";
     }
 }

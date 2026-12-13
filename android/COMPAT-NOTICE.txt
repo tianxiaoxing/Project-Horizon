@@ -246,3 +246,9 @@ The on-device Vulkan mode embeds a modified Kenji-NX 2.0.5 runtime with
 HNR graphics integration. See phone-kenji-LICENSE.txt and
 phone-kenji-THIRDPARTY.md. Android .NET runtime notices are provided
 in phone-dotnet-LICENSE.TXT and phone-dotnet-THIRD-PARTY-NOTICES.TXT.
+
+The arm64 Vulkan path includes Khronos SPIRV-Tools from Android NDK
+r28c (sources/third_party/shaderc/third_party/spirv-tools).
+Copyright Google Inc. and SPIRV-Tools contributors.
+Licensed under the Apache License, Version 2.0, reproduced in ndk-NOTICE.txt.
+https://github.com/KhronosGroup/SPIRV-Tools

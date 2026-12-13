@@ -98,6 +98,55 @@ def vulkan():
     build('vulkan/MobileVulkan')
     shutil.copy(out/'vulkan/bin/Release/net9.0/Ryujinx.Graphics.Vulkan.dll',out/'kenlibs')
 
+def hle():
+    # Build Kenji's filesystem and loader from the same pinned sources so that
+    # SAF file handles can stay open for the title's lifetime.
+    with kenji.checked_zip('ken-source.zip','19f353f4afcc284ace056e71591dd64f7a155fc7aa885300a3366f4d88ddf77f') as archive:
+        for prefix, dest in [('Ryujinx.HLE','hle/src'),('Ryujinx.HLE.Generators','generators/hle'),
+                             ('Ryujinx.Horizon.Kernel.Generators','generators/kernel')]:
+            path='kenji-nx/src/'+prefix+'/'
+            for name in archive.namelist():
+                if name.startswith(path) and name.endswith(('.cs','.xml','.npdm','.png','.jpg')):
+                    target=out/dest/name[len(path):]
+                    target.parent.mkdir(exist_ok=True,parents=True)
+                    data=archive.read(name)
+                    if name.endswith('.cs'): data=data.decode('utf-8-sig').replace('\r','').encode()
+                    target.write_bytes(data)
+    (out/'generators/SourceGen.csproj').write_text("""<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup><TargetFramework>net9.0</TargetFramework><NuGetAudit>false</NuGetAudit></PropertyGroup>
+    <ItemGroup><Reference Include="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis*.dll" Private="false"/></ItemGroup>
+    </Project>""")
+    build('generators/SourceGen')
+    proj=(repo/'probes/kenji/HnrGpu.csproj').read_text().replace('<AssemblyName>Ryujinx.Graphics.Gpu', '<AssemblyName>Ryujinx.HLE')
+    proj=proj.replace('<NoWarn>','<NoWarn>CA1416;')
+    proj=proj.replace('Exclude="','Exclude="../kenlibs/Ryujinx.HLE.dll;')
+    # Two public const strings are inlined and trimmed from Kenji's runtime
+    # assemblies. Keep the original algorithm and claim without a newer SDK JWT.
+    account=out/'hle/src/HOS/Services/Account/Acc/AccountService/ManagerServer.cs'
+    source=account.read_text(encoding='utf-8')
+    account.write_text(source.replace("SecurityAlgorithms.RsaSha256", '"RS256"')
+                       .replace("JwtRegisteredClaimNames.Sub", '"sub"'),encoding='utf-8')
+    proj=proj.replace('src/**/*.cs;HnrGraphics.cs;AndroidCheck.cs','src/**/*.cs')
+    proj=proj.replace('</ItemGroup>', """  <Reference Include="../guest/bin/Release/net9.0/Ryujinx.Graphics.Gpu.dll"/>
+    <Analyzer Include="../generators/bin/Release/net9.0/SourceGen.dll"/>
+    <Analyzer Include="$(DOTNET_ROOT)/packs/Microsoft.NETCore.App.Ref/$(HnrRuntime)/analyzers/dotnet/cs/System.Text.Json.SourceGeneration.dll"/>
+    <Analyzer Include="$(DOTNET_ROOT)/packs/Microsoft.NETCore.App.Ref/$(HnrRuntime)/analyzers/dotnet/cs/System.Text.RegularExpressions.Generator.dll"/>
+    <EmbeddedResource Include="src/**/*.xml;src/**/*.npdm;src/**/*.png;src/**/*.jpg" Link="%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>""")
+    (out/'hle/MobileHle.csproj').write_text(proj)
+    loader=out/'hle/src/Loaders/Processes/ProcessLoader.cs'
+    code=loader.read_text(encoding='utf-8')
+    entry='            FileStream stream = new(path, FileMode.Open, FileAccess.Read);'
+    if code.count(entry)!=1: raise ValueError("XCI load site changed")
+    loader.write_text(code.replace(entry, """            return LoadXciStream(new FileStream(path, FileMode.Open, FileAccess.Read), path, applicationId);
+        }
+
+        public bool LoadXciStream(FileStream stream, string path, ulong applicationId = 0)
+        {"""),encoding='utf-8')
+    build('hle/MobileHle')
+    shutil.copy(out/'hle/bin/Release/net9.0/Ryujinx.HLE.dll',out/'kenlibs')
+
+
 def managed():
     if '--incremental' not in sys.argv:
         runtime_inputs()
@@ -107,6 +156,7 @@ def managed():
         shutil.copy(out/'memory/bin/Release/net9.0/Ryujinx.Memory.dll',out/'kenlibs')
         build('cpu/HnrCpu')
         build('guest/HnrGpu')
+        hle()
     for p in here.glob('*.cs*'):
         shutil.copy(p,out/'phone')
     build('phone/Phone','--lab' in sys.argv)
