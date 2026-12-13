@@ -751,3 +751,13 @@ Java_org_hnr_experimental_RetailActivity_requestStop(JNIEnv*, jclass) {
     }
     wake.notify_all();
 }
+
+bool hnr_pad_state(int* values) {
+    if (stop.load()) return true;
+    poll();
+    values[0] = polled.buttons;
+    for (int stick = 0; stick < 2; ++stick)
+        for (int axis = 0; axis < 2; ++axis)
+            values[1 + 2*stick + axis] = polled.sticks[stick][axis];
+    return false;
+}

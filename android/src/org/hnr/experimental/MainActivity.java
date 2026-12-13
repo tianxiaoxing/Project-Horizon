@@ -762,6 +762,7 @@ public final class MainActivity extends Activity {
         List<String> items=new ArrayList<>();
         items.add(off?"放回桌面":"从桌面移除");
         if(game.source!=null) {
+            items.add("本机 Vulkan 启动 · 实验");
             items.add("带更新启动");
             if(!"NSZ".equals(game.format)) items.add("验证 HNR 图形接口");
         }
@@ -775,7 +776,10 @@ public final class MainActivity extends Activity {
                 if(off) home.selectGame(games.indexOf(game));
                 else home.notice("已移除，可在全部软件中长按放回桌面");
             } else if(i==items.size()-1) confirmUninstall(game);
-            else if(i==2) checkNvn(game);
+            else if(i==1) launchRetail(game,null,PhoneRuntime.MODE);
+            else if(i==3) checkNvn(game);
+            else if(getSharedPreferences("desktop",0).getInt("graphics",PhoneRuntime.MODE)==PhoneRuntime.MODE)
+                showProblem("带更新启动","本机 Vulkan 暂只支持本体。要带更新启动，请先在系统设置的游戏图形中选择 suyu 模式。");
             else {updateFor=game.id;pickDocument(PICK_UPDATE);}
         }).setNegativeButton("取消",null).show();
     }
@@ -1218,6 +1222,11 @@ public final class MainActivity extends Activity {
     }
 
     private void launchRetail(GameTitle game,android.net.Uri update) {
+        int mode=game.source==null?0:getSharedPreferences("desktop",0).getInt("graphics",PhoneRuntime.MODE);
+        launchRetail(game,update,mode);
+    }
+
+    private void launchRetail(GameTitle game,android.net.Uri update,int mode) {
         if(retailId!=null) return;
         retailFailed=false;
         retailId=game.id;
@@ -1225,7 +1234,7 @@ public final class MainActivity extends Activity {
         RunReport.launch(this,GameFolder.scanned(game)?"目录 "+game.format:game.source==null?"原生桌面 qlaunch 23.5.0":"完整 "+game.format,update!=null);
         Intent request=new Intent(this,RetailActivity.class).setData(game.source)
                 .putExtra("format",game.format).putExtra("title",game.title)
-                .putExtra("graphics",getSharedPreferences("desktop",0).getInt("graphics",0))
+                .putExtra("graphics",mode)
                 .putExtra("rumble",getSharedPreferences("desktop",0).getBoolean("rumble",true))
                 .putExtra("haptic",getSharedPreferences("desktop",0).getBoolean("haptic",true));
         request.putExtra("player",Players.current(this));

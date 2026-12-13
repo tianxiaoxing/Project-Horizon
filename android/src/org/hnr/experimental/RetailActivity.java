@@ -47,13 +47,15 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     };
     private String stopMessage;
     private Surface surface;
+    private boolean phoneMode() { return getIntent().getIntExtra("graphics",0)==PhoneRuntime.MODE; }
+    private long firstFrameLimit() { return phoneMode()?360_000:120_000; }
     private TextView status;
     private LaunchScreen launch;
     private TextView warningLabel;
     private long lastFrameTime, lastPulseTime, frames, black, repeats;
     private String waitingReason="";
     private boolean warning;
-    private static void framePulse(long frames,long black,long repeats,int shaders) {
+    static void framePulse(long frames,long black,long repeats,int shaders) {
         RetailActivity a=current;
         if(a==null || a.stopping) return;
         a.main.post(()->{
@@ -68,7 +70,8 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
                 if(a.warning) {
                     a.warning=false;
                     a.warningLabel.setVisibility(View.GONE);
-                    RunReport.event(a,"已恢复提交非黑画面");
+                    if(a.phoneMode() && !a.receivedFrame) a.status.setText("正在等待首个游戏画面…");
+                    RunReport.event(a,a.phoneMode()?"Vulkan 已恢复提交帧":"已恢复提交非黑画面");
                 }
             }
             if(a.receivedFrame && frames==a.frames && black>a.black && a.lastPulseTime-a.lastFrameTime>=1200) {
@@ -152,17 +155,17 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         }
     }
 
-    private static void coreStep(String step) {
+    static void coreStep(String step) {
         RetailActivity a=current;
         if(a==null) return;
         if(step.startsWith("已提交画面 ")) RunReport.event(a,step);
         else RunReport.local(a,step);
     }
 
-    private static void gameLoaded(float hz) {
+    static void gameLoaded(float hz) {
         RetailActivity activity=current;
         if(activity==null) return;
-        RunReport.local(activity,"核心已载入游戏 · 目标 "+hz+" Hz");
+        if(hz>0) RunReport.local(activity,"核心已载入游戏 · 目标 "+hz+" Hz");
         activity.main.post(()->{
             if(activity.finished || activity.stopping || activity.loaded) return;
             activity.loaded=true;
@@ -176,17 +179,18 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             if(!activity.receivedFrame) {
                 activity.status.setText("游戏已载入，正在等待画面…");
                 activity.overlay.setVisibility(View.VISIBLE);
-                if(activity.surface!=null) activity.main.postDelayed(activity.firstFrameTimeout,120_000);
+                if(activity.surface!=null) activity.main.postDelayed(activity.firstFrameTimeout,activity.firstFrameLimit());
             }
         });
     }
 
-    private static void firstFrame() {
+    static void firstFrame() {
         RetailActivity activity=current;
         if(activity==null || activity.stopping || activity.receivedFrame) return;
         activity.receivedFrame=true;
         String output=activity.getIntent().getIntExtra("graphics",0)==2?"HNR Vulkan 纹理采样 → 交换链":"Android Surface";
-        RunReport.local(activity,"首个非纯色画面已提交 · 完整游戏核心 XRGB8888 → "+output+" · "+RunReport.resources(activity));
+        RunReport.local(activity,"首个非纯色画面已提交 · "+(activity.phoneMode()?"本机 Vulkan → Android 交换链":
+                "完整游戏核心 XRGB8888 → "+output)+" · "+RunReport.resources(activity));
         activity.main.post(()->{
             activity.main.removeCallbacks(activity.firstFrameTimeout);
             if(!activity.stopping && !activity.finished) {
@@ -218,6 +222,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             }
         };
         video.getHolder().setFormat(PixelFormat.RGBA_8888);
+        if(phoneMode()) video.getHolder().setFixedSize(1280,720);
         video.getHolder().addCallback(this);
         root.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
         byte[] jpeg=getIntent().getByteArrayExtra("cover");
@@ -278,7 +283,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             lastFrameTime=lastPulseTime=android.os.SystemClock.elapsedRealtime();
             if(loaded && !receivedFrame) {
                 main.removeCallbacks(firstFrameTimeout);
-                main.postDelayed(firstFrameTimeout,120_000);
+                main.postDelayed(firstFrameTimeout,firstFrameLimit());
             }
             RunReport.event(this,"窗口重新连接 "+width+"×"+height);
         }
@@ -289,6 +294,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         if(started) {
             bindSurface(null);
             if(!stopping && !finished) {
+                if(phoneMode()) { stopSession("本机 Vulkan 窗口已释放"); return; }
                 clearInput();
                 RunReport.event(this,"显示窗口暂离 · 等待重新连接");
                 main.removeCallbacks(firstFrameTimeout);
@@ -337,10 +343,15 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             return;
         }
         if(!bindSurface(surface)) { report("无法连接游戏显示窗口"); return; }
+        Surface target=surface;
         started=true;
         RunReport.event(this,"游戏进程已启动 · 窗口 "+overlay.getWidth()+"×"+overlay.getHeight());
-        new Thread(()->{
+        new Thread(null,()->{
             String error;
+            if(phoneMode() && getIntent().hasExtra("update")) {
+                main.post(()->report("本机 Vulkan 暂支持单独启动本体，带更新请切换兼容模式"));
+                return;
+            }
             try(RetailContent file=RetailContent.open(this,getIntent(),n->cacheProgress("原文件",n));
                 RetailContent update=stopping ? null :
                     RetailContent.openUpdate(this,getIntent(),n->cacheProgress("更新包",n))) {
@@ -355,17 +366,22 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
                     }
                 });
                 int player=getIntent().getIntExtra("player",0);
-                String system=directory(Players.system(this,player));
-                String save=directory(new File(Players.home(this,player),"switch/save"));
-                int graphics=getIntent().getIntExtra("graphics",0);
-                RunReport.local(this,graphics==1?"兼容 1× · Accurate · 最近邻 · 短黑帧保护 150 ms":
-                        graphics==2?"HNR Vulkan 显示 · suyu 输出成帧 · 实验性纹理采样":"标准 1× · Auto · 双线性");
-                if(!stopping && !"QLaunch".equals(getIntent().getStringExtra("format"))) {
-                    if(update!=null) update.probeBeforePlay(this,false,true);
-                    else file.probeBeforePlay(this,"XCI".equals(getIntent().getStringExtra("format")),false);
+                if(phoneMode()) {
+                    RunReport.local(this,"本机 Vulkan · HNR / Kenji-NX · 独立存档");
+                    error=stopping?null:PhoneRuntime.play(this,target,player,file.path);
+                } else {
+                    String system=directory(Players.system(this,player));
+                    String save=directory(new File(Players.home(this,player),"switch/save"));
+                    int graphics=getIntent().getIntExtra("graphics",0);
+                    RunReport.local(this,graphics==1?"兼容 1× · Accurate · 最近邻 · 短黑帧保护 150 ms":
+                            graphics==2?"HNR Vulkan 显示 · suyu 输出成帧 · 实验性纹理采样":"标准 1× · Auto · 双线性");
+                    if(!stopping && !"QLaunch".equals(getIntent().getStringExtra("format"))) {
+                        if(update!=null) update.probeBeforePlay(this,false,true);
+                        else file.probeBeforePlay(this,"XCI".equals(getIntent().getStringExtra("format")),false);
+                    }
+                    if(!stopping) RunReport.local(this,"开始完整游戏会话 · suyu");
+                    error=stopping ? null : runCore(file.path,system,save,graphics);
                 }
-                if(!stopping) RunReport.local(this,"开始完整游戏会话 · suyu");
-                error=stopping ? null : runCore(file.path,system,save,graphics);
             } catch(android.system.ErrnoException e) {
                 error="无法配置游戏更新包";
             } catch(IOException | SecurityException e) {
@@ -374,7 +390,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             } catch(RuntimeException | LinkageError e) {
                 error="运行核心异常 · "+e.getClass().getSimpleName();
             }
-            // Only a return from runCore (unload + deinit) and file.close()
+            // Only a return from the selected runtime and file.close()
             // may complete a normal exit. A timeout must never use this path.
             final String outcome=error;
             main.post(()->{
@@ -382,7 +398,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
                 else if(stopping) report(stopMessage,userExit && receivedFrame);
                 else report(receivedFrame ? "游戏已结束" : "游戏已结束，未显示画面",receivedFrame);
             });
-        },"HNR-Game").start();
+        },"HNR-Game",phoneMode()?8L*1024*1024:0).start();
     }
 
     private String expanding;

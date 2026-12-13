@@ -78,7 +78,7 @@ def source():
                     lines = archive.read(name).decode('utf8').splitlines()
                     target.write_text('\n'.join(line.rstrip() for line in lines).rstrip()+'\n',
                                       encoding='utf8', newline='\n')
-    subprocess.run(['git', 'apply', '--directory=work/034/reference', str(here / 'kenji.patch')],
+    subprocess.run(['git', 'apply', '--directory='+out.relative_to(repo).as_posix(), str(here / 'kenji.patch')],
                    check=True, cwd=repo)
     shutil.copy(here / 'HnrCpu.csproj', out / 'cpu')
     for name in ('HnrGpu.csproj', 'HnrGraphics.cs', 'AndroidCheck.cs', 'HnrHost.csproj', 'HNR.cs'):

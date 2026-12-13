@@ -288,11 +288,11 @@ final class HorizonHome extends LinearLayout {
         build();
         cue(HomeFeedback.OK);
     }
-    private static final String[] MODES={"标准 · 1×","兼容 · 1×","HNR Vulkan 显示 · 实验"};
+    private static final String[] MODES={"标准 · suyu","兼容 · suyu","Vulkan 显示 · suyu","本机 Vulkan · HNR 实验"};
     private void graphics() {
         android.content.SharedPreferences prefs=getContext().getSharedPreferences("desktop",0);
         dialog().setTitle("游戏图形  ·  下次启动生效")
-            .setSingleChoiceItems(MODES,prefs.getInt("graphics",0),(d,i)->{
+            .setSingleChoiceItems(MODES,prefs.getInt("graphics",PhoneRuntime.MODE),(d,i)->{
                 prefs.edit().putInt("graphics",i).apply();
                 cue(HomeFeedback.OK);
                 d.dismiss();
@@ -312,7 +312,7 @@ final class HorizonHome extends LinearLayout {
             LinearLayout item=line();item.setPadding(dp(9),0,dp(9),0);
             item.addView(label(captions[i],22,ink,true),new LayoutParams(0,-2,1));
             String value=i==0?(dark?"深色":"浅色"):i<4?(feedback.enabled(keys[i])?"开启":"关闭"):
-                    i==4?MODES[getContext().getSharedPreferences("desktop",0).getInt("graphics",0)]:"›";
+                    i==4?MODES[getContext().getSharedPreferences("desktop",0).getInt("graphics",PhoneRuntime.MODE)]:"›";
             TextView state=label(value,21,aqua,true);item.addView(state);
             tap(item,()->{
                 if(choice>=1 && choice<=3) {
@@ -335,7 +335,7 @@ final class HorizonHome extends LinearLayout {
         panel.show();panel.getWindow().setBackgroundDrawable(shape(paper,dp(14)));
     }
     private void developer() {
-        dialog().setTitle("开发者设置    ·    HNR 0.34").setItems(new String[]{"运行报告","导入密钥或固件",
+        dialog().setTitle("开发者设置    ·    HNR 0.35").setItems(new String[]{"运行报告","导入密钥或固件",
                 "原版 hbmenu","开发工具","试听菜单音效"},(d,i)->{
             switch(i) {
                 case 0:actions.report();break;

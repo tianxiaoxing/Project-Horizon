@@ -17,10 +17,17 @@ public static unsafe class HnrGraphics
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct Slot(int Set, int Local, int Binding);
 
-    [DllImport("hnr_graphics")]
+#if HNR_MOBILE
+    private const string Library = "libhnr_runtime.so";
+    private static long lists, words;
+    internal static void Commands(int length) { ++lists; words += length; }
+#else
+    private const string Library = "hnr_graphics";
+#endif
+    [DllImport(Library)]
     private static extern int hnr_link_spirv(byte* code, int size, Slot* slots, int count);
 
-    [DllImport("hnr_graphics")]
+    [DllImport(Library)]
     private static extern int hnr_untile_slice(byte* src, int srcSize, byte* dst, int dstSize,
                                            int rowBytes, int rows, int gobHeight, int pitchGobs, int gobDepth, int z);
 
@@ -28,11 +35,16 @@ public static unsafe class HnrGraphics
     private static long planes, bytes, compressed, checkedPlanes, programs, bindings, otherLayouts;
     private static readonly bool Compare = Environment.GetEnvironmentVariable("HNR_COMPARE") == "1";
 
+#if HNR_MOBILE
+    public static string Stats() => $"GPFIFO {lists}/{words} · 纹理 {planes}（压缩 {compressed}）· SPIR-V {programs} · 重绑 {bindings}";
+#else
     public static string Stats() => $"HNR graphics planes={planes} compressed={compressed} bytes={bytes} compared={checkedPlanes} otherLayouts={otherLayouts} spirv={programs} rebound={bindings}";
 
     private static readonly AndroidCheck Android =
         Environment.GetEnvironmentVariable("HNR_CHECK_ADB") is string adb ? new AndroidCheck(adb) : null;
     public static void FinishCheck() => Android?.Dispose();
+
+#endif
 
     internal static SetBindingPair Resource(int set, int local, int host)
     {
@@ -50,12 +62,14 @@ public static unsafe class HnrGraphics
             ShaderProgram program = translate();
             if (program.BinaryCode == null && active.Count == 0) return program;
             int result;
+#if !HNR_MOBILE
             if (Android != null)
             {
                 result = Android.Execute([1, program.BinaryCode.Length, active.Count], program.BinaryCode,
                     MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(active)), program.BinaryCode);
             }
             else
+#endif
             {
                 fixed (byte* code = program.BinaryCode)
                 fixed (Slot* slots = CollectionsMarshal.AsSpan(active))
@@ -123,6 +137,7 @@ public static unsafe class HnrGraphics
                     int source = checked(layer * size.LayerSize + size.GetMipOffset(mip));
                     var input = data.Slice(source);
                     var output = linear.Span.Slice(offset, stride * rows);
+#if !HNR_MOBILE
                     // Include complete GOB groups for this slice, never unrelated guest memory.
                     long footprint = (long)pitch * ((rows + 8*gob - 1)/(8*gob)) *
                                      (z/gobDepth + 1) * gobDepth * gob * 512;
@@ -134,6 +149,7 @@ public static unsafe class HnrGraphics
                             input[..length], default, output);
                     }
                     else
+#endif
                     fixed (byte* src = input)
                     fixed (byte* dst = output)
                     {

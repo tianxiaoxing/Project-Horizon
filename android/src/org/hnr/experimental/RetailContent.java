@@ -137,12 +137,11 @@ final class RetailContent implements Closeable {
         if (!home && (uri==null || !"content".equals(uri.getScheme()) ||
             !("NSP".equals(format) || "NSZ".equals(format) || "XCI".equals(format))))
             throw new IOException("游戏来源无效，请重新导入");
-        // Both direct and staged full packages use the same headless ARM64
-        // core. Check its prerequisites before allocating any game cache.
-        if(!java.util.Arrays.asList(android.os.Build.SUPPORTED_64_BIT_ABIS).contains("arm64-v8a"))
-            throw new IOException("完整游戏需要 ARM64 安卓设备");
-        String gpu=driverBlocker();
-        RunReport.local(context,driverSummary());
+        boolean phone=intent.getIntExtra("graphics",0)==PhoneRuntime.MODE;
+        if(!phone && !java.util.Arrays.asList(android.os.Build.SUPPORTED_64_BIT_ABIS).contains("arm64-v8a"))
+            throw new IOException("兼容模式需要 ARM64 安卓设备");
+        String gpu=phone?null:driverBlocker();
+        if(!phone) RunReport.local(context,driverSummary());
         try {
             RetailKeys.prepare(system(context));
             RetailFirmware.recover(system(context));

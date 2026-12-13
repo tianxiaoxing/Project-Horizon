@@ -1,0 +1,129 @@
+--- a/Window.cs
++++ b/Window.cs
+@@ -134,10 +134,12 @@
+                 ImageFormat = surfaceFormat.Format,
+                 ImageColorSpace = surfaceFormat.ColorSpace,
+                 ImageExtent = extent,
+-                ImageUsage = ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.StorageBit,
++                ImageUsage = ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.TransferDstBit,
+                 ImageSharingMode = SharingMode.Exclusive,
+                 ImageArrayLayers = 1,
+-                PreTransform = capabilities.CurrentTransform,
++                // Android rotates the surface into display orientation. The game
++                // already supplies landscape pixels, with no pre-rotation.
++                PreTransform = SurfaceTransformFlagsKHR.IdentityBitKhr,
+                 CompositeAlpha = ChooseCompositeAlpha(capabilities.SupportedCompositeAlpha),
+                 PresentMode = ChooseSwapPresentMode(presentModes, _vSyncMode),
+                 Clipped = true,
+@@ -315,6 +317,12 @@
+             uint nextImage = 0;
+             int semaphoreIndex = _frameIndex++ % _imageAvailableSemaphores.Length;
+
++            // Do not discard an acquired Android buffer or re-signal its semaphore.
++            if (_swapchainIsDirty)
++            {
++                RecreateSwapchain();
++                semaphoreIndex = (_frameIndex - 1) % _imageAvailableSemaphores.Length;
++            }
+             while (true)
+             {
+                 var acquireResult = _gd.SwapchainApi.AcquireNextImage(
+@@ -325,16 +333,14 @@
+                     new Fence(),
+                     ref nextImage);
+
+-                if (acquireResult == Result.ErrorOutOfDateKhr ||
+-                    acquireResult == Result.SuboptimalKhr ||
+-                    _swapchainIsDirty)
++                if (acquireResult == Result.ErrorOutOfDateKhr)
+                 {
+                     RecreateSwapchain();
+                     semaphoreIndex = (_frameIndex - 1) % _imageAvailableSemaphores.Length;
+                 }
+                 else
+                 {
+-                    acquireResult.ThrowOnError();
++                    if (acquireResult != Result.SuboptimalKhr) acquireResult.ThrowOnError();
+                     break;
+                 }
+             }
+@@ -479,7 +485,9 @@
+
+             lock (_gd.QueueLock)
+             {
+-                _gd.SwapchainApi.QueuePresent(_gd.Queue, in presentInfo);
++                var queued = _gd.SwapchainApi.QueuePresent(_gd.Queue, in presentInfo);
++                if (queued != Result.SuboptimalKhr) queued.ThrowOnError();
++                if (result != Result.SuboptimalKhr) result.ThrowOnError();
+             }
+         }
+
+--- a/VulkanRenderer.cs
++++ b/VulkanRenderer.cs
+@@ -426,7 +426,7 @@
+                 _physicalDevice.IsDeviceExtensionPresent(ExtExtendedDynamicState.ExtensionName),
+                 features2.Features.MultiViewport && !(IsMoltenVk && Vendor == Vendor.Amd), // Workaround for AMD on MoltenVK issue
+                 featuresRobustness2.NullDescriptor || IsMoltenVk,
+-                supportsPushDescriptors && !IsMoltenVk,
++                supportsPushDescriptors && !IsMoltenVk && !OperatingSystem.IsAndroid(),
+                 propertiesPushDescriptor.MaxPushDescriptors,
+                 featuresPrimitiveTopologyListRestart.PrimitiveTopologyListRestart,
+                 featuresPrimitiveTopologyListRestart.PrimitiveTopologyPatchListRestart,
+--- a/DescriptorSetTemplate.cs
++++ b/DescriptorSetTemplate.cs
+@@ -19,6 +19,7 @@
+
+         public readonly DescriptorUpdateTemplate Template;
+         public readonly int Size;
++        public readonly DescriptorUpdateTemplateEntry[] Entries;
+
+         public unsafe DescriptorSetTemplate(
+             VulkanRenderer gd,
+@@ -84,6 +85,7 @@
+                 }
+             }
+
++            Entries = new ReadOnlySpan<DescriptorUpdateTemplateEntry>(entries, segments.Length).ToArray();
+             Size = (int)structureOffset;
+
+             var info = new DescriptorUpdateTemplateCreateInfo()
+--- a/DescriptorSetTemplateUpdater.cs
++++ b/DescriptorSetTemplateUpdater.cs
+@@ -61,7 +61,36 @@
+
+         public void Commit(VulkanRenderer gd, Device device, DescriptorSet set)
+         {
+-            gd.Api.UpdateDescriptorSetWithTemplate(device, set, _activeTemplate.Template, _data.Pointer);
++            // Android drivers and virtual GPUs can disagree about the layout of
++            // packed template data. Submit typed Vulkan descriptor writes instead.
++            foreach (var entry in _activeTemplate.Entries)
++            {
++                var address = (byte*)_data.Pointer + entry.Offset;
++                var write = new WriteDescriptorSet
++                {
++                    SType = StructureType.WriteDescriptorSet,
++                    DstSet = set,
++                    DstBinding = entry.DstBinding,
++                    DstArrayElement = entry.DstArrayElement,
++                    DescriptorCount = entry.DescriptorCount,
++                    DescriptorType = entry.DescriptorType,
++                };
++                switch (entry.DescriptorType)
++                {
++                    case DescriptorType.UniformBuffer:
++                    case DescriptorType.StorageBuffer:
++                        write.PBufferInfo = (DescriptorBufferInfo*)address;
++                        break;
++                    case DescriptorType.UniformTexelBuffer:
++                    case DescriptorType.StorageTexelBuffer:
++                        write.PTexelBufferView = (BufferView*)address;
++                        break;
++                    default:
++                        write.PImageInfo = (DescriptorImageInfo*)address;
++                        break;
++                }
++                gd.Api.UpdateDescriptorSets(device, 1, in write, 0, null);
++            }
+         }
+
+         public void CommitPushDescriptor(VulkanRenderer gd, CommandBufferScoped cbs, DescriptorSetTemplate template, PipelineLayout layout)
