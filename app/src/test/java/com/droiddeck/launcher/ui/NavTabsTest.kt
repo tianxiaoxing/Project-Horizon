@@ -10,6 +10,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -24,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.droiddeck.launcher.core.AppUiPrefs
 import com.droiddeck.launcher.HomeApp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.frontend.Library
@@ -170,6 +173,122 @@ class NavTabsTest {
         assertEquals(0, railCount(s, NavTabs.MORE))
         assertEquals(3, railCount(s, "downloads"))
         assertEquals(0, railCount(s, "stores"))
+    }
+
+    @Test fun phonePortraitKeepsAllSevenActionsOnScreen() {
+        compose.setContent {
+            DroidDeckTheme {
+                Box(Modifier.width(360.dp)) { BottomBar(state(), HORIZON_HOME, {}, {}, actions(), Modifier) }
+            }
+        }
+        defaultBar.forEach { compose.onNodeWithTag("rail-$it").assertIsDisplayed().assertWidthIsAtLeast(48.dp) }
+    }
+
+    @Test fun shortLandscapeKeepsTheWholeRailReachable() {
+        compose.setContent {
+            DroidDeckTheme {
+                Box(Modifier.height(330.dp)) { SideRail(state(), HORIZON_HOME, {}, {}, actions(), Modifier) }
+            }
+        }
+        defaultBar.forEach { compose.onNodeWithTag("rail-$it").assertIsDisplayed().assertHeightIsAtLeast(44.dp) }
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w960dp-h540dp-land-320dpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun sixInchHandheldAtFullHd() = handheldLibrary(AppUiPrefs.HANDHELD_SIX, 125)
+
+    @Test @Config(qualifiers = "zh-rCN-w1097dp-h617dp-land-280dpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun sevenInchHandheldAtFullHd() = handheldLibrary(AppUiPrefs.HANDHELD_SEVEN, 125)
+
+    private fun handheldLibrary(mode: Int, expectedScale: Int) {
+        val config = ctx.resources.configuration
+        val scale = AppUiPrefs.handheldScale(mode, config.screenWidthDp, config.screenHeightDp)
+        assertEquals(expectedScale, scale)
+        val host = org.robolectric.Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).create().get()
+        val library = GameLibrary(host, { emptyList() }, { true }, {})
+        val games = listOf("Sunrise", "Paper Moon", "Metro", "Cloud Nine", "Neon", "Lakeside").mapIndexed { i, name ->
+            EmbeddedPort(File(host.cacheDir, "$i.nxpack"), "010000000000000$i", name, null, true)
+        }
+        library.scanned(GameDiscovery(emptyList(), games, null, org.projecthorizon.library.PeanutsRuntime.Scan(), false, false))
+        lateinit var view: android.view.View
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            view = androidx.compose.ui.platform.LocalView.current
+            DroidDeckTheme(appScale = scale) {
+                CompositionLocalProvider(LocalGameLibrary provides library) {
+                    FrontEndScreen(state(handheldMode = mode), actions())
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onNodeWithTag("rail-$HORIZON_LIBRARY").performClick()
+        compose.mainClock.advanceTimeBy(2_000)
+        val hints = compose.onNodeWithTag("handheld-hints").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val card = compose.onNode(hasText("Sunrise") and hasClickAction()).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("Card ends at $card above $hints", card.bottom <= hints.top)
+        assertTrue("Card too small at $card", card.width >= 260f)
+        defaultBar.forEach { compose.onNodeWithTag("rail-$it").assertIsDisplayed() }
+        compose.runOnIdle {
+            val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(android.graphics.Canvas(image))
+            val file = File("build/reports/handheld", "screen-$mode.png")
+            file.parentFile.mkdirs()
+            file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    @Test fun handheldAtSixteenByNineShowsHintsAndWrapsAcrossTheRail() {
+        val mode = mutableStateOf(com.droiddeck.launcher.core.AppUiPrefs.HANDHELD_SIX)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            DroidDeckTheme {
+                Box(Modifier.width(960.dp).height(540.dp)) {
+                    FrontEndScreen(state(handheldMode = mode.value), actions())
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(2000)
+        compose.onNodeWithTag("handheld-hints").assertIsDisplayed()
+        defaultBar.forEach { compose.onNodeWithTag("rail-$it").assertIsDisplayed() }
+        compose.runOnIdle { checkNotNull(MainTabSteps.handler)(-1) }
+        compose.mainClock.advanceTimeBy(2000)
+        compose.onNodeWithTag("rail-more").assertIsSelected()
+        compose.runOnIdle { checkNotNull(MainTabSteps.handler)(1) }
+        compose.mainClock.advanceTimeBy(2000)
+        compose.onNodeWithTag("rail-$HORIZON_HOME").assertIsSelected()
+        compose.runOnIdle { mode.value = com.droiddeck.launcher.core.AppUiPrefs.HANDHELD_OFF }
+        compose.mainClock.advanceTimeBy(2000)
+        compose.onNodeWithTag("handheld-hints").assertDoesNotExist()
+    }
+
+    @Test fun handheldShouldersReachAppsAndCycleBackWithoutChangingMainPage() {
+        val route = mutableStateOf(HORIZON_ANDROID_GAMES)
+        compose.setContent {
+            CompositionLocalProvider(LocalHandheld provides true, LocalShortPane provides true) {
+                DroidDeckTheme { HorizonPlatformHeader(route.value, Modifier.width(620.dp)) { route.value = it } }
+            }
+        }
+        val games = compose.onNodeWithText(ctx.getString(R.string.horizon_tab_games))
+        val apps = compose.onNodeWithText(ctx.getString(R.string.horizon_tab_apps))
+        games.requestFocus()
+        games.performKeyPress(pad(android.view.KeyEvent.KEYCODE_BUTTON_R1))
+        apps.assertIsSelected().assertIsFocused()
+        apps.performKeyPress(pad(android.view.KeyEvent.KEYCODE_BUTTON_R1))
+        games.assertIsSelected().assertIsFocused()
+        games.performKeyPress(pad(android.view.KeyEvent.KEYCODE_BUTTON_L1))
+        apps.assertIsSelected().assertIsFocused()
+    }
+
+    @Test fun narrowPcTabsFitIncludingPorts() {
+        compose.setContent {
+            CompositionLocalProvider(LocalNarrowPane provides true) {
+                DroidDeckTheme { HorizonPlatformHeader("pc", Modifier.width(328.dp)) {} }
+            }
+        }
+        for (label in listOf(R.string.horizon_tab_games, R.string.horizon_short_runtime, R.string.horizon_short_stores, R.string.horizon_short_ports)) {
+            compose.onNodeWithText(ctx.getString(label)).assertIsDisplayed().assertWidthIsAtLeast(64.dp)
+        }
     }
 
     @Test fun sideRailShowsTheDownloadCountOnMoreWhenDownloadsIsShelved() {
@@ -374,7 +493,8 @@ class NavTabsTest {
 
     private fun hasParentTag(tag: String) = androidx.compose.ui.test.hasAnyAncestor(hasTestTag(tag))
 
-    private fun state(downloads: Int = 0, setupReady: Boolean = true) = FrontEndState(
+    private fun state(downloads: Int = 0, setupReady: Boolean = true, handheldMode: Int = 0) = FrontEndState(
+        handheldMode = handheldMode,
         installed = "r9", ready = setupReady, available = null, busy = false, stage = "", percent = -1,
         desktopInstalled = true, offlineAccount = null, offline = false, frameGenLabel = "", romsDir = null, logsEnabled = false,
         steamGames = emptyList(), emulators = emptyList(), running = null,
@@ -386,7 +506,7 @@ class NavTabsTest {
         onSteamSettings = {}, onDesktopSettings = {}, onInstallPackage = {}, onRemovePackage = {},
         onRuntime = {}, onFrameGenPick = {}, onImportLossless = {}, onProtons = {}, onComponents = {},
         onPerformance = {}, onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
-        
+
         onSetPhantomProcessLimit = { _, _ -> }, onRemoveDesktop = {},
     )
 }

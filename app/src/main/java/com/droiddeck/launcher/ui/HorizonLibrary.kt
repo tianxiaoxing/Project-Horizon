@@ -59,6 +59,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import com.droiddeck.launcher.BuildConfig
 import com.droiddeck.launcher.R
 import java.io.File
@@ -97,12 +99,13 @@ private enum class GameDialog { GAME, APK, DROIDDECK, REMOVE }
 
 @Composable
 internal fun HorizonPlatformHeader(route: String, modifier: Modifier, onSelect: (String) -> Unit) {
+    val narrow = LocalNarrowPane.current
     val (title, sections) = when (topLevelPage(route)) {
         "pc" -> R.string.horizon_pc_tab to listOf(
             "pc" to R.string.horizon_tab_games,
-            "desktop" to R.string.horizon_tab_desktop_runtime,
-            "stores" to R.string.rail_stores,
-            "recomps" to R.string.horizon_ports,
+            "desktop" to (if (narrow) R.string.horizon_short_runtime else R.string.horizon_tab_desktop_runtime),
+            "stores" to (if (narrow) R.string.horizon_short_stores else R.string.rail_stores),
+            "recomps" to (if (narrow) R.string.horizon_short_ports else R.string.horizon_ports),
         )
         "switch" -> R.string.horizon_switch_platform to buildList {
             add("switch" to R.string.horizon_tab_games)
@@ -120,7 +123,7 @@ internal fun HorizonPlatformHeader(route: String, modifier: Modifier, onSelect: 
     LibraryHeading(stringResource(title), modifier) {
         if (sections.size > 1) {
             SheetChips(
-                sections.map { stringResource(it.second) }, selected,
+                sections.map { stringResource(it.second) }, selected, navigation = route == section,
                 selectedModifier = if (enterOnTabs) Modifier.paneEntry() else Modifier,
             ) {
                 onSelect(sections[it].first)
@@ -130,11 +133,32 @@ internal fun HorizonPlatformHeader(route: String, modifier: Modifier, onSelect: 
 }
 
 @Composable
+internal fun HandheldHints() {
+    val pal = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = paneMargin(), vertical = 4.dp).testTag("handheld-hints"),
+        horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.End),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for ((keys, action) in listOf(
+            "L2 / R2" to R.string.horizon_pad_pages, "L1 / R1" to R.string.horizon_pad_tabs,
+            "A" to R.string.horizon_pad_select, "B" to R.string.horizon_pad_back,
+        )) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(keys, color = pal.onBackground, fontSize = 11.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, Shape12).padding(horizontal = 7.dp, vertical = 2.dp))
+                Text(stringResource(action), color = pal.onBackground, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
 private fun LibraryHeading(title: String, modifier: Modifier = Modifier, tabs: @Composable () -> Unit) {
-    if (LocalShortPane.current) {
+    if (LocalShortPane.current || LocalHandheld.current) {
         Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (!LocalNarrowPane.current) Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+            if (!LocalNarrowPane.current) Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground, maxLines = 1)
             Box(Modifier.weight(1f)) { tabs() }
         }
     } else {
@@ -162,7 +186,7 @@ internal fun HorizonGamePage(route: String, s: FrontEndState, a: FrontEndActions
     val game = library.games.firstOrNull { it.id == gameId }
     val grid = rememberLazyGridState()
     val gridScope = rememberCoroutineScope()
-    val compact = LocalShortPane.current || LocalNarrowPane.current
+    val compact = compactLibrary()
     var managing by rememberSaveable { mutableStateOf(false) }
     val homeScroll = rememberScrollState()
     val focus = LocalFrontFocus.current
@@ -195,24 +219,32 @@ internal fun HorizonGamePage(route: String, s: FrontEndState, a: FrontEndActions
             Text(stringResource(if (library.discovery == null && !library.scanFailed) R.string.horizon_game_scanning else R.string.horizon_game_missing))
         }
     } else if (route == HORIZON_HOME) {
-        Column(content.verticalScroll(homeScroll), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(content.verticalScroll(homeScroll), verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 16.dp)) {
             val platforms = LibraryFilter.entries.filter { it != LibraryFilter.FAVORITES }
             LibraryHeading(stringResource(R.string.horizon_game_home)) {
                 SheetChips(platforms.map { stringResource(it.label) }, platforms.indexOf(filter).coerceAtLeast(0),
-                    selectedModifier = Modifier.paneEntry()) { filter = platforms[it] }
+                    navigation = true, selectedModifier = Modifier.paneEntry()) { filter = platforms[it] }
             }
             val games = library.games.filter { filter.platform == null || it.platform == filter.platform }
             val recent = games.filter { it.lastPlayed > 0 }.sortedByDescending { it.lastPlayed }.take(6)
             val quick = recent.firstOrNull { library.playable(it).isNotEmpty() }
             LibraryMessage(library)
-            HomeGames(R.string.horizon_game_recent, "recent", recent, library, open) {
-                if (quick != null) SecondaryButton(stringResource(R.string.horizon_game_continue, quick.title)) {
-                    val entry = library.default(quick)
-                    if (entry != null) library.launch(quick, entry, a.onSteamGame)
-                    else open(quick, "tile:recent:${quick.id}")
+            val favorites = games.filter(library::favorite).take(8)
+            if (compact && recent.isEmpty() && favorites.isEmpty() && games.isNotEmpty()) {
+                HomeGames(R.string.horizon_first_games, "library", games.take(6), library, open) {
+                    Text(stringResource(R.string.horizon_first_games_hint), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            } else {
+                HomeGames(R.string.horizon_game_recent, "recent", recent, library, open) {
+                    if (quick != null) SecondaryButton(stringResource(R.string.horizon_game_continue, quick.title)) {
+                        val entry = library.default(quick)
+                        if (entry != null) library.launch(quick, entry, a.onSteamGame)
+                        else open(quick, "tile:recent:${quick.id}")
+                    }
+                }
+                HomeGames(R.string.horizon_game_favorites, "favorites", favorites, library, open)
             }
-            HomeGames(R.string.horizon_game_favorites, "favorites", games.filter(library::favorite).take(8), library, open)
         }
     } else {
         val shownFilter = fixedFilter ?: filter
@@ -226,7 +258,7 @@ internal fun HorizonGamePage(route: String, s: FrontEndState, a: FrontEndActions
                 LibraryHeading(stringResource(R.string.horizon_game_library)) {
                     val views = LibraryFilter.entries
                     SheetChips(views.map { stringResource(it.label) }, views.indexOf(shownFilter),
-                        selectedModifier = Modifier.paneEntry()) {
+                        navigation = true, selectedModifier = Modifier.paneEntry()) {
                         filter = views[it]
                         gridScope.launch { grid.scrollToItem(0) }
                     }
@@ -234,7 +266,7 @@ internal fun HorizonGamePage(route: String, s: FrontEndState, a: FrontEndActions
             }
             val pc = fixedFilter == LibraryFilter.PC
             val gap = if (compact) 8.dp else 12.dp
-            LazyVerticalGrid(GridCells.Adaptive(if (compact) 110.dp else 140.dp), state = grid,
+            LazyVerticalGrid(GridCells.Adaptive(libraryTileSize()), state = grid,
                 modifier = Modifier.weight(1f).testTag("horizon-games"),
                 verticalArrangement = Arrangement.spacedBy(gap), horizontalArrangement = Arrangement.spacedBy(gap)) {
                 item(key = "toolbar", span = { GridItemSpan(maxLineSpan) }) {
@@ -331,13 +363,14 @@ private fun GameCard(game: Game, library: GameLibrary, showPlatform: Boolean, op
     val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val hot = rememberHot(src)
     val pal = LocalPalette.current
+    val compact = compactLibrary()
     Column(Modifier.fillMaxWidth().paneItem("horizon:grid:${game.id}").glideBorder(hot, Shape12, pal.signal)
         .background(pal.surface.wallpaperPanelTint(), Shape12)
         .clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, onClick = open)
-        .controllerConfirm(onClick = open).padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        .controllerConfirm(onClick = open).padding(if (compact) 7.dp else 10.dp), verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp)) {
         GameArtwork(game.cover, null, game.title, Modifier.fillMaxWidth(), game.icon(library))
         Text(game.title, style = MaterialTheme.typography.titleSmall, color = pal.onBackground, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (showPlatform) Text(stringResource(game.platform.label()), style = MaterialTheme.typography.labelMedium, color = pal.onSurfaceVariant)
+        if (showPlatform) Text(stringResource(game.platform.label()), style = MaterialTheme.typography.labelMedium, color = pal.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

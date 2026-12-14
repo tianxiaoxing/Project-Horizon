@@ -59,7 +59,8 @@ internal fun HorizonWorkspaceSection(title: String, content: @Composable ColumnS
         Modifier.fillMaxWidth().border(1.dp, palette.line, Shape16),
         shape = Shape16, color = palette.surface.wallpaperPanelTint(), contentColor = palette.onBackground,
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val compact = compactLibrary()
+        Column(Modifier.padding(if (compact) 10.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             content()
         }

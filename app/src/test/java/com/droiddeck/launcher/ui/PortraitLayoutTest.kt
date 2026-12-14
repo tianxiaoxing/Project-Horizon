@@ -101,7 +101,7 @@ class PortraitLayoutTest {
 
     @Test fun bottomBarFollowsSidebarLabelsSetting() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
-        val library = context.getString(com.droiddeck.launcher.R.string.horizon_game_library)
+        val library = context.getString(com.droiddeck.launcher.R.string.rail_games)
         RailLabels.set(context, false)
         compose.setContent {
             DroidDeckTheme { BottomBar(state, HORIZON_HOME, {}, {}, actions, Modifier.size(480.dp, 64.dp)) }
@@ -153,7 +153,7 @@ class PortraitLayoutTest {
         onInstallPackage = {}, onRemovePackage = {}, onRuntime = {}, onFrameGenPick = {},
         onImportLossless = {}, onProtons = {}, onComponents = {}, onPerformance = {},
         onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
-        
+
         onSetPhantomProcessLimit = { _, _ -> },
     )
 }

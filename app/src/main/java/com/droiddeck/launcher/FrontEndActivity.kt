@@ -214,6 +214,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var stretch16x9 by mutableStateOf(false)
     private var avoidNotch by mutableStateOf(false)
     private var orientation by mutableStateOf(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+    private var handheldMode by mutableStateOf(com.droiddeck.launcher.core.AppUiPrefs.HANDHELD_AUTO)
     private var launcherOrientation by mutableStateOf(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER)
     private var homePage by mutableStateOf(com.droiddeck.launcher.ui.HORIZON_HOME)
     private var launcherFullscreen by mutableStateOf(true)
@@ -697,7 +698,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var bootMovieImporting by mutableStateOf(false)
     private var bootMovieProgress by mutableStateOf(-1)
     private var theme by mutableStateOf("graphite")
-    private var appScale by mutableStateOf(com.droiddeck.launcher.core.AppUiPrefs.DEFAULT_SCALE)
+    private var scaleChoice by mutableStateOf(com.droiddeck.launcher.core.AppUiPrefs.SCALE_AUTO)
     private var hdrOn by mutableStateOf(false)
     private var zeroCopyOn by mutableStateOf(true)
     private var upscaler by mutableStateOf(0)
@@ -1454,12 +1455,13 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (!SessionState.running) com.droiddeck.launcher.core.BackgroundAppLimit.restoreAsync(this)
         theme = SessionPrefs.theme(this)
         frameGenLabel = getString(R.string.frame_gen_off)
-        appScale = com.droiddeck.launcher.core.AppUiPrefs.scale(this)
+        scaleChoice = com.droiddeck.launcher.core.AppUiPrefs.launcherScaleChoice(this)
         val (cached, cachedX64) = com.droiddeck.launcher.frontend.LibraryCache.snapshot(this)
         steamGames = if (shortcutPicker) emptyList() else cached
         steamGamesX64 = cachedX64
         backActionsInverted = SessionPrefs.backActionsInverted(this)
         orientation = SessionPrefs.orientation(this)
+        handheldMode = com.droiddeck.launcher.core.AppUiPrefs.handheldMode(this)
         launcherOrientation = com.droiddeck.launcher.core.AppUiPrefs.orientation(this)
         requestedOrientation = launcherOrientation
         homePage = com.droiddeck.launcher.core.AppUiPrefs.homePage(this)
@@ -1486,6 +1488,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             androidx.compose.runtime.LaunchedEffect(prootPack) {
                 if (prootPack == com.droiddeck.launcher.core.AddonPack.State.Ready && installed == null) refresh()
             }
+            val windowSize = androidx.compose.ui.platform.LocalConfiguration.current
+            val dual = dualDisplayId >= 0 && com.droiddeck.launcher.ui.DualScreenPanel.available
+            val suggestedScale = if (dual || shortcutPicker) 100 else com.droiddeck.launcher.core.AppUiPrefs.handheldScale(
+                handheldMode, windowSize.screenWidthDp, windowSize.screenHeightDp,
+            )
+            val appScale = if (scaleChoice == com.droiddeck.launcher.core.AppUiPrefs.SCALE_AUTO) suggestedScale else scaleChoice
             DroidDeckTheme(theme, appScale = appScale) {
             com.droiddeck.launcher.ui.FocusGlideHost(androidx.compose.ui.Modifier.fillMaxSize().exposeTestTags()) {
                 if (decky.deckyPendingZip != null) com.droiddeck.launcher.ui.DeckyZipWarningDialog(
@@ -1532,6 +1540,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         theme = theme,
                         language = com.droiddeck.launcher.core.AppLanguage.chosen(this),
                         appScale = appScale,
+                        scaleChoice = scaleChoice, suggestedScale = suggestedScale,
                         isHomeApp = homeAppSelected,
                         homeScreenEnabled = homeScreenEnabled,
                         defaultHomeLabel = defaultHomeLabel,
@@ -1540,7 +1549,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         androidApps = androidApps,
                         secondScreenDisplays = secondScreenDisplays,
                         ownScreen = ownScreen,
-                        dualScreen = dualDisplayId >= 0 && com.droiddeck.launcher.ui.DualScreenPanel.available,
+                        dualScreen = dual,
                         dualScreenDevice = dualScreenDevice,
                         dualScreenMode = dualScreenMode,
                         dualScreenSessions = dualScreenSessions,
@@ -1562,6 +1571,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         phantomProcessStatus = phantomProcessStatus,
                         showPhantomGate = showPhantomGate,
                         orientation = orientation,
+                        handheldMode = handheldMode,
                         launcherOrientation = launcherOrientation,
                         homePage = homePage,
                         launcherFullscreen = launcherFullscreen,
@@ -1880,11 +1890,15 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         },
                         onAppScale = { percent ->
                             com.droiddeck.launcher.core.AppUiPrefs.setScale(this, percent)
-                            appScale = com.droiddeck.launcher.core.AppUiPrefs.scale(this)
+                            scaleChoice = com.droiddeck.launcher.core.AppUiPrefs.launcherScaleChoice(this)
                         },
                         onOrientation = { value ->
                             SessionPrefs.setOrientation(this, value)
                             orientation = value
+                        },
+                        onHandheldMode = { mode ->
+                            com.droiddeck.launcher.core.AppUiPrefs.setHandheldMode(this, mode)
+                            handheldMode = mode
                         },
                         onLauncherOrientation = { value ->
                             com.droiddeck.launcher.core.AppUiPrefs.setOrientation(this, value)
@@ -2328,6 +2342,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         com.droiddeck.launcher.ui.DualScreenPanel.yieldTo(taskId, false)
         com.droiddeck.launcher.ui.DualScreenPanel.ownerPaused(taskId, false)
         orientation = SessionPrefs.orientation(this)
+        handheldMode = com.droiddeck.launcher.core.AppUiPrefs.handheldMode(this)
         launcherOrientation = com.droiddeck.launcher.core.AppUiPrefs.orientation(this)
         requestedOrientation = launcherOrientation
         homePage = com.droiddeck.launcher.core.AppUiPrefs.homePage(this)
@@ -2384,6 +2399,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         refreshHomeAppState()
         refreshSecondScreenDisplays()
         refresh()
+        // Resume a partial first-run download even if the Proton release check is still waiting on the network.
+        if (com.droiddeck.launcher.session.Onboarding.firstRun.value && installed != null &&
+            !removalPending && !OfflineMode.enabled(this)) protons.ensureSteamClient()
         decky.deckyInstalled = DeckyManager.installed(this)
         DeckyManager.syncCefMarker(this)
         decky.deckySupervisor = DeckyManager.supervisorEnabled(this)

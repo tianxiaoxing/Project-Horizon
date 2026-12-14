@@ -701,6 +701,7 @@ internal fun SheetChips(
     focus: List<FocusRequester>? = null,
     width: Dp = Dp.Unspecified,
     selectedModifier: Modifier = Modifier,
+    navigation: Boolean = false,
     onPick: (Int) -> Unit,
 ) {
     val pal = LocalPalette.current
@@ -709,11 +710,17 @@ internal fun SheetChips(
     val chips = focus ?: remember(labels.size) { List(labels.size) { FocusRequester() } }
     var within by remember { mutableStateOf(false) }
     LaunchedEffect(selected) { if (within) runCatching { chips[selected].requestFocus() } }
+    val cycle = if (navigation && labels.size > 1) Modifier.bumpers(
+        onPrevious = { onPick((selected + labels.size - 1) % labels.size) },
+        onNext = { onPick((selected + 1) % labels.size) },
+    ) else Modifier
     BoxWithConstraints(
-        Modifier.fillMaxWidth().onFocusChanged { within = it.hasFocus },
+        Modifier.fillMaxWidth().then(cycle).onFocusChanged { within = it.hasFocus },
         contentAlignment = Alignment.CenterStart,
     ) {
-        val equal = !width.isSpecified && maxWidth / labels.size.coerceAtLeast(1) >= 96.dp
+        val slot = maxWidth / labels.size.coerceAtLeast(1)
+        val compact = navigation && slot < 96.dp
+        val equal = !width.isSpecified && slot >= (if (compact) 58.dp else 96.dp)
         val least = if (width.isSpecified) maxOf(width, 64.dp) else 64.dp
         val scroll = rememberScrollState()
         Box(if (equal) Modifier.fillMaxWidth() else Modifier.edgeFade(scroll).horizontalScroll(scroll).padding(3.dp)) {
@@ -728,7 +735,7 @@ internal fun SheetChips(
                         .onGloballyPositioned { bounds[i] = it.boundsInParent() }
                         .focusRequester(chips[i])
                         .then(if (i == selected) selectedModifier else Modifier)
-                    SheetChip(label, i == selected, m.onFocusChanged { if (it.isFocused && i != selected) onPick(i) }) { onPick(i) }
+                    SheetChip(label, i == selected, compact && equal, m.onFocusChanged { if (it.isFocused && i != selected) onPick(i) }) { onPick(i) }
                 }
             }
             ChipGlide(selected, bounds[selected], tint)
@@ -737,7 +744,7 @@ internal fun SheetChips(
 }
 
 @Composable
-private fun SheetChip(label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun SheetChip(label: String, on: Boolean, compact: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val src = remember { MutableInteractionSource() }
@@ -752,9 +759,11 @@ private fun SheetChip(label: String, on: Boolean, modifier: Modifier, onClick: (
             .glideBorder(hot, shape, pal.signal, if (under) Color.Transparent else pal.line)
             .hoverable(src).selectable(selected = on, interactionSource = src, indication = LocalIndication.current, role = Role.Tab, onClick = onClick)
             .controllerConfirm(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = if (compact) 3.dp else 14.dp, vertical = 8.dp),
     ) {
-        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (on || hot) colors.onBackground else colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val ink = if (on || hot) colors.onBackground else colors.onSurfaceVariant
+        if (compact) FitText(label, 13.sp, minSize = 10.sp, fontWeight = FontWeight.Bold, color = ink)
+        else Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

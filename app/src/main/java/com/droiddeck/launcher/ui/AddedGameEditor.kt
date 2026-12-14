@@ -705,7 +705,8 @@ internal fun TextEntryDialog(
                 if (showKeyboardOnOpen) keyboard?.show()
             }
         }
-        DialogTitleRow(title, onClose = close)
+        val compactKeys = useController && LocalConfiguration.current.screenHeightDp < 440
+        if (!compactKeys) DialogTitleRow(title, onClose = close)
         val shortcuts = if (useController) Modifier.onPreviewKeyEvent { event ->
             val key = event.nativeKeyEvent
             when (key.keyCode) {
@@ -722,9 +723,10 @@ internal fun TextEntryDialog(
                 else -> false
             }
         } else Modifier
-        Column(shortcuts, verticalArrangement = Arrangement.spacedBy(if (useController) 6.dp else 14.dp)) {
+        Column(shortcuts, verticalArrangement = Arrangement.spacedBy(if (compactKeys) 4.dp else if (useController) 6.dp else 14.dp)) {
             if (useController) {
-                ControllerSearchKeyboard(value.text, editControllerValue, keyFocus)
+                if (compactKeys) DialogTitleRow(value.text.ifEmpty { title }, onClose = close)
+                ControllerSearchKeyboard(value.text, editControllerValue, keyFocus, compactKeys)
             } else {
                 androidx.compose.material3.OutlinedTextField(
                     value, { value = it }, singleLine = true, modifier = Modifier.fillMaxWidth().focusRequester(editorFocus).focusGlide(),

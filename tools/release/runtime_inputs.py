@@ -152,6 +152,22 @@ def verify_powervr(root):
     module.verify(root)
 
 
+def check_arm64_load_alignment(name, stream):
+    # ZIP alignment alone cannot fix a 4 KiB PT_LOAD inside a shared object.
+    header = stream.read(64)
+    if header[:6] != b'\x7fELF\x02\x01' or len(header) != 64:
+        raise ValueError('Invalid ARM64 ELF: ' + name)
+    offset, = struct.unpack_from('<Q', header, 32)
+    size, count = struct.unpack_from('<HH', header, 54)
+    if offset < 64 or size != 56 or not count:
+        raise ValueError('Invalid ELF program headers: ' + name)
+    stream.read(offset - 64)
+    for _ in range(count):
+        kind, _, pos, addr, _, _, _, align = struct.unpack('<II6Q', stream.read(size))
+        if kind == 1 and (align < 16384 or (pos - addr) % 16384):
+            raise ValueError('Rebuild for 16 KiB pages: ' + name)
+
+
 def record(root=ROOT):
     if root == ROOT:
         from check_session_assets import source_assets
@@ -173,7 +189,13 @@ def record(root=ROOT):
     process = subprocess.Popen(['zstd', '-dc', str(root / paths['assets/pulseaudio.tzst'])], stdout=subprocess.PIPE)
     try:
         with tarfile.open(fileobj=process.stdout, mode='r|') as archive:
-            names = {member.name.removeprefix('./') for member in archive}
+            names = set()
+            for member in archive:
+                name = member.name.removeprefix('./')
+                names.add(name)
+                if member.isfile() and (name == 'pactl' or name.startswith('modules/arm64/') and name.endswith('.so')):
+                    with archive.extractfile(member) as stream:
+                        check_arm64_load_alignment(name, stream)
     finally:
         process.stdout.close()
     if process.wait():
@@ -307,6 +329,9 @@ def check_apk(apk, root=ROOT, pc_sample_sha256=None):
     with ZipFile(apk) as package:
         names = set(package.namelist())
         for name in sorted(names):
+            if name.startswith('lib/arm64-v8a/') and name.endswith('.so'):
+                with package.open(name) as stream:
+                    check_arm64_load_alignment(name, stream)
             prefix = next((p for p in PACKED if name.startswith(p)), None)
             if prefix:
                 raise ValueError('APK still carries ' + name + ', which the ' + PACKED[prefix] + ' pack provides')

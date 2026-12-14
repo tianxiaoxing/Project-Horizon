@@ -154,7 +154,7 @@ internal fun SetupPanel(
     val host = rememberMenuHost()
     val ctx = LocalContext.current
     var hideHomeFromRecents by remember { mutableStateOf(com.droiddeck.launcher.core.AppUiPrefs.hideHomeFromRecents(ctx)) }
-    var controllerSearchKeyboard by remember(ctx) { mutableStateOf(AppUiPrefs.controllerSearchKeyboard(ctx)) }
+    var controllerSearchKeyboard by remember(ctx, s.handheldMode) { mutableStateOf(AppUiPrefs.controllerSearchKeyboard(ctx)) }
     var processLimitBusy by remember { mutableStateOf(false) }
     var processLimitMessage by remember { mutableStateOf<String?>(null) }
     val setProcessLimit: (Boolean) -> Unit = { enabled ->
@@ -456,12 +456,9 @@ internal fun SetupPanel(
                                 LauncherWallpaperRow()
                                 ChoiceRow(
                                     host, "app-scale", stringResource(R.string.setup_app_scale), stringResource(R.string.setup_app_scale_hint),
-                                    com.droiddeck.launcher.core.AppUiPrefs.scales.map { percent ->
-                                        percent to stringResource(
-                                            if (percent == com.droiddeck.launcher.core.AppUiPrefs.DEFAULT_SCALE) R.string.setup_app_scale_default
-                                            else R.string.ctrl_percent, percent,
-                                        )
-                                    }, s.appScale, onPick = a.onAppScale,
+                                    listOf(AppUiPrefs.SCALE_AUTO to stringResource(R.string.horizon_auto_scale, s.suggestedScale)) +
+                                        AppUiPrefs.scales.map { it to stringResource(R.string.ctrl_percent, it) },
+                                    s.scaleChoice, onPick = a.onAppScale,
                                 )
                                 ChoiceRow(
                                     host, "launcher-icon", stringResource(R.string.setup_launcher_icon), null,
@@ -501,6 +498,16 @@ internal fun SetupPanel(
                                         s.homePage, onPick = a.onHomePage,
                                     )
                                 }
+                                ChoiceRow(
+                                    host, "handheld-mode", stringResource(R.string.horizon_handheld_mode),
+                                    stringResource(R.string.horizon_handheld_hint),
+                                    listOf(
+                                        AppUiPrefs.HANDHELD_AUTO to stringResource(R.string.horizon_handheld_auto),
+                                        AppUiPrefs.HANDHELD_SIX to stringResource(R.string.horizon_handheld_six),
+                                        AppUiPrefs.HANDHELD_SEVEN to stringResource(R.string.horizon_handheld_seven),
+                                        AppUiPrefs.HANDHELD_OFF to stringResource(R.string.widgets_off),
+                                    ), s.handheldMode, onPick = a.onHandheldMode,
+                                )
                                 ChoiceRow(
                                     host, "launcher-orientation", stringResource(R.string.setup_launcher_orientation), null,
                                     com.droiddeck.launcher.core.AppUiPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },

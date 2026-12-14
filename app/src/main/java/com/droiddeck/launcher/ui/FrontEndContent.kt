@@ -152,10 +152,11 @@ internal fun Pane(
             Hops.linking = false
             PageSwipe.direction = 0
         }
+        val roomForHints = maxHeight >= 318.dp && maxWidth >= 490.dp
         Column(Modifier.fillMaxSize()) {
         if (s.pageKey == null && !s.shortcutPicker && topLevelPage(selected) in setOf(HORIZON_ANDROID_GAMES, "switch", "pc")) {
             val narrow = LocalNarrowPane.current
-            HorizonPlatformHeader(selected, Modifier.fillMaxWidth().padding(horizontal = if (narrow) 16.dp else 22.dp)
+            HorizonPlatformHeader(selected, Modifier.fillMaxWidth().padding(horizontal = paneMargin())
                 .padding(top = if (LocalShortPane.current) 6.dp else if (narrow) 12.dp else 18.dp), onSelect)
         }
         AnimatedContent(
@@ -212,6 +213,11 @@ internal fun Pane(
                 }
             }
         }
+        if (LocalHandheld.current && s.pageKey == null && roomForHints &&
+            selected in setOf(HORIZON_HOME, HORIZON_LIBRARY, "switch", "switch-tools", "pc", "desktop",
+                "stores", "recomps", HORIZON_ANDROID_GAMES, HORIZON_ANDROID_APPS, "setup")) {
+            HandheldHints()
+        }
         }
       }
     }
@@ -255,7 +261,7 @@ private fun Content(
     val detailPosterWidth = if (LocalConfiguration.current.screenHeightDp < 600) 72.dp else 120.dp
     val narrow = LocalNarrowPane.current
     val density = androidx.compose.ui.platform.LocalDensity.current.density
-    val padH = if (narrow) 16.dp else 22.dp
+    val padH = paneMargin()
     val padV = if (LocalShortPane.current) 6.dp else if (narrow) 12.dp else 18.dp
     if (selected == "setup") {
         Column(modifier = modifier.padding(horizontal = padH).padding(top = padV)) {

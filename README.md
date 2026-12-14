@@ -11,12 +11,13 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 
 ## Android 下载与更新
 
-**[3.2.0.26 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.26)** 适合日常使用。想体验新功能，请选择 **[3.2.0.29 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.29-preview)**。
+**[3.2.0.26 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.26)** 适合日常使用。想体验新功能，请选择 **[3.2.0.31 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.31-preview)**。
 
 已安装用户从「更多 → 更新」选择稳定版或预览版并检查更新。首次安装可在对应发布页的 Assets 中下载 ARM64 APK。最低 Android 8.0，主要测试设备为骁龙平台。预览版版本号更高，不能直接覆盖降级到正式版，请勿为降级卸载应用。
 
 | 版本与下载 | 本版主要变化 |
 | --- | --- |
+| [3.2.0.31 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.31-preview) | 手机默认横屏、6 / 7 英寸掌机布局、手柄导航和 16 KB 音频库对齐修复。 |
 | [3.2.0.29 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.29-preview) | Steam 会话快照、骁龙 NPU 辅助插帧、ZeroFG 和默认只读的功耗面板。 |
 | [3.2.0.28 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.28-preview) | nx2Arm Edge、原生移植目录、Steam 攻略与着色器预编译、Winlator 手柄布局和设置搜索历史。 |
 | [3.2.0.27 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.27-preview) | 手机横屏布局、游戏详情快捷操作、nx2Arm 基础环境升级、Steam 拼音与快捷方式。 |
@@ -25,6 +26,19 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 **使用快照前请先在游戏中存档。** 保存会结束 Steam 会话，至少预留 3 GiB。快照仅限同一构建。NPU 需要兼容的骁龙 DSP 和已安装的 Lossless Scaling，调频需要设备支持和用户授权。上述功能仍需真机验证。详见[更新指南](docs/horizon-updates.md)。
 
 ## 更新记录
+
+### 3.2.0.31 预览版
+
+这次我把 Project Horizon 从平板搬到手机小屏上重新走了一遍，也给奥丁玩家加了两套能自己切换的布局。这版包含本地 .30 的界面调整和 .31 的音频兼容性修复。
+
+- **手机横屏**　新装默认横屏，升级保留原来的屏幕方向。调整侧栏、游戏封面和平台标签，改善深色背景上的标题对比度。小屏没有最近游玩和收藏时，首页先展示当前分类里的前六款游戏。
+- **掌机模式**　在「设置 → 启动器 → 此设备」里选自动识别、6 英寸、7 英寸或关闭。按机型名识别 AYN Odin，Portal 默认用 7 英寸预设。自动缩放会结合可用空间调整字号和控件。
+- **手柄操作**　L2 / R2 换栏目，L1 / R1 换筛选或标签。掌机模式支持首尾循环，默认使用手柄键盘搜索，保留手动设置。
+- **应用兼容性**　沿用 PulseAudio 13.0，重编 6 个音频库和 5 个模块，修复 16 KB 内存页对齐问题，打包时同步检查。
+
+OPPO Find X9 Ultra 卫星通信版（4 KB 内存页）已实测覆盖安装、横屏启动及音频输出路径，启动时未再出现兼容性提示。6 / 7 英寸 16∶9 布局经过模拟检查，奥丁实体按键和原生 16 KB 系统仍待真机验证。
+
+详见[手机与奥丁掌机设置](docs/horizon-game-library.md#手机与奥丁掌机)。
 
 ### 3.2.0.29 预览版
 

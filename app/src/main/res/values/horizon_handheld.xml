@@ -1,0 +1,17 @@
+<resources>
+    <string name="horizon_handheld_mode">Handheld mode</string>
+    <string name="horizon_handheld_auto">Auto · AYN Odin</string>
+    <string name="horizon_handheld_hint">Sizes controls for landscape play. Controller search is on by default unless already set.</string>
+    <string name="horizon_short_runtime">Desktop</string>
+    <string name="horizon_short_stores">Stores</string>
+    <string name="horizon_short_ports">Ports</string>
+    <string name="horizon_pad_pages">Pages</string>
+    <string name="horizon_pad_tabs">Tabs</string>
+    <string name="horizon_pad_select">Select</string>
+    <string name="horizon_pad_back">Back</string>
+    <string name="horizon_first_games">In your library</string>
+    <string name="horizon_first_games_hint">Play or favorite a game to see it here next time.</string>
+    <string name="horizon_handheld_six">6-inch handheld</string>
+    <string name="horizon_handheld_seven">7-inch handheld</string>
+    <string name="horizon_auto_scale">Auto (%1$d%%)</string>
+</resources>

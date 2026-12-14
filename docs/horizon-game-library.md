@@ -1,6 +1,18 @@
 # Project Horizon 游戏库
 
-## 手机横屏
+## 手机与奥丁掌机
+
+新安装的启动器默认自动横屏，可在「设置 → 启动器 → 启动器方向」改为固定横屏、反向横屏、跟随设备旋转或竖屏。覆盖更新保留已有选择。游戏会话单独设置方向。
+
+「设置 → 启动器 → 此设备 → 掌机模式」默认通过机型名识别 AYN Odin 系列。识别到 Portal 时选用 7 英寸布局，其他奥丁机型按 6 英寸处理。也可手动选择「6 英寸掌机」「7 英寸掌机」或「关」。这些选项是布局预设，不会修改设备显示设置。
+
+「应用缩放」选自动时，启动器会按横屏窗口的可用尺寸放大文字和控件，最高 150%。例如同为 960 × 540 dp 的窗口，6 英寸档使用 125%，7 英寸档使用 115%。屏幕较矮时维持 100%，以免按键被遮住。原来手动设过缩放的用户可以改回「自动」。横屏尺寸足够时，底部会显示按键提示。
+
+- L2 / R2 切换主栏目，掌机模式下可从末尾绕回首页。
+- L1 / R1 切换首页与游戏库的筛选项，或在 Android、Switch、PC 内换标签。方向键移动焦点，A 确认，B 返回。游戏内沿用各自的手柄映射。
+- 掌机模式下搜索默认用手柄键盘。已手动设置过「手柄键盘」的用户保留原选择。
+
+小屏上没有最近游玩和收藏时，首页会显示当前分类已入库的前六款游戏。有记录后恢复最近游玩和收藏。
 
 Android 横屏手机上，平台切换和游戏列表优先占用屏幕。按**管理游戏**展开添加、导入、绑定等操作。列表和工具栏一起滚动。进入详情时，启动、返回、收藏位于封面和说明之前。
 
@@ -52,7 +64,7 @@ Steam 游戏详情和会话菜单的单个游戏配置中可以展开 **Steam �
 
 用 `python3 tools/release/stage_nx2arm.py nx2arm-v0.5.0-alpha01.apk /临时输出/sx --profiles nx2arm-profiles-rolling-r1-cedaee93.zip` 准备内置 Switch 运行时。脚本分别校验 APK、基础配置元数据、rolling ZIP 和目录结构。将三个 `.pkg`、`build-id`、`profiles.json` 和可选的配置 ZIP 放入 `app/src/debug/assets/horizon/sx-builds/`，将 `libadrenotools.so` 放入 `app/src/debug/jniLibs/arm64-v8a/`，并将 `font/` 放入 `app/src/debug/assets/`。用 `python3 tools/release/stage_horizon_ime.py DroidDeck-0.8.0085.apk` 准备 Steam 输入资源和许可。更新运行时资源后按项目流程重新记录和验证 runtime_inputs。
 
-本轮在 Windows 构建 Android 应用和 CMake 原生模块。Rust 商店引擎、MaliBridge 二进制及部分内置运行时资源复用了交接包中签名已核验的 R8 产物。APK 的签名、ARM64 架构、ZIP 对齐及运行时打包校验通过。ELF 检查识别出 7 个沿用 R8 的 4 KiB 对齐库，涉及 PulseAudio 及其依赖和 Proot 加载器。
+本轮在 Windows 构建 Android 应用和 CMake 原生模块。Rust 商店引擎、MaliBridge 二进制及部分内置运行时资源复用了交接包中签名已核验的 R8 产物。APK 的签名、ARM64 架构、ZIP 对齐及运行时打包校验通过。早期 R8 产物有 7 个库采用 4 KiB 对齐。.30 的 Proot 加载器已对齐。.31 使用 [ARM64 音频重建脚本](../tools/aaudio-sink/rebuild_pulse.py) 重新编译 PulseAudio 13.0、libltdl、libsndfile 和 5 个配套模块。更新时沿用原有解包机制，无需清除数据。
 
 ## 手柄输入
 

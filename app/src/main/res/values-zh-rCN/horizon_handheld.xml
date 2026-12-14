@@ -1,0 +1,17 @@
+<resources>
+    <string name="horizon_handheld_mode">掌机模式</string>
+    <string name="horizon_handheld_auto">自动识别奥丁</string>
+    <string name="horizon_handheld_hint">横屏按尺寸放大界面，显示按键提示。手动缩放和键盘设置优先。</string>
+    <string name="horizon_short_runtime">桌面环境</string>
+    <string name="horizon_short_stores">商店</string>
+    <string name="horizon_short_ports">原生移植</string>
+    <string name="horizon_pad_pages">换页</string>
+    <string name="horizon_pad_tabs">分类</string>
+    <string name="horizon_pad_select">确认</string>
+    <string name="horizon_pad_back">返回</string>
+    <string name="horizon_first_games">已入库</string>
+    <string name="horizon_first_games_hint">启动或收藏游戏后，这里会显示最近游玩和收藏。</string>
+    <string name="horizon_handheld_six">6 英寸掌机</string>
+    <string name="horizon_handheld_seven">7 英寸掌机</string>
+    <string name="horizon_auto_scale">自动（%1$d%%）</string>
+</resources>

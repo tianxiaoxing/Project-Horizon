@@ -92,14 +92,26 @@ internal fun Poster(art: File?, name: String, modifier: Modifier) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+internal fun compactLibrary() = LocalShortPane.current || LocalNarrowPane.current || LocalHandheld.current
+
+@Composable
+internal fun libraryTileSize() = when {
+    LocalNarrowPane.current -> 94.dp
+    LocalHandheld.current && androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp >= 400 -> 126.dp
+    LocalShortPane.current -> 96.dp
+    else -> 140.dp
+}
+
+@Composable
 internal fun ArtGrid(tiles: List<Tile>) {
-    val minSize = 120.dp
-    val gap = 12.dp
+    val compact = compactLibrary()
+    val minSize = if (compact) libraryTileSize() else 120.dp
+    val gap = if (compact) 8.dp else 12.dp
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val avail = maxWidth - 8.dp
         val cols = ((avail + gap) / (minSize + gap)).toInt().coerceAtLeast(1)
         val tileWidth = (avail - gap * (cols - 1)) / cols
-        Column(modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 14.dp, start = 4.dp, end = 4.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(top = if (compact) 4.dp else 16.dp, bottom = if (compact) 0.dp else 14.dp, start = 4.dp, end = 4.dp)) {
             for (row in tiles.chunked(cols)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(gap), modifier = Modifier.fillMaxWidth().padding(bottom = gap)) {
                     for (t in row) key(t.key) {
@@ -133,7 +145,7 @@ private fun GameTile(t: Tile, src: MutableInteractionSource, hot: Boolean, track
             .hoverable(src).clickable(role = androidx.compose.ui.semantics.Role.Button, interactionSource = src, indication = LocalIndication.current, onClick = t.onClick),
     ) {
         Box(modifier = Modifier.fillMaxWidth().shine(hot)) {
-            GameArtwork(t.art, t.iconRes, t.title, Modifier.fillMaxWidth(), t.iconBitmap)
+            GameArtwork(t.art, t.iconRes, t.title, Modifier.fillMaxWidth(), t.iconBitmap, hasCaption = t.showFooter)
         }
         if (t.showFooter) {
             Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
@@ -168,7 +180,9 @@ internal fun CoverImage(art: File, modifier: Modifier) {
 }
 
 @Composable
-internal fun GameArtwork(art: File?, iconRes: Int?, label: String, modifier: Modifier, iconBitmap: Bitmap? = null) {
+internal fun GameArtwork(
+    art: File?, iconRes: Int?, label: String, modifier: Modifier, iconBitmap: Bitmap? = null, hasCaption: Boolean = true,
+) {
     val colors = MaterialTheme.colorScheme
     val imageFrame = Modifier.fillMaxSize().padding(8.dp).clip(Shape12)
     Box(modifier = modifier.aspectRatio(1f).background(if (art == null && iconRes == null && iconBitmap == null) artBrush(hueOf(label)) else Brush.linearGradient(listOf(colors.surfaceVariant, colors.surface)))) {
@@ -178,7 +192,17 @@ internal fun GameArtwork(art: File?, iconRes: Int?, label: String, modifier: Mod
             iconBitmap != null -> Image(bitmap = iconBitmap.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = imageFrame)
             else -> {
                 Spacer(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.55f))))
-                Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.92f), modifier = Modifier.align(Alignment.BottomStart).padding(6.dp), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                if (hasCaption) {
+                    val initial = remember(label) {
+                        val name = label.trimStart()
+                        if (name.isEmpty()) "?" else name.substring(0, Character.offsetByCodePoints(name, 0, 1)).uppercase()
+                    }
+                    Text(initial, color = Color.White.copy(alpha = 0.9f), fontSize = 32.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.Center), maxLines = 1)
+                } else {
+                    Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier.align(Alignment.BottomStart).padding(6.dp), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }

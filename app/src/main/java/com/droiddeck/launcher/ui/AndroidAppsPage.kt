@@ -293,7 +293,8 @@ internal fun AndroidAppsPage(s: FrontEndState, a: FrontEndActions, modifier: Mod
     val ctx = LocalContext.current
     remember { HomeFolders.load(ctx); HomeWidgets.load(ctx); HomeHidden.load(ctx); AppsView.load(ctx); AppsGrid.load(ctx); true }
     val narrow = LocalNarrowPane.current
-    val padH = if (narrow) 16.dp else 22.dp
+    val padH = paneMargin()
+    val short = LocalShortPane.current
     var query by rememberSaveable { mutableStateOf("") }
     var openFolder by rememberSaveable { mutableStateOf<String?>(null) }
     var renameOnOpen by rememberSaveable { mutableStateOf(false) }
@@ -372,7 +373,7 @@ internal fun AndroidAppsPage(s: FrontEndState, a: FrontEndActions, modifier: Mod
             },
     ) {
         Column(Modifier.fillMaxSize().imePadding()) {
-            Box(Modifier.fillMaxWidth().padding(start = padH, end = padH, top = if (narrow) 8.dp else 12.dp)) {
+            Box(Modifier.fillMaxWidth().padding(start = padH, end = padH, top = if (short) 6.dp else if (narrow) 8.dp else 12.dp)) {
                 ModeHeader(
                     stringResource(R.string.content_android_apps), query, { query = it },
                     placeholder = stringResource(R.string.apps_search_hint),
@@ -444,7 +445,7 @@ internal fun AndroidAppsPage(s: FrontEndState, a: FrontEndActions, modifier: Mod
                     state = grid,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(start = padH, end = if (scroller) padH + 22.dp else padH, top = 12.dp, bottom = 16.dp),
+                    contentPadding = PaddingValues(start = padH, end = if (scroller) padH + 22.dp else padH, top = if (short) 6.dp else 12.dp, bottom = 16.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     if (widgetsShown) item(key = "widgets", span = { GridItemSpan(maxLineSpan) }) {

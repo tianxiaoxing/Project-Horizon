@@ -15,7 +15,15 @@ import androidx.compose.ui.unit.dp
 val NarrowPaneWidth = 520.dp
 
 val LocalNarrowPane = compositionLocalOf { false }
+internal val LocalHandheld = compositionLocalOf { false }
 internal val LocalShortPane = compositionLocalOf { false }
+
+@Composable
+internal fun paneMargin() = when {
+    LocalNarrowPane.current -> 12.dp
+    LocalShortPane.current || LocalHandheld.current -> 14.dp
+    else -> 22.dp
+}
 
 @Composable
 internal fun isNarrowScreen(): Boolean = LocalConfiguration.current.screenWidthDp < 600

@@ -40,8 +40,8 @@ class OrientationTest {
         assertEquals(ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE, SessionPrefs.orientation(context))
     }
 
-    @Test fun launcherFollowsDeviceRotationAndPortraitDoesNotChangeSessions() {
-        assertEquals(ActivityInfo.SCREEN_ORIENTATION_USER, AppUiPrefs.orientation(context))
+    @Test fun launcherDefaultsToLandscapeAndPortraitDoesNotChangeSessions() {
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, AppUiPrefs.orientation(context))
         for ((value, _) in AppUiPrefs.orientationOptions) {
             AppUiPrefs.setOrientation(context, value)
             assertEquals(value, AppUiPrefs.orientation(context))

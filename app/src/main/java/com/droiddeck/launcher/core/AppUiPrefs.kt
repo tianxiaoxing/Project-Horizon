@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.core
 
 import android.content.Context
+import android.os.Build
 import android.content.pm.ActivityInfo
 import com.droiddeck.launcher.R
 
@@ -64,13 +65,55 @@ object AppUiPrefs {
         context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).edit().putBoolean("page-swipe", on).apply()
     }
 
+    const val HANDHELD_AUTO = 0
+    const val HANDHELD_SIX = 1
+    const val HANDHELD_OFF = 2
+    const val HANDHELD_SEVEN = 3
+
+    fun handheldMode(context: Context): Int =
+        context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).getInt("handheld-mode", HANDHELD_AUTO)
+
+    fun setHandheldMode(context: Context, mode: Int) {
+        require(mode in HANDHELD_AUTO..HANDHELD_SEVEN)
+        context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).edit().putInt("handheld-mode", mode).apply()
+    }
+
+    fun handheldEnabled(mode: Int): Boolean = when (mode) {
+        HANDHELD_SIX, HANDHELD_SEVEN -> true
+        HANDHELD_OFF -> false
+        else -> isOdin(Build.MANUFACTURER, Build.BRAND, Build.MODEL, Build.DEVICE, Build.PRODUCT)
+    }
+
+    internal fun isOdin(manufacturer: String, brand: String, model: String, device: String, product: String): Boolean {
+        fun name(value: String) = value.lowercase().filter { it.isLetterOrDigit() }
+        val ayn = listOf(manufacturer, brand).any { name(it).startsWith("ayn") }
+        val family = Regex("(ayn)?odin[123]?(lite|base|pro|max|mini|portal|ultra)*")
+        // An unrelated phone can use "odin" as an internal device codename.
+        return family.matches(name(model)) || (ayn && listOf(device, product).any { family.matches(name(it)) })
+    }
+
     fun controllerSearchKeyboard(context: Context): Boolean =
-        context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).getBoolean("controller-search-keyboard", false)
+        context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).getBoolean("controller-search-keyboard", handheldEnabled(handheldMode(context)))
 
     fun setControllerSearchKeyboard(context: Context, enabled: Boolean) {
         context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).edit()
             .putBoolean("controller-search-keyboard", enabled).apply()
     }
+
+    // Use Android's actual window size in dp. Never shrink a dense display or override a saved percentage.
+    internal fun handheldScale(mode: Int, widthDp: Int, heightDp: Int): Int {
+        if (!handheldEnabled(mode) || widthDp <= heightDp) return DEFAULT_SCALE
+        val large = mode == HANDHELD_SEVEN || (mode == HANDHELD_AUTO &&
+            listOf(Build.MODEL, Build.PRODUCT, Build.DEVICE).any { it.contains("portal", ignoreCase = true) })
+        val targetHeight = if (large) 490 else 420
+        val desired = 100f * minOf(heightDp.toFloat(), widthDp * 9f / 16f) / targetHeight
+        return scales.filter { it >= DEFAULT_SCALE }.minBy { kotlin.math.abs(it - desired) }
+    }
+
+    const val SCALE_AUTO = 0
+
+    fun launcherScaleChoice(context: Context): Int =
+        if (context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).contains("scale")) scale(context) else SCALE_AUTO
 
     internal fun normalizeScale(percent: Int): Int = percent.takeIf { it in scales } ?: DEFAULT_SCALE
 
@@ -79,7 +122,8 @@ object AppUiPrefs {
     )
 
     fun setScale(context: Context, percent: Int) {
-        context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).edit()
-            .putInt("scale", normalizeScale(percent)).apply()
+        val prefs = context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).edit()
+        if (percent == SCALE_AUTO) prefs.remove("scale") else prefs.putInt("scale", normalizeScale(percent))
+        prefs.apply()
     }
 }

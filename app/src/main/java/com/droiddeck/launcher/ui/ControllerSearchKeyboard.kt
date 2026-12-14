@@ -70,12 +70,18 @@ internal fun deleteSearchCharacter(value: String): String {
 }
 
 @Composable
-internal fun ControllerSearchKeyboard(value: String, onEdit: ((String) -> String) -> Unit, firstKey: FocusRequester) {
+internal fun ControllerSearchKeyboard(value: String, onEdit: ((String) -> String) -> Unit, firstKey: FocusRequester, compact: Boolean) {
     CaptureSearchStick()
     var layout by remember { mutableStateOf(SearchKeyboardLayout.NINE_KEYS) }
     var uppercase by remember { mutableStateOf(false) }
     var lastTap by remember { mutableStateOf<SearchKeyTap?>(null) }
-    val keyHeight = if (LocalConfiguration.current.screenHeightDp < 400) 28.dp else 40.dp
+    val height = LocalConfiguration.current.screenHeightDp
+    val keyHeight = when {
+        !compact -> 40.dp
+        height >= 386 -> 34.dp
+        height >= 340 -> 28.dp
+        else -> 24.dp
+    }
     val colors = MaterialTheme.colorScheme
     LaunchedEffect(layout) { focusSoon { firstKey } }
 
@@ -93,7 +99,7 @@ internal fun ControllerSearchKeyboard(value: String, onEdit: ((String) -> String
             }
         }
     }
-    Text(
+    if (!compact) Text(
         value, color = colors.onSurface, minLines = 1, maxLines = 2, overflow = TextOverflow.Ellipsis,
         modifier = Modifier.fillMaxWidth().background(colors.surface, Shape12).padding(horizontal = 12.dp, vertical = 8.dp),
     )

@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -137,6 +138,8 @@ class FrontEndState(
     val theme: String = Themes.GRAPHITE,
     val language: String = "",
     val appScale: Int = com.droiddeck.launcher.core.AppUiPrefs.DEFAULT_SCALE,
+    val scaleChoice: Int = appScale,
+    val suggestedScale: Int = com.droiddeck.launcher.core.AppUiPrefs.DEFAULT_SCALE,
     val isHomeApp: Boolean = false,
     val homeScreenEnabled: Boolean = false,
     val defaultHomeLabel: String? = null,
@@ -174,7 +177,8 @@ class FrontEndState(
     val bridgeProtonDxvk: Boolean = false,
     val showPhantomGate: Boolean = false,
     val orientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
-    val launcherOrientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER,
+    val handheldMode: Int = com.droiddeck.launcher.core.AppUiPrefs.HANDHELD_AUTO,
+    val launcherOrientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
     val homePage: String = HORIZON_HOME,
     val launcherFullscreen: Boolean = true,
     val controllerHaptics: Boolean = true,
@@ -286,6 +290,7 @@ class FrontEndActions(
     val onAppScale: (Int) -> Unit = {},
     val onLauncherIcon: (String) -> Unit = {},
     val onOrientation: (Int) -> Unit = {},
+    val onHandheldMode: (Int) -> Unit = {},
     val onLauncherOrientation: (Int) -> Unit = {},
     val onHomePage: (String) -> Unit = {},
     val onLauncherFullscreen: (Boolean) -> Unit = {},
@@ -479,6 +484,9 @@ fun FrontEndScreen(s: FrontEndState, a: FrontEndActions, page: (@Composable () -
     }) {
         if (wallpaperVisible) LauncherWallpaperLayer(wallpaper)
         CompositionLocalProvider(
+            LocalHandheld provides (!s.dualScreen && !s.shortcutPicker && maxWidth > maxHeight &&
+                remember(s.handheldMode) { com.droiddeck.launcher.core.AppUiPrefs.handheldEnabled(s.handheldMode) }),
+            androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground,
             LocalFrontFocus provides frontFocus,
             LocalNarrowPane provides (maxWidth < NarrowPaneWidth),
             LocalLauncherWallpaper provides wallpaper,
@@ -699,7 +707,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
     }
     androidx.compose.foundation.layout.BoxWithConstraints(
         modifier = Modifier.fillMaxSize()
-            .windowInsetsPadding(if (s.launcherFullscreen) WindowInsets.displayCutout else WindowInsets.systemBars)
+            .windowInsetsPadding(if (s.launcherFullscreen) WindowInsets.displayCutout else WindowInsets.systemBars.union(WindowInsets.displayCutout))
             .onFocusChanged { anyFocused = it.hasFocus },
     ) {
         val bottomNavigation = maxHeight > maxWidth
@@ -781,10 +789,13 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         val pageKeyNow = androidx.compose.runtime.rememberUpdatedState(s.pageKey)
         var railHold by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
         val stepView = androidx.compose.ui.platform.LocalView.current
+        val handheld = LocalHandheld.current
         val tabStep = androidx.compose.runtime.rememberUpdatedState { step: Int ->
             if (!processSettingsPageVisible) {
                 val keys = navigationKeys(s)
-                keys.getOrNull(keys.indexOf(railSelectionNow.value) + step)?.let { key ->
+                val index = keys.indexOf(railSelectionNow.value)
+                val next = if (handheld && index >= 0) (index + step + keys.size) % keys.size else index + step
+                keys.getOrNull(next)?.let { key ->
                     releasePageInput(stepView)
                     PageSwipe.direction = step
                     if (s.dualScreen) { onRailSelect(key); return@let }

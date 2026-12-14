@@ -36,7 +36,7 @@ sed -e 's/@PA_MAJOR@/13/g' -e 's/@PA_MINOR@/0/g' -e 's/@PA_API_VERSION@/12/g' -e
 cp "$HERE/config.h" "$HERE/ltdl.h" "$INC/"
 build_one() {
   local src=$1 OUT=$2 extra=$3 cc=${4:-$CC}
-  "$cc" -O2 -shared -fPIC -Wall -Wno-unused-parameter -Wno-error=int-conversion -Wno-visibility -DHAVE_CONFIG_H \
+  "$cc" -O2 -shared -fPIC -Wl,-z,max-page-size=16384,-z,common-page-size=16384 -Wall -Wno-unused-parameter -Wno-error=int-conversion -Wno-visibility -DHAVE_CONFIG_H \
       -I"$INC" -I"$PA_SRC/src" -I"$HERE" \
       -o "$OUT" "$HERE/$src" \
       -L"$LIBS" -l:libpulsecore-13.0.so -l:libpulsecommon-13.0.so -l:libpulse.so $extra

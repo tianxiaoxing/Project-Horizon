@@ -31,6 +31,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.key
 import androidx.compose.foundation.layout.Column
@@ -83,7 +84,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -117,7 +118,9 @@ internal fun BottomBar(
     val iconOnly = !RailLabels.shown
     Row(modifier.fillMaxWidth().background(navigationSurface()), verticalAlignment = Alignment.CenterVertically) {
         BoxWithConstraints(Modifier.weight(1f)) {
-            val itemWidth = (maxWidth / keys.size).coerceIn(56.dp, 88.dp)
+            val itemWidth = with(LocalDensity.current) {
+                (constraints.maxWidth / keys.size).toDp().coerceIn(48.dp, 88.dp)
+            }
             Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).onPlaced { content[0] = it }) {
                 if (shown in keys) ChipGlide(keys.indexOf(shown), bounds[shown], tint, GlideAxis.Horizontal, corner = 14.dp, fill = 0.14f, outline = 0f)
                 Row(Modifier.selectableGroup().padding(vertical = 4.dp), horizontalArrangement = Arrangement.Center) {
@@ -158,53 +161,61 @@ internal fun SideRail(
     s: FrontEndState, selected: String,
     onSelect: (String) -> Unit, onFocusSelect: (String) -> Unit, a: FrontEndActions, modifier: Modifier,
 ) {
-    val compact = LocalConfiguration.current.screenHeightDp < 420
     val railContext = LocalContext.current
     remember { RailLabels.load(railContext) }
-    val iconOnly = isNarrowScreen() || !RailLabels.shown
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier.width(if (iconOnly) 64.dp else 92.dp).background(navigationSurface()).padding(vertical = if (compact) 8.dp else 12.dp),
-    ) {
+    BoxWithConstraints(modifier) {
         val count = navigationKeys(s).size
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-        val fit = (maxHeight / count - 4.dp).coerceIn(44.dp, if (iconOnly) 48.dp else if (compact) 52.dp else 60.dp)
-        val shown = Hops.railPreview?.let(::topLevelPage) ?: selected
-        val keys = navigationKeys(s)
-        val bounds = remember { androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
-        val tint = androidx.compose.runtime.rememberUpdatedState(LocalPalette.current.signal)
-        val content = remember { arrayOfNulls<LayoutCoordinates>(1) }
-        Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).onPlaced { content[0] = it }) {
-        if (shown in keys) ChipGlide(keys.indexOf(shown), bounds[shown], tint, GlideAxis.Vertical, corner = 14.dp, fill = 0.14f, outline = 0f)
+        val compact = maxHeight < 460.dp || LocalHandheld.current
+        val gap = if (compact) 2.dp else 4.dp
+        val crowded = maxHeight < 8.dp + 48.dp * count + gap * (count - 1)
+        val iconOnly = isNarrowScreen() || !RailLabels.shown || (compact && crowded)
+        val railWidth = if (iconOnly) 60.dp else if (compact) 72.dp else 92.dp
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            modifier = Modifier.fillMaxHeight().width(railWidth).background(navigationSurface()).padding(vertical = if (compact) 4.dp else 12.dp),
         ) {
-            val place: (String) -> Modifier = { key ->
-                Modifier.onGloballyPositioned { item ->
-                    content[0]?.let { bounds[key] = it.localBoundingBoxOf(item) }
-                    Hops.railBounds[key] = item.boundsInRoot()
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val fit = with(LocalDensity.current) {
+                    val available = constraints.maxHeight - gap.roundToPx() * (count - 1)
+                    (available / count).toDp().coerceIn(44.dp, if (iconOnly) 48.dp else if (compact) 52.dp else 60.dp)
+                }
+                val shown = Hops.railPreview?.let(::topLevelPage) ?: selected
+                val keys = navigationKeys(s)
+                val bounds = remember { androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
+                val tint = androidx.compose.runtime.rememberUpdatedState(LocalPalette.current.signal)
+                val content = remember { arrayOfNulls<LayoutCoordinates>(1) }
+                Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).onPlaced { content[0] = it }) {
+                    if (shown in keys) ChipGlide(keys.indexOf(shown), bounds[shown], tint, GlideAxis.Vertical, corner = 14.dp, fill = 0.14f, outline = 0f)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(gap),
+                        modifier = Modifier.fillMaxWidth().selectableGroup(),
+                    ) {
+                        val place: (String) -> Modifier = { key ->
+                            Modifier.onGloballyPositioned { item ->
+                                content[0]?.let { bounds[key] = it.localBoundingBoxOf(item) }
+                                Hops.railBounds[key] = item.boundsInRoot()
+                            }
+                        }
+                        NavigationItems(s, shown, compact, iconOnly, fit, railWidth - 10.dp, place, onSelect, onFocusSelect)
+                    }
                 }
             }
-            NavigationItems(s, shown, compact, iconOnly, fit, if (iconOnly) 52.dp else 80.dp, place, onSelect, onFocusSelect)
+            var lastRunning by remember { mutableStateOf("") }
+            if (s.running != null) lastRunning = s.running
+            AnimatedVisibility(
+                s.running != null,
+                enter = expandVertically(Motion.sp(0.75f)) + fadeIn(Motion.tw(300)),
+                exit = shrinkVertically(Motion.tw(220)) + fadeOut(Motion.tw(180)),
+            ) { ResumeRailItem(lastRunning, compact, iconOnly, a.onResume) }
         }
-        }
-        }
-        var lastRunning by remember { mutableStateOf("") }
-        if (s.running != null) lastRunning = s.running
-        AnimatedVisibility(
-            s.running != null,
-            enter = expandVertically(Motion.sp(0.75f)) + fadeIn(Motion.tw(300)),
-            exit = shrinkVertically(Motion.tw(220)) + fadeOut(Motion.tw(180)),
-        ) { ResumeRailItem(lastRunning, compact, iconOnly, a.onResume) }
     }
 }
 
 // Solid icons in the Steam Deck menu's style; where Steam has the same place (Library, Store, Downloads, Settings) its glyph is used.
 internal fun railLabelIcon(key: String): Pair<Int, ImageVector> = when (key) {
     HORIZON_HOME -> R.string.horizon_game_home to Icons.Filled.Home
-    HORIZON_LIBRARY -> R.string.horizon_game_library to Icons.Filled.GridView
+    HORIZON_LIBRARY -> R.string.rail_games to Icons.Filled.GridView
     HORIZON_ANDROID_GAMES -> R.string.horizon_android_platform to Icons.Filled.Apps
     "steam" -> R.string.rail_steam to Icons.Filled.SportsEsports
     "games" -> R.string.horizon_game_legacy_pc_library to Icons.Filled.GridView
@@ -316,9 +327,9 @@ private fun RailItem(
             .then(if (iconOnly) Modifier.semantics { contentDescription = label } else Modifier),
     ) {
         if (iconOnly) androidx.compose.animation.Crossfade(icon, animationSpec = Motion.tw(220), label = "railIcon") { Icon(it, contentDescription = null, tint = fg, modifier = Modifier.size(22.dp)) }
-        else Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        else Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(if (height < 52.dp) 0.dp else 3.dp)) {
             androidx.compose.animation.Crossfade(icon, animationSpec = Motion.tw(220), label = "railIcon") { Icon(it, contentDescription = null, tint = fg, modifier = Modifier.size(if (height < 56.dp) 20.dp else 22.dp)) }
-            FitText(label, maxSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp), fontWeight = FontWeight.SemiBold, color = fg)
+            FitText(label, maxSize = 12.sp, modifier = Modifier.padding(horizontal = if (width < 60.dp) 1.dp else 4.dp), fontWeight = FontWeight.SemiBold, color = fg)
         }
         if (badge) Box(
             modifier = Modifier.align(Alignment.TopEnd).padding(top = if (iconOnly) 7.dp else 8.dp, end = if (iconOnly) 9.dp else 18.dp)

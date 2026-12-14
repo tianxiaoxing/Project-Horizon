@@ -87,6 +87,8 @@ class ControllerSearchKeyboardTest {
         val submitted = showSearch()
         compose.onNodeWithText(search).requestFocus().performKeyInput { pressKey(Key.ButtonA) }
         compose.onNodeWithText("q").assertDoesNotExist()
+        compose.onNodeWithText(confirm).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.pckb_android)).assertIsDisplayed()
         compose.onNodeWithText("ABC").assertIsFocused().performKeyInput {
             pressKey(Key.ButtonA)
             pressKey(Key.ButtonA)
