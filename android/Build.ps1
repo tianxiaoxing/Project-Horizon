@@ -4,7 +4,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $toolsDir = Join-Path $root 'work/android-tools'
 $buildName = if ($Compatibility) { 'android-compat-build' } else { 'android-build' }
 $build = (New-Item -ItemType Directory -Force (Join-Path $root "work/$buildName")).FullName
-$output = Join-Path $root $(if ($Compatibility) { 'outputs/hnr-android-0.37-test.apk' } else { 'outputs/hnr-android-homebrew-foundation.apk' })
+$output = Join-Path $root $(if ($Compatibility) { 'outputs/hnr-android-0.38-test.apk' } else { 'outputs/hnr-android-homebrew-foundation.apk' })
 $lock = Get-Content (Join-Path $PSScriptRoot 'toolchain.lock.json') -Raw | ConvertFrom-Json
 foreach ($entry in @(@('jdk.zip', $lock.jdk.sha256), @('platform-36_r02.zip', $lock.platform.sha256), @('build-tools_r36_windows.zip', $lock.buildTools.sha256))) {
     if ((Get-FileHash (Join-Path $toolsDir $entry[0]) -Algorithm SHA256).Hash -ne $entry[1]) {
@@ -106,9 +106,9 @@ if ($Compatibility) {
     $udp = $manifest.CreateElement('uses-permission')
     [void]$udp.SetAttribute('name', $androidNs, 'android.permission.INTERNET')
     [void]$manifest.DocumentElement.InsertBefore($udp,$manifest.SelectSingleNode('/manifest/application'))
-    $manifest.DocumentElement.SetAttribute('versionCode', $androidNs, '39')
+    $manifest.DocumentElement.SetAttribute('versionCode', $androidNs, '40')
     [void]$manifest.SelectSingleNode('/manifest/application').SetAttribute('extractNativeLibs',$androidNs,'true')
-    $manifest.DocumentElement.SetAttribute('versionName', $androidNs, '0.37-test')
+    $manifest.DocumentElement.SetAttribute('versionName', $androidNs, '0.38-test')
     [void]$manifest.SelectSingleNode('/manifest/application').SetAttribute('appCategory',$androidNs,'game')
     [void]$manifest.SelectSingleNode('/manifest/application').SetAttribute('icon',$androidNs,'@mipmap/launcher')
     $manifest.SelectSingleNode('/manifest/application/activity').SetAttribute('screenOrientation', $androidNs, 'sensorLandscape')

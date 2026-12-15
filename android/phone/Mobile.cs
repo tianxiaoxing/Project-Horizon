@@ -424,6 +424,12 @@ internal sealed class Mobile : IHostUIHandler
                 true,AspectRatio.Fixed16x9,1f,false,"",MultiplayerMode.Disabled,false,"","",false,0,false,0);
             config.GameUpdatePath=Environment.GetEnvironmentVariable("HNR_UPDATE_PATH");
             config.ApplicationExit=()=>{Log("游戏程序请求退出");ui.leaveProgram=true;};
+            int integrityFailure=0;
+            config.ReportIntegrityFailure=(offset,size)=>{
+                if (Interlocked.Exchange(ref integrityFailure,1)!=0) return;
+                ui.leaveProgram=true;
+                Log($"游戏资源完整性校验失败 · 0x0023F802 · 存储区偏移 0x{offset:X} · 请求 {size} 字节");
+            };
             config.ReportBreak=(reason,rc)=>Log($"游戏请求中断 · 原因 {reason}"+(rc is uint code
                 ? $" · 0x{code:X8} · 模块 {code & 511} · 描述 {(code >> 9) & 8191}" : ""));
             Log("初始化 ARM 与 GPU 通道");
@@ -479,7 +485,7 @@ internal sealed class Mobile : IHostUIHandler
                 }
                 Log("游戏进程与 Vulkan 资源已关闭");
             }
-            return 0;
+            return Volatile.Read(ref integrityFailure)!=0 ? 7 : 0;
         }
     }
 

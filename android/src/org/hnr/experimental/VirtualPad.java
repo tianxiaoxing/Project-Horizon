@@ -172,10 +172,13 @@ final class VirtualPad extends FrameLayout {
         padButton(visible?"隐藏":"手柄",0,w/2-.72f*unit,.58f*unit,1.33f*unit,.79f*unit);
         padButton(preview?"返回":"退出",0,w/2+.72f*unit,.58f*unit,1.33f*unit,.79f*unit);
         if(preview) showReadout(w,h,unit);
+        boolean wide=w>=2f*h;
         if(meter!=null) {
             float space=w/2-6.4f*unit;
-            if(space>=2.3f*unit)
-                place(meter,4.84f*unit+space/2,.64f*unit,Math.min(space,3.65f*unit),.99f*unit);
+            if(space>=2.3f*unit) {
+                float center=4.84f*unit+space/2;
+                place(meter,wide?w-center:center,.64f*unit,Math.min(space,3.65f*unit),.99f*unit);
+            }
             else place(meter,w/2,1.57f*unit,3.65f*unit,.96f*unit);
         }
         if(!visible) return;
@@ -192,12 +195,15 @@ final class VirtualPad extends FrameLayout {
         padButton("B",B,w-x,top+d,d,d);
         padButton("Y",Y,w-x-d,top,d,d);
         padButton("A",A,w-x+d,top,d,d);
-        padButton("ZL",ZL,x-.82f*unit,.73f*unit,1.54f*unit,d);
-        padButton("L",L,x+.82f*unit,.73f*unit,1.54f*unit,d);
-        padButton("ZR",ZR,w-x+.82f*unit,.73f*unit,1.54f*unit,d);
-        padButton("R",R,w-x-.82f*unit,.73f*unit,1.54f*unit,d);
-        padButton("−",MINUS,4.28f*unit,.73f*unit,d,d);
-        padButton("+",PLUS,w-4.28f*unit,.73f*unit,d,d);
+        // Leave the top HUD clear on wide phones. Keep the row above X even at large pad size.
+        float shoulder=.73f*unit;
+        if(wide) shoulder=Math.max(shoulder,Math.min(.16f*h,top-2.1f*d));
+        padButton("ZL",ZL,x-.82f*unit,shoulder,1.54f*unit,d);
+        padButton("L",L,x+.82f*unit,shoulder,1.54f*unit,d);
+        padButton("ZR",ZR,w-x+.82f*unit,shoulder,1.54f*unit,d);
+        padButton("R",R,w-x-.82f*unit,shoulder,1.54f*unit,d);
+        padButton("−",MINUS,4.28f*unit,shoulder,d,d);
+        padButton("+",PLUS,w-4.28f*unit,shoulder,d,d);
         padButton("L3",LS,4.36f*unit,h-.79f*unit,d,d);
         padButton("R3",RS,w-4.36f*unit,h-.79f*unit,d,d);
     }

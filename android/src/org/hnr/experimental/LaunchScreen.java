@@ -71,7 +71,7 @@ final class LaunchScreen extends FrameLayout {
         progress.setIndeterminate(percent<0);
         if(percent>=0) progress.setProgress(percent);
     }
-    void usePadExit() { back.setVisibility(GONE); }
+    void setPadExit(boolean active) { back.setVisibility(active?GONE:VISIBLE); }
     void reveal() {
         if(fading || getVisibility()!=VISIBLE) return;
         fading=true;animate().cancel();

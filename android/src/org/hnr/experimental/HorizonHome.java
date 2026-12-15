@@ -11,6 +11,7 @@ import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 
 /** Android entry and recovery screen. NRO selection still uses the original hbmenu. */
@@ -191,6 +192,8 @@ final class HorizonHome extends LinearLayout {
         addView(head,new LayoutParams(-1,u(111)));
         addView(new View(getContext()),new LayoutParams(-1,0,1));
         title=label("",28,aqua,true);
+        title.setSingleLine();
+        title.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         title.setPadding(0,0,0,0);
         title.setGravity(Gravity.CENTER_VERTICAL);
         FrameLayout heading=new FrameLayout(getContext());
@@ -365,7 +368,7 @@ final class HorizonHome extends LinearLayout {
         panel.show();panel.getWindow().setBackgroundDrawable(shape(paper,dp(14)));
     }
     private void developer() {
-        dialog().setTitle("开发者设置    ·    HNR 0.37").setItems(new String[]{"运行报告","导入密钥或固件",
+        dialog().setTitle("开发者设置    ·    HNR 0.38").setItems(new String[]{"运行报告","导入密钥或固件",
                 "原版 hbmenu","开发工具","试听菜单音效","兼容性设置","独立图形验证"},(d,i)->{
             switch(i) {
                 case 0:actions.report();break;
@@ -436,9 +439,16 @@ final class HorizonHome extends LinearLayout {
         row.removeAllViews();
         names.clear();ids.clear();tiles.clear();art.clear();
         this.games=games;
+        HashSet<String> seen=new HashSet<>(), duplicates=new HashSet<>();
+        for(GameTitle g:games)
+            if(!hidden(g) && !seen.add(g.displayName())) duplicates.add(g.displayName());
         for(int i=0;i<games.size();i++) {
             GameTitle game=games.get(i);
-            if(!hidden(game)) addTile(-2-i,game.displayName(),HomeArt.game(game,games.size()>48));
+            if(hidden(game)) continue;
+            String label=game.displayName();
+            if(duplicates.contains(label) && game.source!=null)
+                label+="  ·  "+game.title+"."+game.format.toLowerCase(java.util.Locale.ROOT);
+            addTile(-2-i,label,HomeArt.game(game,games.size()>48));
         }
         if(ids.isEmpty()) addTile(ADD_GAME,"添加游戏",addIcon());
         refreshStatus();

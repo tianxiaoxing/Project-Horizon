@@ -46,6 +46,7 @@ final class CoreDiagnosis {
 
     static String category(String message) {
         if(message==null) return "无返回信息";
+        if(message.contains("0x0023F802")) return "游戏资源完整性校验失败（0x0023F802）";
         if(message.contains("更新票据")) return "更新包应通过本体的带更新入口加载";
         if(message.contains("XCZ")) return "尚不支持 XCZ 卡带";
         if(message.contains("空间不足")) return "缓存空间不足";

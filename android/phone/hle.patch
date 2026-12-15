@@ -392,7 +392,7 @@
                      case MemoryManagerMode.SoftwarePageTable:
 --- a/HLEConfiguration.cs
 +++ b/HLEConfiguration.cs
-@@ -142,6 +142,13 @@
+@@ -142,6 +142,14 @@
          /// Type of the memory manager used on CPU emulation.
          /// </summary>
          public MemoryManagerMode MemoryManagerMode { internal get; set; }
@@ -403,6 +403,7 @@
 +        public bool EmbeddedUpdate { get; internal set; }
 +        public System.Action ApplicationExit { internal get; set; }
 +        public System.Action<ulong, uint?> ReportBreak { internal get; set; }
++        public System.Action<ulong, ulong> ReportIntegrityFailure { internal get; set; }
 
          /// <summary>
          /// Control the initial state of the ignore missing services setting.
@@ -583,3 +584,25 @@
                  currentThread.Owner.TerminateCurrentProcess();
 
                  throw new GuestBrokeExecutionException();
+--- a/HOS/Services/Fs/FileSystemProxy/IStorage.cs
++++ b/HOS/Services/Fs/FileSystemProxy/IStorage.cs
+@@ -34,4 +34,18 @@
+                 using var region = context.Memory.GetWritableRegion(bufferAddress, (int)bufferLen, true);
+-                Result result = _baseStorage.Get.Read((long)offset, new OutBuffer(region.Memory.Span), (long)size);
++                const uint integrityFailure = 0x0023F802;
++                Result result;
++                try
++                {
++                    result = _baseStorage.Get.Read((long)offset, new OutBuffer(region.Memory.Span), (long)size);
++                }
++                catch (HorizonResultException e) when (e.ResultValue.Value == integrityFailure)
++                {
++                    // Propagate the original FS error instead of aborting the Android host.
++                    result = e.ResultValue;
++                }
++                if (result.Value == integrityFailure)
++                {
++                    context.Device.Configuration.ReportIntegrityFailure?.Invoke(offset, size);
++                }
+
+                 return (ResultCode)result.Value;

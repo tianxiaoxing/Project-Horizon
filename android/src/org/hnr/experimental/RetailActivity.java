@@ -128,7 +128,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
                 a.lastFrameTime=a.lastPulseTime;
                 if(a.receivedFrame) {
                     a.launch.reveal();
-                    a.overlay.setVisibility(View.VISIBLE);
+                    a.showControls();
                 }
                 if(a.warning) {
                     a.warning=false;
@@ -139,7 +139,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             }
             if(a.receivedFrame && frames==a.frames && black>a.black && a.lastPulseTime-a.lastFrameTime>=1200) {
                 a.launch.showAgain(shaders>0?"正在准备着色器…":"正在等待游戏画面…");
-                a.overlay.setVisibility(View.VISIBLE);
+                a.showControls();
             }
             a.waitingReason=black>a.black?"核心持续输出纯黑画面":repeats>a.repeats?"核心重复上一帧":"尚无新画面";
             if(a.phoneMode() && !a.receivedFrame)
@@ -161,6 +161,8 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
                     warning=true;
                 }
                 long seconds=(now-lastFrameTime)/1000;
+                // Some titles wait for input before they draw a detectable image.
+                if(!receivedFrame && seconds>=15) showControls();
                 if(launch.getVisibility()==View.VISIBLE) {
                     String prefix=!receivedFrame && !shaderReady.isEmpty()?shaderReady+"   ·   ":"";
                     status.setText(prefix+(reason.contains("着色器")?"正在准备着色器":"正在等待游戏画面")+"   ·   "+seconds+" 秒");
@@ -313,10 +315,20 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             a.main.postDelayed(a.slowLoad,45_000);
             if(a.activePrompt!=null) a.activePrompt.cancel();
             a.clearInput();
+            a.overlay.setVisibility(View.INVISIBLE);
+            a.launch.setPadExit(false);
             a.warningLabel.setVisibility(View.GONE);
             a.launch.showAgain(message);
             a.launch.progress(message,-1);
         });
+    }
+
+    private void showControls() {
+        if(overlay.getVisibility()==View.VISIBLE) return;
+        launch.setPadExit(true);
+        overlay.setAlpha(0f);
+        overlay.setVisibility(View.VISIBLE);
+        overlay.animate().alpha(1f).setDuration(210).start();
     }
 
     static void gameLoaded(float hz) {
@@ -326,7 +338,6 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         activity.main.post(()->{
             if(activity.finished || activity.stopping || activity.loaded) return;
             activity.loaded=true;
-            activity.launch.usePadExit();
             activity.lastFrameTime=activity.lastPulseTime=android.os.SystemClock.elapsedRealtime();
             activity.main.postDelayed(activity.checkFrames,1000);
             activity.main.removeCallbacks(activity.slowLoad);
@@ -335,7 +346,6 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             activity.refreshRate();
             if(!activity.receivedFrame) {
                 activity.status.setText("游戏已载入，正在等待画面…");
-                activity.overlay.setVisibility(View.VISIBLE);
                 if(activity.activePrompt==null && activity.surface!=null) activity.main.postDelayed(activity.firstFrameTimeout,activity.firstFrameLimit());
             }
         });
@@ -351,7 +361,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         activity.main.post(()->{
             activity.main.removeCallbacks(activity.firstFrameTimeout);
             if(!activity.stopping && !activity.finished) {
-                activity.overlay.setVisibility(View.VISIBLE);
+                activity.showControls();
                 activity.launch.reveal();
             }
         });
@@ -599,6 +609,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         if(overlay.meter!=null) overlay.meter.stop();
         overlay.setVisibility(View.INVISIBLE);
         warningLabel.setVisibility(View.GONE);
+        launch.setPadExit(true);
         launch.showAgain("正在退出游戏…");
         requestStop();
         main.postDelayed(()->report("核心未响应，已中断游戏"),loaded ? 30_000 : 10_000);

@@ -116,6 +116,7 @@ final class PhoneRuntime {
                    code.getAbsolutePath(),context.getApplicationInfo().nativeLibraryDir,
                    java.util.TimeZone.getDefault().getID());
         if (rc==6) return "更新包无法读取或不匹配，请长按游戏封面更换或取消关联";
+        if (rc==7) return "游戏资源完整性校验失败（0x0023F802）。请核对游戏本体和已关联的更新包，或改用另一份已验证的副本。";
         return rc==0?null:"HNR 本机 Vulkan 启动或运行中断 · "+rc+" · 请复制本次报告";
     }
 }
