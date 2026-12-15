@@ -84,7 +84,7 @@ enum NetDrive {
             conn.setUseCaches(false);
             conn.setRequestProperty("Accept-Encoding","identity");
             conn.setRequestProperty("Referer",this==BAIDU?"https://pan.baidu.com/":"https://pan.quark.cn/");
-            conn.setRequestProperty("User-Agent","HNR/0.39 (Android "+android.os.Build.VERSION.SDK_INT+"; org.hnr.experimental)");
+            conn.setRequestProperty("User-Agent","HNR/0.40 (Android "+android.os.Build.VERSION.SDK_INT+"; org.hnr.experimental)");
             String cookies=session?CookieManager.getInstance().getCookie(address):null;
             if(cookies!=null && !cookies.isEmpty()) conn.setRequestProperty("Cookie",cookies);
             if(count>0) conn.setRequestProperty("Range","bytes="+start+"-"+(start+count-1));

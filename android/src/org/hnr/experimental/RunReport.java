@@ -52,7 +52,6 @@ final class RunReport {
             try {
                 System.loadLibrary("hnr_runtime");
                 String driver=RetailContent.driverSummary();
-                PhoneRuntime.defaultSmooth=driver.contains("Adreno (TM) 750 ·");
                 write(app,driver,false);
                 if(cold) write(app,"HNR 分块画面自检 · 1280×720 × 2 · "+RetailContent.surfaceProbe(),false);
             } catch(LinkageError | RuntimeException e) {

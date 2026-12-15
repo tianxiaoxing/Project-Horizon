@@ -338,7 +338,7 @@ final class HorizonHome extends LinearLayout {
             LinearLayout item=line();item.setPadding(dp(9),0,dp(9),0);
             item.addView(label(captions[i],22,ink,true),new LayoutParams(0,-2,1));
             String value=i==0?(dark?"深色":"浅色"):i<4?(feedback.enabled(keys[i])?"开启":"关闭"):
-                    i==4?(PhoneRuntime.smooth(getContext())?"开启":"关闭"):"›";
+                    i==4?(PhoneRuntime.smooth(getContext())?"开启":"原帧直出"):"›";
             TextView state=label(value,21,aqua,true);item.addView(state);
             tap(item,()->{
                 if(choice>=1 && choice<=3) {
@@ -349,7 +349,7 @@ final class HorizonHome extends LinearLayout {
                 if(choice==4) {
                     boolean enable=!PhoneRuntime.smooth(getContext());
                     getContext().getSharedPreferences("desktop",0).edit().putBoolean("smoothFrames",enable).apply();
-                    state.setText(enable?"开启":"关闭");
+                    state.setText(enable?"开启":"原帧直出");
                     cue(HomeFeedback.OK);
                     Toast.makeText(getContext(),enable?"下次启动生效，快速转动时可能出现重影或延迟":"下次启动生效，直接显示游戏原帧",Toast.LENGTH_SHORT).show();
                     return;
@@ -368,7 +368,7 @@ final class HorizonHome extends LinearLayout {
         panel.show();panel.getWindow().setBackgroundDrawable(shape(paper,dp(14)));
     }
     private void developer() {
-        dialog().setTitle("开发者设置    ·    HNR 0.39").setItems(new String[]{"运行报告","导入密钥或固件",
+        dialog().setTitle("开发者设置    ·    HNR 0.40").setItems(new String[]{"运行报告","导入密钥或固件",
                 "原版 hbmenu","开发工具","试听菜单音效","兼容性设置","独立图形验证"},(d,i)->{
             switch(i) {
                 case 0:actions.report();break;

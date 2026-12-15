@@ -192,7 +192,7 @@
 
 +                if (optimizeAdreno)
 +                {
-+                    spirv = cache == null ? OptimizeForAdreno(spirv) : cache.Get(spirv, OptimizeForAdreno);
++                    spirv = cache == null ? OptimizeForAdreno(spirv, 0) : cache.Get(spirv, static s => OptimizeForAdreno(s, 0), static s => OptimizeForAdreno(s, 1));
 +                }
 +
                  fixed (byte* pCode = spirv)
@@ -207,17 +207,17 @@
 +        internal static int Optimized;
 +
 +        [DllImport("libhnr_runtime.so")]
-+        private static extern nint hnr_optimize_spirv(byte[] input, int bytes, out int size);
++        private static extern nint hnr_optimize_spirv(byte[] input, int bytes, out int size, int live);
 +
 +        [DllImport("libhnr_runtime.so")]
 +        private static extern void hnr_free_spirv(nint data);
 +
 +        // Adreno 750 can fault in vkCreateGraphicsPipelines on valid guest shaders.
 +        // Transform the module before the driver sees it, leaving the guest cache intact.
-+        private static byte[] OptimizeForAdreno(byte[] input)
++        private static byte[] OptimizeForAdreno(byte[] input, int live)
 +        {
 +            Interlocked.Increment(ref Optimized);
-+            nint data = hnr_optimize_spirv(input, input.Length, out int size);
++            nint data = hnr_optimize_spirv(input, input.Length, out int size, live);
 +            if (data == 0)
 +            {
 +                throw new InvalidOperationException("Adreno 750 SPIR-V optimization failed");

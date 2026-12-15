@@ -162,8 +162,8 @@ Java_org_hnr_experimental_PhoneRuntime_run(JNIEnv* env,jclass type,jobject view,
     setenv("DOTNET_EnableDiagnostics","0",1);
     // Bound the managed heap separately from guest physical RAM and Vulkan.
     setenv("DOTNET_GCHeapHardLimit","30000000",1);
-    setenv("DOTNET_GCConserveMemory","6",1);
-    setenv("DOTNET_GCgen0size","1000000",1);
+    setenv("DOTNET_GCConserveMemory","3",1);
+    setenv("DOTNET_GCgen0size","1800000",1);
     setenv("DOTNET_TieredCompilation","1",1);
     setenv("DOTNET_TieredPGO","1",1);
     void* handle=nullptr;

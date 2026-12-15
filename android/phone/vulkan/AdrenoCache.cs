@@ -21,6 +21,14 @@ namespace Ryujinx.Graphics.Vulkan
         private readonly Action<string> _log;
         private FileStream _file;
         private readonly Dictionary<string, Lazy<byte[]>> _pending = new();
+        // Short-pass output is only used in the current session. On the
+        // next boot, guest program replay produces full-quality disk entries.
+        private readonly Dictionary<string, byte[]> _live = new();
+        private int _liveBytes, _compiled, _reused;
+        private volatile bool _playing;
+        public void BeginPlay() => _playing = true;
+        public int LiveCompiled => Volatile.Read(ref _compiled);
+        public int LiveReused => Volatile.Read(ref _reused);
         private int _hits, _added, _joined;
         public int Joined => Volatile.Read(ref _joined);
         public int Hits => Volatile.Read(ref _hits);
@@ -203,7 +211,7 @@ namespace Ryujinx.Graphics.Vulkan
         private static bool ValidSize(int size) => size >= 20 && size <= ModuleLimit && (size & 3) == 0;
 
         // Serialise file operations only. Expensive cold optimizations run in parallel.
-        internal byte[] Get(byte[] source, Func<byte[], byte[]> optimize)
+        internal byte[] Get(byte[] source, Func<byte[], byte[]> optimize, Func<byte[], byte[]> live = null)
         {
             byte[] key = SHA256.HashData(source);
             string name = Convert.ToHexString(key);
@@ -211,6 +219,11 @@ namespace Ryujinx.Graphics.Vulkan
             bool owner;
             lock (_index)
             {
+                if (_live.TryGetValue(name, out byte[] quick))
+                {
+                    _reused++;
+                    return quick;
+                }
                 if (_file != null && _index.TryGetValue(name, out long offset))
                 {
                     try
@@ -240,7 +253,8 @@ namespace Ryujinx.Graphics.Vulkan
                 owner = !_pending.TryGetValue(name, out request);
                 if (owner)
                 {
-                    request = new Lazy<byte[]>(() => OptimizeAndStore(source, key, name, optimize));
+                    bool fast = _playing && live != null;
+                    request = new Lazy<byte[]>(() => OptimizeAndStore(source, key, name, fast ? live : optimize, fast));
                     _pending.Add(name, request);
                 }
                 else _joined++;
@@ -252,13 +266,23 @@ namespace Ryujinx.Graphics.Vulkan
             }
         }
 
-        private byte[] OptimizeAndStore(byte[] source, byte[] key, string name, Func<byte[], byte[]> optimize)
+        private byte[] OptimizeAndStore(byte[] source, byte[] key, string name, Func<byte[], byte[]> optimize, bool fast)
         {
             long start=Stopwatch.GetTimestamp();
             byte[] result = optimize(source);
             Interlocked.Add(ref _optimizeTicks, Stopwatch.GetTimestamp() - start);
             lock (_index)
             {
+                if (fast)
+                {
+                    _compiled++;
+                    if (ValidSize(result.Length) && _liveBytes + result.Length <= 16 << 20)
+                    {
+                        _live.Add(name, result);
+                        _liveBytes += result.Length;
+                    }
+                    return result;
+                }
                 if (_file != null && ValidSize(result.Length) && !_index.ContainsKey(name))
                 {
                     try

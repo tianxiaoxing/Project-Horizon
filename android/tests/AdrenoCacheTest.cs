@@ -76,6 +76,20 @@ using(var a=Open()) {
     check(propagated,"failed compile propagated");
     check(a.Get(source,run).SequenceEqual(source)&&completed==2,"failed compile retry");
 }
+var fresh=(byte[])src.Clone();
+fresh[19]=0x64;
+byte[] quick=(byte[])fresh.Clone();
+quick[18]=1;
+using(var a=Open()) {
+    a.BeginPlay();
+    check(a.Get(src,opt,_=>quick).SequenceEqual(src),"warm disk wins during play");
+    check(a.Get(fresh,opt,_=>quick).SequenceEqual(quick) &&
+          a.Get(fresh,opt,_=>throw new Exception()).SequenceEqual(quick) &&
+          a.LiveCompiled==1 && a.LiveReused==1 && a.Added==0,"live miss reused in memory only");
+}
+using(var a=Open()) {
+    check(a.Get(fresh,opt,_=>throw new Exception()).SequenceEqual(fresh) && a.Added==1,"full rebuild next boot");
+}
 File.Delete(f);
 File.Delete(p);
 Directory.Delete(dir);

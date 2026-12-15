@@ -10,7 +10,6 @@ import java.util.zip.*;
 /** One title per private :retail process. All code comes from the signed APK. */
 final class PhoneRuntime {
     static final int MODE=3;
-    static volatile boolean defaultSmooth;
 
     static int mode(Context context) {
         int value=context.getSharedPreferences("desktop",0).getInt("graphics",MODE);
@@ -19,7 +18,7 @@ final class PhoneRuntime {
 
     static boolean smooth(Context context) {
         return mode(context)==MODE &&
-                context.getSharedPreferences("desktop",0).getBoolean("smoothFrames",defaultSmooth);
+                context.getSharedPreferences("desktop",0).getBoolean("smoothFrames",false);
     }
     private static native int run(Surface view,String root,String game,String shared,
                                   String modules,String libraries,String timeZone);

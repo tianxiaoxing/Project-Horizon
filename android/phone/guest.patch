@@ -9,3 +9,61 @@
          }
 
          /// <summary>
+--- a/Engine/GPFifo/GPFifoDevice.cs
++++ b/Engine/GPFifo/GPFifoDevice.cs
+@@ -68,7 +68,16 @@
+             public void Prefetch(MemoryManager memoryManager)
+             {
+-                Words = GetWords(memoryManager, true).ToArray();
++                var span = GetWords(memoryManager, true);
++                if (span.Length is >= 16 and <= 16384)
++                {
++                    Words = System.Buffers.ArrayPool<int>.Shared.Rent(span.Length);
++                    span.CopyTo(Words);
++                    Pooled = true;
++                }
++                else Words = span.ToArray();
+             }
++
++            public bool Pooled;
+
+             /// <summary>
+             /// Fetch the command buffer.
+@@ -80,5 +89,5 @@
+             public readonly ReadOnlySpan<int> Fetch(MemoryManager memoryManager, bool flush)
+             {
+-                return Words ?? GetWords(memoryManager, flush);
++                return Words == null ? GetWords(memoryManager, flush) : Words.AsSpan(0, (int)EntryCount);
+             }
+         }
+@@ -230,5 +239,7 @@
+
+                 entry.Processor.Process(entry.EntryAddress, words);
++                // Process consumes the span synchronously. Host-owned arrays never enter this pool.
++                if (entry.Pooled) System.Buffers.ArrayPool<int>.Shared.Return(entry.Words);
+             }
+
+             _interrupt = false;
+--- a/Engine/GPFifo/GPFifoProcessor.cs
++++ b/Engine/GPFifo/GPFifoProcessor.cs
+@@ -122,6 +122,20 @@
+                     }
+
++                    // Complete contiguous 3D register packets can bypass per-word
++                    // subchannel decoding. Leave split packets and macros on Send.
++                    if (meth.SecOp == SecOp.IncMethod && meth.MethodSubchannel == 0 &&
++                        meth.MethodAddress >= 0x60 && meth.MethodAddress + meth.MethodCount <= 0xe00 &&
++                        meth.MethodCount > 0 && meth.MethodCount < commandBuffer.Length - index)
++                    {
++                        int end = index + meth.MethodCount;
++                        int reg = meth.MethodAddress * 4;
++                        while (index < end) {
++                            _3dClass.Write(reg, commandBuffer[++index]);
++                            reg += 4;
++                        }
++                        continue;
++                    }
+                     switch (meth.SecOp)
+                     {
+                         case SecOp.IncMethod:
+                         case SecOp.NonIncMethod:

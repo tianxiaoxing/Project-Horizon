@@ -229,6 +229,7 @@ internal sealed class Mobile : IHostUIHandler
         string GraphicsStats() => HnrGraphics.Stats() +
             (renderer.OptimizeAdreno ? $" · Adreno 750 优化 {renderer.HnrOptimized} · 整屏清除 {renderer.HnrFullClears} · 区域清除 {renderer.HnrAreaClears}" : "") +
             $" · Vulkan 管线 {renderer.HnrCache.Pipelines} · SPIR-V 优化/驱动建管线累计 {renderer.HnrCache.OptimizeMs}/{renderer.HnrCache.PipelineMs} ms · SPIR-V 复用 {renderer.HnrCache.Hits} · 合并并发 {renderer.HnrCache.Joined} · 新存 {renderer.HnrCache.Added}" +
+            $" · 实时优化/复用 {renderer.HnrCache.LiveCompiled}/{renderer.HnrCache.LiveReused}" +
             (nativeJit ? $" · {Ryujinx.Cpu.LightningJit.LightningJitEngine.HnrStats()}" : "");
         int renderTid=FrameHint.gettid();
         ((IRenderer)renderer).RunLoop(() => {
@@ -271,9 +272,12 @@ internal sealed class Mobile : IHostUIHandler
             Log($"启动预编译结束 · 已就绪 {ready}/{expected} · 耗时 {Environment.TickCount64-start} ms · {GraphicsStats()}");
             if (expected==0) hnr_report(5,-1,"正在加载游戏…");
             else hnr_report(5,-2,$"已准备着色器   {ready} / {expected}");
+            shaders.BeginPlay();
             Log("GPU 指令队列就绪");
             using var hint=nativeJit ? new FrameHint(renderTid) : null;
             long waiting=0,processing=0,presenting=0;
+            var gaps=new int[2048];
+            int gapCount=0,over50=0;
             long lastPresent=0, lastReport=0, lastTranslate=0, lastOptimize=0, lastPipelines=0;
             int lastDraws=0;
             long previousGc=(long)GC.GetTotalPauseDuration().TotalMilliseconds;
@@ -296,6 +300,8 @@ internal sealed class Mobile : IHostUIHandler
                     report=heartbeat=Environment.TickCount64;
                     Log($"游戏已恢复 · 原帧 {frames} · 暂停 {report-since} ms");
                     lastPresent=waiting=processing=presenting=0;
+                    hint?.Reset();
+                    gapCount=over50=0;
                     reportedFrames=frames;
                     previousGc=(long)GC.GetTotalPauseDuration().TotalMilliseconds;
                 }
@@ -313,6 +319,8 @@ internal sealed class Mobile : IHostUIHandler
                 }
                 long swap=Stopwatch.GetTimestamp();
                 processing+=swap-dispatch;
+                // Exclude time asleep waiting for the game to enqueue work.
+                if (work) hint?.Work(swap-dispatch);
                 while (device.ConsumeFrameAvailable())
                 {
                     if (!visible && frames%10==0) renderer.Screenshot();
@@ -326,6 +334,12 @@ internal sealed class Mobile : IHostUIHandler
                         if (shaders!=null)
                         {
                             long tick=Environment.TickCount64;
+                            if (lastPresent!=0)
+                            {
+                                int gap=(int)(tick-lastPresent);
+                                gaps[gapCount++ % gaps.Length]=gap;
+                                if (gap>50) over50++;
+                            }
                             if(lastPresent!=0 && tick-lastPresent>=120 && tick-lastReport>=1000)
                             {
                                 // Worker times can overlap. Never assign a stall to one cause from these alone.
@@ -358,6 +372,13 @@ internal sealed class Mobile : IHostUIHandler
                     double rate=1000.0*(frames-reportedFrames)/(now-report);
                     double pct=100000d/(Stopwatch.Frequency*(now-report));
                     long pauses=(long)GC.GetTotalPauseDuration().TotalMilliseconds;
+                    if (gapCount>0)
+                    {
+                        int n=Math.Min(gapCount,gaps.Length);
+                        Array.Sort(gaps,0,n);
+                        Log($"原帧间隔 · {n} 次 · P95 {gaps[(n*95-1)/100]} ms · 最长 {gaps[n-1]} ms · 超过 50 ms 共 {over50} 次");
+                    }
+                    gapCount=over50=0;
                     Log($"Vulkan 已提交 {frames} · 最近 {(now-report)/1000} 秒 {rate:F1} 帧/秒 · 等命令/处理/显示 {waiting*pct:F0}/{processing*pct:F0}/{presenting*pct:F0}% · 回收暂停 {pauses-previousGc} ms · {GraphicsStats()} · 按键 {inputEvents} · 左右摇杆 {leftMoves}/{rightMoves} · 屏幕触摸 {touchCount} · 震动变化 {motor.Signals} · 托管堆 {GC.GetTotalMemory(false)>>20} MiB");
                     previousGc=pauses;
                     waiting=processing=presenting=0;
