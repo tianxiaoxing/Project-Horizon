@@ -148,7 +148,7 @@ final class VirtualPad extends FrameLayout {
                 sendInput();
                 return true;
             });
-        } else if("退出".equals(text) || "返回".equals(text)) {
+        } else if("退出".equals(text) || "返回".equals(text) || "暂停".equals(text)) {
             button.setOnClickListener(v->exit.run());
         } else {
             button.setOnClickListener(v->{visible=!visible; arrange();});
@@ -170,7 +170,7 @@ final class VirtualPad extends FrameLayout {
                 Math.min(getResources().getDisplayMetrics().density*62,h/8.2f)*SIZES[size]);
         if(unit<=0) return;
         padButton(visible?"隐藏":"手柄",0,w/2-.72f*unit,.58f*unit,1.33f*unit,.79f*unit);
-        padButton(preview?"返回":"退出",0,w/2+.72f*unit,.58f*unit,1.33f*unit,.79f*unit);
+        padButton(preview?"返回":meter!=null?"暂停":"退出",0,w/2+.72f*unit,.58f*unit,1.33f*unit,.79f*unit);
         if(preview) showReadout(w,h,unit);
         boolean wide=w>=2f*h;
         if(meter!=null) {

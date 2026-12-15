@@ -20,6 +20,7 @@ struct Host {
     jmethodID report{}, prompt{};
     ANativeWindow* window{};
     std::atomic<bool> detached{false};
+    std::atomic<bool> paused{false};
 };
 // The retail Activity runs a single title in a dedicated process. CLR worker
 // threads can still deliver exceptions after Main returns, until process exit.
@@ -103,6 +104,13 @@ uint64_t hnr_surface(VkInstance instance) {
 }
 
 extern bool hnr_pad_state(int* values);
+extern "C" JNIEXPORT void JNICALL
+Java_org_hnr_experimental_RetailActivity_pauseGuest(JNIEnv*, jclass, jboolean paused) {
+    host.paused.store(paused==JNI_TRUE);
+}
+extern "C" __attribute__((visibility("default")))
+int hnr_paused() { return host.paused.load() ? 1 : 0; }
+
 extern "C" __attribute__((visibility("default")))
 int hnr_input(int* values) {
     return host.detached.load() || hnr_pad_state(values) ? 1 : 0;

@@ -73,6 +73,14 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        // A launcher intent can be delivered as a second activity when the
+        // original task was started from an installer or a debugging tool.
+        Intent entry=getIntent();
+        if(!isTaskRoot() && Intent.ACTION_MAIN.equals(entry.getAction()) &&
+                entry.hasCategory(Intent.CATEGORY_LAUNCHER)) {
+            finish();
+            return;
+        }
         setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         if(state!=null) {
             retailId=state.getString("retailId");
@@ -195,8 +203,7 @@ public final class MainActivity extends Activity {
                 if (operationInProgress) return;
                 if(index<=-2) {
                     GameTitle game=games.get(-2-index);
-                    if(GameFolder.scanned(game) || RetailLibrary.media(game)) openFolderGame(game);
-                    else play(game,null);
+                    openGame(game);
                     return;
                 }
                 quickLaunch=index;
@@ -764,8 +771,9 @@ public final class MainActivity extends Activity {
         items.add(off?"放回桌面":"从桌面移除");
         boolean linked=game.source!=null && RetailLibrary.update(this,game)!=null;
         if(game.source!=null) items.add(linked?"游戏更新  ·  已关联":"游戏更新");
+        if(LibraryCheck.supports(game)) items.add("完整性校验与修复");
         items.add("卸载软件");
-        new android.app.AlertDialog.Builder(this,gameTheme()).setTitle(game.displayName())
+        new android.app.AlertDialog.Builder(this,gameTheme()).setTitle(LibraryCheck.supports(game)?LibraryCheck.file(game):game.displayName())
                 .setItems(items.toArray(new String[0]),(d,i)->{
             if(i==0) {
                 if(off) hidden.edit().remove(game.id).apply();
@@ -774,6 +782,7 @@ public final class MainActivity extends Activity {
                 if(off) home.selectGame(games.indexOf(game));
                 else home.notice("已移除，可在全部软件中长按放回桌面");
             } else if(i==items.size()-1) confirmUninstall(game);
+            else if(i==2) checkMenu(game);
             else if(!linked) chooseUpdate(game);
             else new android.app.AlertDialog.Builder(this,gameTheme()).setTitle("游戏更新")
                     .setMessage("每次启动时读取已选择的更新包。取消关联会保留更新文件和存档。旧版本游戏可能无法读取新版本的存档。")
@@ -781,6 +790,108 @@ public final class MainActivity extends Activity {
                     .setNeutralButton("取消关联",(panel,button)->linkUpdate(game,null))
                     .setNegativeButton("返回",null).show();
         }).setNegativeButton("取消",null).show();
+    }
+
+    private final AtomicBoolean cancelCheck=new AtomicBoolean();
+    private void checkMenu(GameTitle game) {
+        String status=LibraryCheck.status(this,game);
+        String previous=status.isEmpty()?"":status.startsWith("+")?"上次内容校验通过。\n":"上次内容校验失败。\n";
+        new android.app.AlertDialog.Builder(this,gameTheme()).setTitle(LibraryCheck.file(game))
+                .setMessage(previous+"逐个核对 NCA 内容。修复时另选同版本副本，生成并复核新文件，原件和存档保持不变。")
+                .setPositiveButton("开始校验",(d,i)->runCheck(game,null))
+                .setNeutralButton("用副本修复",(d,i)->chooseDonor(game))
+                .setNegativeButton("返回",null).show();
+    }
+
+    private void chooseDonor(GameTitle game) {
+        List<GameTitle> library=new ArrayList<>(games);
+        submit(()->{
+            try {
+                List<GameTitle> options=LibraryCheck.matches(this,game,library);
+                runOnUiThread(()->{if(!closed) showDonors(game,options);});
+            } catch(IOException | RuntimeException e) {
+                RunReport.event(this,"副本筛选失败 · "+e.getClass().getSimpleName());
+                runOnUiThread(()->showProblem("无法比对副本","请检查游戏目录权限和文件头，重新校验后再试。"));
+            }
+        });
+    }
+
+    private void showDonors(GameTitle game,List<GameTitle> options) {
+        if(options.isEmpty()) {
+            showProblem("需要另一份副本","请先将同版本、同格式副本放入游戏目录并刷新，或从桌面导入。");
+            return;
+        }
+        options.sort(Comparator.comparing(g->!g.displayName().equals(game.displayName())));
+        String[] names=new String[options.size()];
+        for(int i=0;i<names.length;i++) names[i]=LibraryCheck.file(options.get(i));
+        new android.app.AlertDialog.Builder(this,gameTheme()).setTitle("选择同版本副本 · 另存为新文件")
+            .setItems(names,(d,i)->runCheck(game,options.get(i))).setNegativeButton("返回",null).show();
+    }
+
+    private void runCheck(GameTitle game,GameTitle donor) {
+        if(operationInProgress || retailId!=null) return;
+        cancelCheck.set(false);
+        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this,gameTheme())
+            .setTitle(donor==null?"完整性校验":"校验与修复").setMessage("正在核对文件目录…")
+            .setCancelable(false).setNegativeButton("取消",null).show();
+        dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        dialog.getButton(-2).setOnClickListener(v->{
+            cancelCheck.set(true);
+            v.setEnabled(false);
+            dialog.setMessage("正在取消…");
+        });
+        submit(()->{
+            final long[] last={0};
+            LibraryCheck result=null;
+            String message=null;
+            try {
+                result=new LibraryCheck(this,game,donor,(stage,done,total)->{
+                    if(cancelCheck.get()) throw new InterruptedIOException();
+                    long now=android.os.SystemClock.elapsedRealtime();
+                    if(done==0 || now-last[0]>=350) {
+                        if(done==0) RunReport.event(this,"文件检查 · "+stage);
+                        last[0]=now;
+                        String label=stage+"    "+(int)(100d*done/total)+"%\n"+CloudLibrary.size(done)+"  /  "+CloudLibrary.size(total);
+                        runOnUiThread(()->{if(dialog.isShowing() && !cancelCheck.get()) dialog.setMessage(label);});
+                    }
+                });
+                if(result.saved!=null && GameFolder.scanned(result.saved))
+                    scanFolder(GameFolder.current(this),false,0);
+            } catch(PackageCheck.Problem e) { message=e.getMessage(); }
+            catch(IOException | RuntimeException e) {
+                message=cancelCheck.get()?"已取消检查":"文件或目录不可用，请核对文件结构、授权和剩余空间";
+                RunReport.event(this,"文件检查结束 · "+e.getClass().getSimpleName());
+            }
+            final LibraryCheck checked=result;
+            final String failure=message;
+            runOnUiThread(()->{
+                if(closed) return;
+                dialog.dismiss();
+                if(failure!=null) {
+                    RunReport.event(this,"文件检查 · "+failure);
+                    if(cancelCheck.get()) lastOutcome=failure;
+                    else showProblem("检查未完成",failure);
+                    return;
+                }
+                GameTitle target=checked.saved==null?game:games.stream()
+                    .filter(g->g.id.equals(checked.saved.id)).findFirst().orElse(checked.saved);
+                boolean ok=checked.saved!=null || checked.pkg.bad.isEmpty();
+                if(checked.saved!=null && games.stream().noneMatch(g->g.id.equals(target.id))) games.add(0,target);
+                String detail=checked.saved!=null?"已另存并复核 "+checked.pkg.parts.size()+" 个 NCA。\n"+LibraryCheck.file(target):checked.summary;
+                android.app.AlertDialog.Builder done=new android.app.AlertDialog.Builder(this,gameTheme())
+                    .setTitle(ok?checked.saved==null?"内容校验通过":"修复完成":"检测到损坏")
+                    .setMessage(detail).setNegativeButton("返回桌面",null);
+                if(ok) done.setPositiveButton("启动游戏",(d,i)->openGame(target));
+                else done.setPositiveButton("用副本修复",(d,i)->chooseDonor(game));
+                done.show();
+            });
+        });
+    }
+
+    private void openGame(GameTitle game) {
+        if(operationInProgress || retailId!=null) return;
+        if(GameFolder.scanned(game) || RetailLibrary.media(game)) openFolderGame(game);
+        else play(game,null);
     }
 
     private void chooseUpdate(GameTitle game) {
@@ -1237,6 +1348,37 @@ public final class MainActivity extends Activity {
     }
 
     private void launchRetail(GameTitle game) {
+        if(retailId!=null) return;
+        if(!LibraryCheck.supports(game) || !LibraryCheck.failed(this,game)) { startRetail(game); return; }
+        List<GameTitle> library=new ArrayList<>(games);
+        submit(()->{
+            String status=LibraryCheck.status(this,game);
+            if(!status.startsWith("-")) {
+                runOnUiThread(()->{ if(!closed) startRetail(game); });
+                return;
+            }
+            GameTitle match=null;
+            for(GameTitle g:library) if(g.source!=null && g.format.equals(game.format) && !g.id.equals(game.id)
+                    && ("+"+status.substring(1)).equals(LibraryCheck.status(this,g))) {
+                match=g;
+                break;
+            }
+            GameTitle copy=match;
+            runOnUiThread(()->{
+                if(closed) return;
+                android.app.AlertDialog.Builder problem=new android.app.AlertDialog.Builder(this,gameTheme())
+                    .setTitle("这份游戏未通过校验").setMessage(LibraryCheck.file(game))
+                    .setNegativeButton("返回",null).setNeutralButton("校验与修复",(d,i)->checkMenu(game));
+                if(copy!=null) {
+                    problem.setMessage("可使用已校验的同版本副本，按该副本的更新设置启动。\n"+LibraryCheck.file(copy));
+                    problem.setPositiveButton("启动副本",(d,i)->openGame(copy));
+                }
+                problem.show();
+            });
+        });
+    }
+
+    private void startRetail(GameTitle game) {
         int mode=game.source==null?0:PhoneRuntime.mode(this);
         android.net.Uri update=game.source==null?null:RetailLibrary.update(this,game);
         if(retailId!=null) return;
@@ -1279,7 +1421,12 @@ public final class MainActivity extends Activity {
             if(games.get(i).id.equals(retailId)) { home.selectGame(i); break; }
         if("qlaunch".equals(retailId)) retailOutcome="qlaunch  ·  "+retailOutcome;
         lastOutcome=retailOutcome;
-        if(retailFailed) showProblem("游戏运行异常",retailOutcome);
+        GameTitle item=games.stream().filter(g->g.id.equals(retailId)).findFirst().orElse(null);
+        if(retailFailed && item!=null && LibraryCheck.supports(item) && retailOutcome!=null && retailOutcome.contains("0x0023F802"))
+            RunReport.showCopyable(this,new android.app.AlertDialog.Builder(this,gameTheme())
+                .setTitle("游戏内容读取失败").setMessage(retailOutcome)
+                .setNegativeButton("返回",null).setPositiveButton("校验本体",(d,i)->checkMenu(item)));
+        else if(retailFailed) showProblem("游戏运行异常",retailOutcome);
         else home.notice(retailOutcome);
         retailFailed=false;
         retailOutcome=retailId=null;
@@ -1639,6 +1786,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        cancelCheck.set(true);
         cancelTransfer.set(true);
         closed = true;
         if (menu!=null) menu.close();

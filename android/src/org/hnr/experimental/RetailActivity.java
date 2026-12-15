@@ -18,6 +18,7 @@ import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
+import android.view.SurfaceControl;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
@@ -37,13 +38,16 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     private static native boolean bindSurface(Surface surface);
     private static native void controls(int bits, int lx, int ly, int rx, int ry);
     private static native void requestStop();
+    private static native void pauseGuest(boolean pause);
+    private boolean paused;
+    private android.app.AlertDialog pausePanel;
     private static native void screenPoint(int point);
     private int screenFinger=-1;
 
     // Only gestures that start on the actual 16:9 video reach this listener.
     // Buttons, sticks and the letterbox area never inject guest touches.
     private boolean touchGame(View view, MotionEvent e) {
-        if(!receivedFrame || stopping || finished || view.getWidth()==0 || view.getHeight()==0) return false;
+        if(!receivedFrame || paused || stopping || finished || view.getWidth()==0 || view.getHeight()==0) return false;
         int action=e.getActionMasked();
         if(action==MotionEvent.ACTION_CANCEL) {
             screenFinger=-1;
@@ -69,10 +73,14 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     private volatile boolean receivedFrame, stopping;
     private boolean resumed, started, loaded, finished, userExit;
     private final Runnable firstFrameTimeout=()->{
-        if(!receivedFrame) stopSession("等待游戏首帧超时");
+        if(!receivedFrame && !paused) stopSession("等待游戏首帧超时");
     };
     private String stopMessage;
     private Surface surface;
+    private SurfaceView video;
+    // Keep the Vulkan/EGL producer alive across Android window recreation.
+    private SurfaceControl gameLayer;
+    private Surface gameSurface;
     private boolean smoothMode() { return phoneMode() && getIntent().getBooleanExtra("smooth",false); }
     private boolean phoneMode() { return getIntent().getIntExtra("graphics",0)==PhoneRuntime.MODE; }
     private long firstFrameLimit() { return phoneMode()?360_000:120_000; }
@@ -122,7 +130,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         RetailActivity a=current;
         if(a==null || a.stopping) return;
         a.main.post(()->{
-            if(a.finished || a.stopping || !a.resumed || a.surface==null) return;
+            if(a.finished || a.stopping || a.paused || !a.resumed || a.surface==null) return;
             a.lastPulseTime=android.os.SystemClock.elapsedRealtime();
             if(frames!=a.frames) {
                 a.lastFrameTime=a.lastPulseTime;
@@ -154,7 +162,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         @Override public void run() {
             if(stopping || finished) return;
             long now=android.os.SystemClock.elapsedRealtime();
-            if(resumed && activePrompt==null && !warmingShaders && surface!=null && now-lastFrameTime>=5000) {
+            if(resumed && !paused && activePrompt==null && !warmingShaders && surface!=null && now-lastFrameTime>=5000) {
                 String reason=now-lastPulseTime>=3000?"等待核心响应":waitingReason;
                 if(!warning) {
                     RunReport.event(RetailActivity.this,"画面等待 · "+reason);
@@ -324,7 +332,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     }
 
     private void showControls() {
-        if(overlay.getVisibility()==View.VISIBLE) return;
+        if(paused || overlay.getVisibility()==View.VISIBLE) return;
         launch.setPadExit(true);
         overlay.setAlpha(0f);
         overlay.setVisibility(View.VISIBLE);
@@ -382,7 +390,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         FrameLayout root=new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
-        SurfaceView video=new SurfaceView(this) {
+        video=new SurfaceView(this) {
             @Override protected void onMeasure(int w,int h) {
                 int width=MeasureSpec.getSize(w),height=MeasureSpec.getSize(h);
                 setMeasuredDimension(Math.min(width,height*16/9),Math.min(height,width*9/16));
@@ -407,7 +415,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         root.addView(warningLabel,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER_HORIZONTAL|Gravity.BOTTOM));
         overlay=new VirtualPad(this,getIntent().getIntExtra("padSize",1),
                 getIntent().getIntExtra("padOpacity",1),getIntent().getBooleanExtra("haptic",true),
-                this::sendInput,this::exitGame);
+                this::sendInput,this::gameMenu);
         if(phoneMode()) overlay.meter=new FrameMeter(this,smoothMode());
         overlay.setVisibility(View.INVISIBLE);
         root.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
@@ -420,7 +428,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
             if(device!=null && device.hasVibrator()) motor=internalMotor=device;
         }
         if(Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::exitGame);
+            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::gameMenu);
         getSystemService(InputManager.class).registerInputDeviceListener(this,main);
     }
 
@@ -447,7 +455,24 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     @Override public void surfaceCreated(SurfaceHolder holder) { }
     @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height) {
         if(width<=0 || height<=0) return;
-        surface=holder.getSurface();
+        if(phoneMode() && Build.VERSION.SDK_INT>=29) {
+            try {
+                SurfaceControl parent=video.getSurfaceControl();
+                if(gameLayer==null) {
+                    gameLayer=new SurfaceControl.Builder().setName("HNR game").setParent(parent)
+                        .setFormat(PixelFormat.RGBA_8888).setBufferSize(1280,720).build();
+                    gameSurface=new Surface(gameLayer);
+                }
+                try(SurfaceControl.Transaction t=new SurfaceControl.Transaction()) {
+                    t.reparent(gameLayer,parent).setLayer(gameLayer,1).setVisibility(gameLayer,true).apply();
+                }
+                surface=gameSurface;
+            } catch(RuntimeException e) {
+                RunReport.event(this,"游戏显示层连接失败 · "+e.getClass().getSimpleName());
+                stopSession("无法连接本机游戏显示层");
+                return;
+            }
+        } else surface=holder.getSurface();
         main.removeCallbacks(lostSurface);
         if(started && !stopping && !finished) {
             if(!bindSurface(surface)) { stopSession("无法恢复游戏显示窗口"); return; }
@@ -458,11 +483,23 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
                 if(activePrompt==null) main.postDelayed(firstFrameTimeout,firstFrameLimit());
             }
             RunReport.event(this,"窗口重新连接 "+width+"×"+height);
+            syncPause();
         }
         startWhenReady();
     }
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
         surface=null;
+        if(gameLayer!=null) {
+            try(SurfaceControl.Transaction t=new SurfaceControl.Transaction()) {
+                t.setVisibility(gameLayer,false).reparent(gameLayer,null).apply();
+            }
+            if(started && !stopping && !finished) {
+                syncPause();
+                RunReport.event(this,"显示窗口暂离 · 保留游戏显示层");
+                if(resumed) main.postDelayed(lostSurface,15_000);
+            }
+            return;
+        }
         if(started) {
             bindSurface(null);
             if(!stopping && !finished) {
@@ -480,7 +517,8 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         super.onResume();
         resumed=true;
         if(started && surface==null && !finished && !stopping) main.postDelayed(lostSurface,15_000);
-        allowMotor=true;
+        allowMotor=pausePanel==null;
+        syncPause();
         startWhenReady();
     }
     @Override protected void onPause() {
@@ -488,6 +526,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         main.removeCallbacks(lostSurface);
         motor(0);
         allowMotor=false;
+        syncPause();
         // A transient dialog or split-screen focus change need not destroy
         // the surface. Keep the session until it actually becomes unavailable.
         clearInput();
@@ -498,7 +537,51 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
         if(active) immersive();
         else clearInput();
     }
-    @Override public void onBackPressed() { exitGame(); }
+    @Override public void onBackPressed() { gameMenu(); }
+
+    private void syncPause() {
+        if(!phoneMode() || !started || stopping || finished) return;
+        boolean next=!resumed || pausePanel!=null || surface==null;
+        if(next==paused) return;
+        paused=next;
+        clearInput();
+        if(overlay.meter!=null) overlay.meter.resetSamples();
+        if(next) {
+            motor(0);
+            allowMotor=false;
+            main.removeCallbacks(firstFrameTimeout);
+            RunReport.event(this,pausePanel!=null?"请求暂停 · 游戏菜单":"请求暂停 · 转入后台");
+        } else {
+            allowMotor=true;
+            FrameSmoother pipe=presentation;
+            if(pipe!=null) pipe.resetStats();
+            lastFrameTime=lastPulseTime=android.os.SystemClock.elapsedRealtime();
+            if(loaded && !receivedFrame && activePrompt==null) main.postDelayed(firstFrameTimeout,firstFrameLimit());
+            if(receivedFrame) showControls();
+            immersive();
+        }
+        pauseGuest(next);
+    }
+
+    private void gameMenu() {
+        if(stopping || finished || pausePanel!=null) return;
+        if(!phoneMode() || !receivedFrame) { exitGame(); return; }
+        boolean dark=getIntent().getBooleanExtra("dark",false);
+        android.app.AlertDialog.Builder menu=new android.app.AlertDialog.Builder(this,dark?
+                android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert);
+        menu.setTitle(getIntent().getStringExtra("title"))
+            .setMessage("暂停游戏   ·   现场仅保留在内存中，请及时在游戏内保存。")
+            .setPositiveButton("继续游戏",null)
+            .setNegativeButton("退出到 HNR",(d,i)->exitGame());
+        if(gameLayer!=null) menu.setNeutralButton("切到后台",(d,i)->{
+            // Transfer the pause to onPause without advancing a frame.
+            if(moveTaskToBack(true)) resumed=false;
+        });
+        pausePanel=menu.create();
+        pausePanel.setOnDismissListener(d->{ pausePanel=null; syncPause(); });
+        syncPause();
+        pausePanel.show();
+    }
 
     private void exitGame() {
         if(stopping || finished) return;
@@ -620,6 +703,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     private void report(String message,boolean cleanExit) {
         if(finished) return;
         finished=true;
+        if(pausePanel!=null) pausePanel.dismiss();
         if(activePrompt!=null) activePrompt.cancel();
         main.removeCallbacksAndMessages(null);
         if(isDestroyed()) {
@@ -654,6 +738,14 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
 
     private void releaseProcess() {
         if(current!=this) return;
+        if(gameLayer!=null) {
+            if(gameSurface!=null) gameSurface.release();
+            try(SurfaceControl.Transaction t=new SurfaceControl.Transaction()) {
+                t.reparent(gameLayer,null).apply();
+            }
+            gameLayer.release();
+            gameLayer=null;
+        }
         if(overlay.meter!=null) overlay.meter.stop();
         current=null;
         // A fresh process avoids inheriting the core's graphics/driver globals.
@@ -718,6 +810,11 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        if(e.getKeyCode()==KeyEvent.KEYCODE_BUTTON_MODE || e.getKeyCode()==KeyEvent.KEYCODE_ESCAPE) {
+            if(e.getAction()==KeyEvent.ACTION_UP) gameMenu();
+            return true;
+        }
+        if(paused) return super.dispatchKeyEvent(e);
         int mask=button(e.getKeyCode());
         if(mask==0) return super.dispatchKeyEvent(e);
         if(e.getAction()==KeyEvent.ACTION_DOWN) {
@@ -735,6 +832,7 @@ public final class RetailActivity extends Activity implements SurfaceHolder.Call
     }
 
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
+        if(paused) return super.dispatchGenericMotionEvent(e);
         if(!e.isFromSource(InputDevice.SOURCE_JOYSTICK)) return super.dispatchGenericMotionEvent(e);
         if(e.getActionMasked()==MotionEvent.ACTION_CANCEL && stickDevice==e.getDeviceId()) {
             resetAxes();

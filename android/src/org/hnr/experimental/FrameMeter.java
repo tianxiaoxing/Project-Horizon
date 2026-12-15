@@ -79,6 +79,11 @@ final class FrameMeter extends View {
     }
 
     void stop() { main.removeCallbacks(finish); }
+    synchronized void resetSamples() {
+        stop();
+        next=out=held=action=pressCount=pending=0;
+        first=start=0;
+    }
 
     // Return the count of completed frames, and the longest gap clipped
     // to this interval. Account for time without any new submission.

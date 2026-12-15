@@ -58,7 +58,7 @@ final class HorizonPackage {
     }
 
     // Offsets in both PFS0 and HFS0 are relative to the end of their name table.
-    private static Map<String,Entry> entries(DataInputStream in,boolean card,long length,Entry parent) throws IOException {
+    static Map<String,Entry> entries(DataInputStream in,boolean card,long length,Entry parent) throws IOException {
         require(length>=16);
         ByteBuffer header=read(in,16);
         require(header.getInt()==(card?0x30534648:0x30534650));

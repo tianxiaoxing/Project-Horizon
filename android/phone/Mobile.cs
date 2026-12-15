@@ -35,6 +35,7 @@ internal sealed class Mobile : IHostUIHandler
     [DllImport(Native)] static extern ulong hnr_surface(nint instance);
     [DllImport(Native)] static extern int hnr_report(int type, long value, [MarshalAs(UnmanagedType.LPUTF8Str)]string text);
     [DllImport(Native)] static extern int hnr_input([Out] int[] state);
+    [DllImport(Native)] static extern int hnr_paused();
     internal static void Log(string text) => hnr_report(0,0,text);
     static long frames;
     static bool visible;
@@ -279,6 +280,25 @@ internal sealed class Mobile : IHostUIHandler
             long heartbeat=Environment.TickCount64, report=heartbeat, reportedFrames=0;
             while (!leaveProgram && hnr_input(pad)==0)
             {
+                if (hnr_paused()!=0)
+                {
+                    // Pause at a frame boundary, with no swapchain image held.
+                    device.System.TogglePauseEmulation(true);
+                    long since=Environment.TickCount64;
+                    try
+                    {
+                        Log($"游戏已暂停 · 原帧 {frames}");
+                        while (!leaveProgram && hnr_paused()!=0 && hnr_input(null)==0)
+                            Thread.Sleep(32);
+                    }
+                    finally { device.System.TogglePauseEmulation(false); }
+                    if (leaveProgram || hnr_input(pad)!=0) break;
+                    report=heartbeat=Environment.TickCount64;
+                    Log($"游戏已恢复 · 原帧 {frames} · 暂停 {report-since} ms");
+                    lastPresent=waiting=processing=presenting=0;
+                    reportedFrames=frames;
+                    previousGc=(long)GC.GetTotalPauseDuration().TotalMilliseconds;
+                }
                 Controls(device);
                 motor.Poll();
                 long begin=Stopwatch.GetTimestamp();

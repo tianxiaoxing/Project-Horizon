@@ -1,7 +1,7 @@
-# Horizon Native Runtime · 0.38-test
+# Horizon Native Runtime · 0.39-test
 
-**还原版源码** · 记录完整性错误 0x0023F802 和读请求，改善重名副本识别、宽屏手柄布局及加载页退出。在手机上对照不同副本定位读档异常。
+**还原版源码** · 增加只读校验、匹配副本、另存修复和回读确认。支持暂停、切后台和恢复，系统回收进程后仍需读档。
 
-[本版说明](docs/HNR-0.38-test.md) · [完整历史与公开包](https://github.com/tianxiaoxing/Project-Horizon/tree/hnr)
+[本版说明](docs/HNR-0.39-test.md) · [完整历史与公开包](https://github.com/tianxiaoxing/Project-Horizon/tree/hnr)
 
 此版本仅保留了原始构建产物，未保留独立源码提交。还原依据和验证范围见本版说明。

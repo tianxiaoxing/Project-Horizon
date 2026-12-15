@@ -271,6 +271,15 @@ final class FrameSmoother implements AutoCloseable, Choreographer.FrameCallback 
         }
     }
 
+    void resetStats() {
+        handler.post(()->{
+            reportAt=SystemClock.elapsedRealtime();
+            lastSubmitted=submitted;
+            sources=originals=generated=bypass=0;
+            delaySum=0;
+        });
+    }
+
     private void report(boolean end) {
         long now=SystemClock.elapsedRealtime();
         if (reportAt==0) {reportAt=now;return;}
