@@ -1,13 +1,16 @@
 # Project Horizon Android 源码构建
 
-## 3.2.0.29 预览版
+## 3.2.0.31 正式版
 
-当前目录中的 Android 源码使用 `versionCode 29`，沿用 3.2.0.26 的应用包名、ARM64 架构和 Android 8.0 最低要求。正式版源码请检出 [v3.2.0.26](https://github.com/tianxiaoxing/Project-Horizon/tree/v3.2.0.26)。下方第 1 至 10 节保留正式版的工具链和外部输入说明。预览版请先查看以下变化。
+检出 [v3.2.0.31](https://github.com/tianxiaoxing/Project-Horizon/tree/v3.2.0.31) 可获取正式版源码。它与 [3.2.0.31 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.31-preview) 指向同一提交，使用 `versionCode 31`，沿用 3.2.0.26 的应用包名、ARM64 架构和 Android 8.0 最低要求。正式版复用预览版 APK，尚未验证从源码逐字节复现。
+
+下方第 1 至 10 节记录 [3.2.0.26](https://github.com/tianxiaoxing/Project-Horizon/tree/v3.2.0.26) 的构建基线。构建 3.2.0.31 时，请先按以下说明准备新版输入。
 
 - 从 [nx2Arm v0.5.0-alpha01](https://github.com/zFitness/nx2arm/releases/tag/v0.5.0-alpha01) 准备上游 APK 和可选的滚动配置 ZIP。运行 `python3 tools/release/stage_nx2arm.py <APK> <新目录> --profiles <配置ZIP>`。校验值在脚本内。使用输出的基础工具、环境包和配置替换第 4 节中旧版同名输入。将配置 ZIP 放入 `app/src/debug/assets/horizon/sx-builds/`。
 - 从 [DroidDeck 0.8.0085](https://github.com/Droid-Deck/DroidDeck/releases/tag/0.8.0085) 准备官方 APK，在仓库根目录运行 `python3 tools/release/stage_horizon_ime.py <APK>`，脚本先核对 SHA-256，再提取本版需要的 Steam 运行文件。
 - nx2Arm 脚本额外生成 `edge.zip`，同样放到 `sx-builds/`。DroidDeck 脚本额外部署 Fossilize 工具和许可。
 - 合成器与 NPU 代码需要重新编译。ZeroFG 使用仓库内固定到 1e4b887c 的源码包。DroidDeck 脚本还会提取会话快照工具、预加载库和 DSP 模块，准备好后再生成运行时输入清单。LSFG 所需的商业软件由使用者自行安装。
+- 3.2.0.31 沿用 PulseAudio 13.0，修复了音频库的 16 KB 内存页对齐问题。请重新构建音频库和模块，避免复用旧产物。`tools/build_local.sh` 会检查 APK 中的音频文件，并运行 `zipalign -c -P 16 4` 和 `apksigner verify`。
 
 ## 3.2.0.26 正式版构建基线
 

@@ -11,13 +11,13 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 
 ## Android 下载与更新
 
-**[3.2.0.26 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.26)** 适合日常使用。想体验新功能，请选择 **[3.2.0.31 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.31-preview)**。
+**[3.2.0.31 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.31)** 支持 Android 8.0 及以上 ARM64 设备。首次安装请[下载 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.31/Project-Horizon-3.2.0.31-arm64.apk)。已安装用户可从「更多 → 更新」选择「稳定版」检查更新。
 
-已安装用户从「更多 → 更新」选择稳定版或预览版并检查更新。首次安装可在对应发布页的 Assets 中下载 ARM64 APK。最低 Android 8.0，主要测试设备为骁龙平台。预览版版本号更高，不能直接覆盖降级到正式版，请勿为降级卸载应用。
+正式版与 [3.2.0.31 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.31-preview) 使用同一份签名 APK，已安装该预览版的用户无需重装。升级前请先恢复需要保留的 Steam 快照，在游戏内存档并结束会话。
 
 | 版本与下载 | 本版主要变化 |
 | --- | --- |
-| [3.2.0.31 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.31-preview) | 手机默认横屏、6 / 7 英寸掌机布局、手柄导航和 16 KB 音频库对齐修复。 |
+| [3.2.0.31 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.31) | 手机默认横屏、6 / 7 英寸掌机布局、手柄导航和 16 KB 音频库对齐修复。 |
 | [3.2.0.29 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.29-preview) | Steam 会话快照、骁龙 NPU 辅助插帧、ZeroFG 和默认只读的功耗面板。 |
 | [3.2.0.28 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.28-preview) | nx2Arm Edge、原生移植目录、Steam 攻略与着色器预编译、Winlator 手柄布局和设置搜索历史。 |
 | [3.2.0.27 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.27-preview) | 手机横屏布局、游戏详情快捷操作、nx2Arm 基础环境升级、Steam 拼音与快捷方式。 |
@@ -27,9 +27,9 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 
 ## 更新记录
 
-### 3.2.0.31 预览版
+### 3.2.0.31 正式版
 
-这次我把 Project Horizon 从平板搬到手机小屏上重新走了一遍，也给奥丁玩家加了两套能自己切换的布局。这版包含本地 .30 的界面调整和 .31 的音频兼容性修复。
+从 3.2.0.26 正式版升级时，也会获得下方 3.2.0.27 至 3.2.0.29 预览版的更新。本版还包括手机和掌机的界面调整，以及音频兼容性修复。
 
 - **手机横屏**　新装默认横屏，升级保留原来的屏幕方向。调整侧栏、游戏封面和平台标签，改善深色背景上的标题对比度。小屏没有最近游玩和收藏时，首页先展示当前分类里的前六款游戏。
 - **掌机模式**　在「设置 → 启动器 → 此设备」里选自动识别、6 英寸、7 英寸或关闭。按机型名识别 AYN Odin，Portal 默认用 7 英寸预设。自动缩放会结合可用空间调整字号和控件。
