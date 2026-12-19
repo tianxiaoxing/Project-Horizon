@@ -2,6 +2,14 @@
 
 Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidDeck 的基础上整理了游戏与应用入口，并提供内置 nx2Arm 和可选装的 Peanuts Native 两套 Switch 运行环境。
 
+**[Horizon 主线下载与更新](#android-下载与更新)** · [主线更新记录](#更新记录)
+
+> **[Horizon Native Runtime（HNR）](https://github.com/tianxiaoxing/Project-Horizon/tree/hnr) · Android 实验支线**
+>
+> HNR 可独立安装，无需先安装 Horizon。添加本地游戏目录后，点按封面即可启动兼容的 Switch 游戏（XCI、NSP），用虚拟手柄或实体手柄操作。游戏画面由手机或平板通过 Vulkan 渲染。
+>
+> **[下载 HNR 0.40-test APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/hnr-v0.40-test/HNR-0.40-test.apk)** · [版本说明](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/hnr-v0.40-test) · [历史版本](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/hnr-archive-0.1-0.39)
+
 - 首页按平台查看最近游玩和收藏，侧栏顺序可调整。可以将 Horizon 设为 Android 默认主屏幕应用。
 - 在 PC 页游玩 Steam、进入 KDE 桌面或打开游戏商店。「Steam 网页加速」可调用瓦特工具箱处理商店和社区网页。游戏文件使用 Steam 原有的下载线路。
 - 在设备上转译兼容的 Switch 游戏并收入统一游戏库。使用者需自行提供有权使用的游戏及本地授权文件。
