@@ -269,6 +269,44 @@ class PadBridgeRoutingTest {
         }
     }
 
+    @Test fun customCenterAfterSwitchCorrectionMatchesPreviewNavigationAndPc() {
+        PadTuning.init(RuntimeEnvironment.getApplication())
+        val pad = switchPro()
+        val bridge = PadBridge(temporaryFolder.newFolder())
+        val reader = PadReader()
+        val keys = mutableListOf<KeyEvent>()
+        val navigation = LauncherStickNavigation(Handler(Looper.getMainLooper())) { keys.add(it) }
+        val state = ReflectionHelpers.getField<PadState>(bridge, "state")
+        fun sample(x: Float, y: Float): Sticks {
+            val event = stickReport(pad, x, y, rx = -.5f, ry = .5f)
+            try {
+                val reading = reader.read(event, pad)
+                assertTrue(bridge.onMotionEvent(event))
+                assertTrue(navigation.handle(event))
+                return reading.normalized
+            } finally { event.recycle() }
+        }
+        try {
+            assertEquals(Sticks(), sample(-.5f, .5f))
+            val config = PadTuning(Sticks(.16f, -.12f), deadZone = 8, invertLeft = true, swapButtons = true)
+            PadTuning.save(pad.descriptor, config)
+            val rest = sample(-.42f, .44f)
+            assertEquals(Sticks(), config.corrected(rest).withDeadZone(.08f))
+            assertEquals(0f, state.leftX, .001f)
+            assertEquals(0f, state.leftY, .001f)
+            assertTrue(keys.isEmpty())
+            sample(-.42f, 1f)
+            assertEquals(-1f, state.leftY, .001f)
+            assertEquals(KeyEvent.KEYCODE_DPAD_UP, keys.last().keyCode)
+            sample(-.42f, .44f)
+            assertEquals(KeyEvent.ACTION_UP, keys.last().action)
+            assertEquals(config, PadTuning.load(pad.descriptor))
+            assertEquals(PadTuning(), PadTuning.forDevice(switchPro()))
+            PadTuning.save(pad.descriptor, PadTuning())
+            assertEquals(PadTuning(), PadTuning.forDevice(pad))
+        } finally { navigation.cancel(); bridge.stop() }
+    }
+
     private fun switchPro(id: Int = nextId++, rightAxes: Pair<Int, Int> = MotionEvent.AXIS_Z to MotionEvent.AXIS_RZ) =
         device(InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE, id = id, vendor = 0x057e, product = 0x2009,
             rangeSource = InputDevice.SOURCE_JOYSTICK,

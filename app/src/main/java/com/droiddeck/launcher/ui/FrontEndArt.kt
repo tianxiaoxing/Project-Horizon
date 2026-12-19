@@ -187,7 +187,7 @@ internal fun GameArtwork(
     val imageFrame = Modifier.fillMaxSize().padding(8.dp).clip(Shape12)
     Box(modifier = modifier.aspectRatio(1f).background(if (art == null && iconRes == null && iconBitmap == null) artBrush(hueOf(label)) else Brush.linearGradient(listOf(colors.surfaceVariant, colors.surface)))) {
         when {
-            art != null -> AsyncImage(model = art, contentDescription = null, contentScale = ContentScale.Crop, modifier = imageFrame)
+            art != null -> AsyncImage(model = art, contentDescription = null, contentScale = ContentScale.Fit, modifier = imageFrame)
             iconRes != null -> Image(painterResource(iconRes), null, contentScale = ContentScale.Fit, modifier = imageFrame)
             iconBitmap != null -> Image(bitmap = iconBitmap.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = imageFrame)
             else -> {

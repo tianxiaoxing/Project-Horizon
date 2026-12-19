@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -195,6 +197,113 @@ class NavTabsTest {
 
     @Test @Config(qualifiers = "zh-rCN-w960dp-h540dp-land-320dpi")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun homeOnSixInchHandheld() = homeJourney(AppUiPrefs.HANDHELD_SIX, 125, "six")
+
+    @Test @Config(qualifiers = "zh-rCN-w1097dp-h617dp-land-280dpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun homeOnSevenInchHandheld() = homeJourney(AppUiPrefs.HANDHELD_SEVEN, 125, "seven")
+
+    @Test @Config(qualifiers = "zh-rCN-w800dp-h360dp-land-320dpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun homeOnPhone() = homeJourney(AppUiPrefs.HANDHELD_OFF, 100, "phone")
+
+    private fun homeJourney(mode: Int, scale: Int, name: String) {
+        val host = org.robolectric.Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).create().get()
+        val library = GameLibrary(host, { emptyList() }, { true }, {})
+        val games = listOf("Aurora", "Blue Skies", "City Lights", "Daybreak", "Echo", "Forest", "Galaxy", "Harbor").mapIndexed { i, title ->
+            EmbeddedPort(File(host.cacheDir, "$i.nxpack"), "010000000000000$i", title, null, true)
+        }
+        library.scanned(GameDiscovery(emptyList(), games, null, org.projecthorizon.library.PeanutsRuntime.Scan(), false, false))
+        // The in-memory game store can outlive a single Robolectric activity.
+        val blueSkies = library.games.single { it.title == "Blue Skies" }
+        check(library.remove(blueSkies))
+        lateinit var view: android.view.View
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            view = androidx.compose.ui.platform.LocalView.current
+            DroidDeckTheme(appScale = scale) {
+                CompositionLocalProvider(LocalGameLibrary provides library) {
+                    FrontEndScreen(state(handheldMode = mode), actions())
+                }
+            }
+        }
+        fun advance() = compose.mainClock.advanceTimeBy(1300)
+        advance()
+        compose.runOnIdle { view.requestFocusFromTouch() }
+        compose.onNodeWithText(ctx.getString(R.string.horizon_game_all)).requestFocus()
+        advance()
+        val item = compose.onNodeWithTag("home-game-" + library.games[1].id)
+        val initial = compose.onNodeWithTag("home-game-" + library.games[0].id)
+        initial.requestFocus()
+        advance()
+        initial.performKeyPress(pad(android.view.KeyEvent.KEYCODE_DPAD_RIGHT))
+        advance()
+        compose.runOnIdle {
+            val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(android.graphics.Canvas(image))
+            val file = File("build/reports/handheld", "home-$name.png")
+            file.parentFile?.mkdirs()
+            file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        item.assertIsFocused().assertIsSelected()
+        compose.onNode(hasTestTag("home-title") and hasText("Blue Skies")).assertIsDisplayed()
+        compose.onNodeWithTag("home-play").assertIsDisplayed()
+        val bounds = item.fetchSemanticsNode().boundsInRoot
+        assertTrue("visible card $bounds", bounds.height >= bounds.width)
+        item.performKeyPress(pad(android.view.KeyEvent.KEYCODE_BUTTON_A))
+        advance()
+        compose.onNodeWithTag("horizon-play").assertIsDisplayed()
+        compose.onNodeWithText(ctx.getString(R.string.horizon_game_favorite)).performClick()
+        advance()
+        compose.onNode(hasText(ctx.getString(R.string.horizon_game_back)) and hasClickAction()).performClick()
+        advance()
+        item.assertIsSelected().assertIsFocused()
+        compose.onNodeWithTag("home-stars").performClick()
+        advance()
+        item.assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithTag("home-game-" + library.games.first().id).assertDoesNotExist()
+        compose.onNodeWithTag("home-main").performClick()
+        advance()
+        item.assertIsSelected()
+        if (name == "phone") {
+            fun shoulder(code: Int, expected: LibraryFilter) {
+                val presentation = compose.runOnIdle {
+                    val handler = PageBumpers.attached.last { it.belongsTo(view.rootView) }
+                    val home = requireNotNull(handler.currentValueOf(LocalHomePresentation))
+                    val event = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code)
+                    assertTrue(PageBumpers.handle(event, view))
+                    assertTrue(PageBumpers.handle(android.view.KeyEvent.changeAction(event, android.view.KeyEvent.ACTION_UP), view))
+                    assertEquals("shoulder press", expected, home.platform)
+                    home
+                }
+                compose.waitForIdle()
+                advance()
+                compose.runOnIdle { assertEquals("focus settled", expected, presentation.platform) }
+            }
+            shoulder(android.view.KeyEvent.KEYCODE_BUTTON_R1, LibraryFilter.SWITCH)
+            compose.onNode(hasText(ctx.getString(R.string.horizon_switch_platform)) and hasClickAction() and
+                hasAnyAncestor(hasTestTag("home-immersive"))).assertIsSelected()
+            val third = compose.onNodeWithTag("home-game-" + library.games[2].id)
+            third.performClick()
+            advance()
+            third.assertIsSelected()
+            shoulder(android.view.KeyEvent.KEYCODE_BUTTON_R1, LibraryFilter.ANDROID)
+            compose.onNodeWithText(ctx.getString(R.string.hz_home_no_games)).assertIsDisplayed()
+            shoulder(android.view.KeyEvent.KEYCODE_BUTTON_L1, LibraryFilter.SWITCH)
+            third.assertIsSelected()
+            shoulder(android.view.KeyEvent.KEYCODE_BUTTON_L1, LibraryFilter.ALL)
+            compose.onNodeWithText(ctx.getString(R.string.horizon_game_all)).assertIsSelected()
+            item.assertIsSelected()
+            initial.performClick()
+            advance()
+            initial.assertIsSelected()
+            compose.onNode(hasTestTag("home-title") and hasText("Aurora")).assertIsDisplayed()
+        }
+        compose.runOnIdle { check(library.remove(blueSkies)) }
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w960dp-h540dp-land-320dpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun sixInchHandheldAtFullHd() = handheldLibrary(AppUiPrefs.HANDHELD_SIX, 125)
 
     @Test @Config(qualifiers = "zh-rCN-w1097dp-h617dp-land-280dpi")
@@ -233,7 +342,7 @@ class NavTabsTest {
             val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.draw(android.graphics.Canvas(image))
             val file = File("build/reports/handheld", "screen-$mode.png")
-            file.parentFile.mkdirs()
+            file.parentFile?.mkdirs()
             file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
     }

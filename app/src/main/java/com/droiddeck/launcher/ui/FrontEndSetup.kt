@@ -454,6 +454,7 @@ internal fun SetupPanel(
                                 if (s.theme == Themes.CUSTOM) CustomColorRows()
                                 if (s.theme == Themes.TRUE_BLACK) HighlightColorRow()
                                 LauncherWallpaperRow()
+                                HomeStyleRows(host)
                                 ChoiceRow(
                                     host, "app-scale", stringResource(R.string.setup_app_scale), stringResource(R.string.setup_app_scale_hint),
                                     listOf(AppUiPrefs.SCALE_AUTO to stringResource(R.string.horizon_auto_scale, s.suggestedScale)) +

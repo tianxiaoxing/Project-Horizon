@@ -5,6 +5,8 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 object LibraryCache {
     private const val TAG = "LibraryCache"
@@ -50,11 +52,7 @@ object LibraryCache {
             val f = file(context)
             val tmp = File(f.path + ".tmp")
             tmp.writeText(JSONObject().put("client", if (client) "x86_64" else "arm64").put("games", array).toString())
-            if (!tmp.renameTo(f)) {
-                tmp.delete()
-                f.delete()
-                Log.w(TAG, "not saved: rename failed; cache dropped so the next start scans")
-            }
+            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         }.onFailure { e -> Log.w(TAG, "not saved: ${e.message}") }
     }
 

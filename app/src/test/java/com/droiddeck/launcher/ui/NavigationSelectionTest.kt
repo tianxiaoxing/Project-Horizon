@@ -58,7 +58,7 @@ class NavigationSelectionTest {
         compose.mainClock.advanceTimeBy(1_000)
         val context = RuntimeEnvironment.getApplication()
         val games = compose.onNodeWithText(context.getString(R.string.horizon_tab_games))
-        val runtime = compose.onNodeWithText(context.getString(R.string.horizon_game_embedded_switch))
+        val runtime = compose.onNodeWithText(context.getString(R.string.horizon_switch_runtimes))
         assertTab(games, true)
         assertTab(runtime, false)
 

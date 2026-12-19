@@ -23,6 +23,7 @@ class App : Application() {
         if (android.os.Build.VERSION.SDK_INT >= 28 &&
             Application.getProcessName() in setOf("$packageName:switch_probe", "$packageName:switch_workload")) return
         com.droiddeck.launcher.runtime.NativeGuest.init(this)
+        com.droiddeck.launcher.input.PadTuning.init(this)
         com.droiddeck.launcher.session.Onboarding.attach(this)
         Thread({ runCatching { EnhancedSessionLogShare.cleanupAbandonedStages(this) } }, "diagnostic-stage-cleanup").start()
         com.droiddeck.launcher.ui.Themes.loadGradient(this)

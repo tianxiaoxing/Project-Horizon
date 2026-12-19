@@ -2,10 +2,12 @@ package com.droiddeck.launcher.frontend
 
 import android.content.Context
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.core.AppLanguage
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.GameStorage
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SteamLibraries
+import com.droiddeck.launcher.session.SteamLanguage
 import com.droiddeck.launcher.session.SecondaryLibrary
 import java.io.File
 
@@ -138,6 +140,7 @@ object Library {
         val libraries = steamLibraries(context, arch)
         val roots = libraries.map { it.first }
         val out = LinkedHashMap<Int, SteamGame>()
+        val language = SteamLanguage.forLocale(AppLanguage.effective(context), AppLanguage.system(context).country)
         for ((library, label) in libraries) {
             val steamapps = File(library, "steamapps")
             val manifests = steamapps.listFiles { f -> f.isFile && f.name.startsWith("appmanifest_") && f.name.endsWith(".acf") }
@@ -157,7 +160,7 @@ object Library {
                     val musicFiles = if (gameFiles == null) installDir?.let { File(steamapps, "music/$it").takeIf(File::isDirectory) } else null
                     if (musicFiles != null && !soundtracks) return@forEach
                     if (soundtracksOnly && musicFiles == null) return@forEach
-                    val images = SteamCacheImages(File(cache, appId.toString()))
+                    val images = SteamCacheImages(File(cache, appId.toString()), language)
                     val art = images.find(STEAM_CAPSULES)
                     val hero = images.find(STEAM_HEROES)
                     val lastPlayed = LAST_PLAYED.find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
@@ -305,16 +308,39 @@ object Library {
     internal fun steamCacheImage(cache: File, appId: Int, names: List<String>): File? =
         SteamCacheImages(File(cache, appId.toString())).find(names)
 
-    internal class SteamCacheImages(appDir: File) {
-        private val entries = appDir.listFiles().orEmpty()
-        private val dirs = listOf(appDir) + entries.filter { it.isDirectory }.sortedBy { it.name }
+    internal class SteamCacheImages(
+        appDir: File,
+        private val language: String = SteamLanguage.forLocale(java.util.Locale.getDefault()),
+    ) {
+        private val rootEntries = appDir.listFiles().orEmpty()
+        private val files = buildMap<String, File> {
+            fun addImages(children: Array<out File>) {
+                for (file in children) {
+                    if (file.isFile && file.length() > 0L) putIfAbsent(file.name, file)
+                }
+            }
+            addImages(rootEntries)
+            for (folder in rootEntries.filter { it.isDirectory }.sortedBy { it.name }) {
+                addImages(folder.listFiles().orEmpty())
+            }
+        }
 
-        fun find(names: List<String>): File? = names.asSequence()
-            .flatMap { name -> dirs.asSequence().map { File(it, name) } }
-            .firstOrNull { it.isFile && it.length() > 0L }
+        fun find(names: List<String>): File? {
+            for (name in names) {
+                val stem = name.substringBeforeLast('.')
+                val suffix = name.substringAfterLast('.')
+                fun local(tag: String) = files["${stem}_$tag.$suffix"]
+                local(language)?.let { return it }
+                files[name]?.let { return it }
+                local(SteamLanguage.DEFAULT)?.let { return it }
+                // Only accept Steam language tags. library_hero_blur is a separate, tiny image.
+                SteamLanguage.all.firstNotNullOfOrNull(::local)?.let { return it }
+            }
+            return null
+        }
 
         fun icon(): File? = find(listOf("icon.jpg", "icon.png"))
-            ?: entries.firstOrNull { it.isFile && STEAM_ICON.matches(it.name) }
+            ?: rootEntries.firstOrNull { it.isFile && STEAM_ICON.matches(it.name) }
     }
 
     private class Spec(val id: String, val name: String, val system: String, val program: String, val folders: List<String>, val exts: Set<String>, val atPanel: Boolean = false)

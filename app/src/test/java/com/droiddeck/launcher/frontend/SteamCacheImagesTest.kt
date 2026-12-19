@@ -47,6 +47,34 @@ class SteamCacheImagesTest {
         ))
     }
 
+    @Test fun localizedSteamCachePrefersActiveLanguageAcrossHashDirectories() {
+        val cover = image("1621690/aa/library_capsule_schinese.jpg")
+        val banner = image("1621690/bb/library_hero_schinese.jpg")
+        val logo = image("1621690/cc/logo_schinese.png")
+        val untagged = image("1621690/library_capsule.jpg")
+        image("1621690/dd/library_hero_blur_schinese.jpg")
+        val folder = CountingDirectory(File(tmp.root, "1621690"))
+        val images = Library.SteamCacheImages(folder, "schinese")
+        assertEquals(cover, images.find(listOf("library_capsule.jpg")))
+        assertEquals(banner, images.find(listOf("library_hero.jpg")))
+        assertEquals(logo, images.find(Library.STEAM_LOGOS))
+        assertEquals(1, folder.listings)
+        val alternate = Library.SteamCacheImages(folder, "japanese")
+        assertEquals(untagged, alternate.find(listOf("library_capsule.jpg")))
+        assertEquals(banner, alternate.find(listOf("library_hero.jpg")))
+    }
+
+    @Test fun emptyLocalizedFilesAndBlurVariantsDoNotReplaceFullArtwork() {
+        image("620/library_hero_blur_schinese.jpg")
+        image("620/hash/library_hero_blur.jpg")
+        image("620/hash/library_hero_schinese.jpg", byteArrayOf())
+        val folder = File(tmp.root, "620")
+        assertNull(Library.SteamCacheImages(folder, "schinese").find(listOf("library_hero.jpg")))
+        val en = image("620/hash/library_hero_english.jpg")
+        image("620/library_hero_french.jpg")
+        assertEquals(en, Library.SteamCacheImages(folder, "schinese").find(listOf("library_hero.jpg")))
+    }
+
     @Test fun theRootWinsOverHashDirectoriesForTheSameFilename() {
         image("620/hash/logo.png")
         val root = image("620/logo.png")

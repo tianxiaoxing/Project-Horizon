@@ -164,5 +164,6 @@ object ControllerPrefs {
 
     fun resetAll(context: Context) {
         prefs(context).edit().clear().putBoolean("rumble", true).apply()
+        PadTuning.init(context)
     }
 }

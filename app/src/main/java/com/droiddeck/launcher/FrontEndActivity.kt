@@ -104,6 +104,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private val ui = Handler(Looper.getMainLooper())
+    internal val homeIdle = com.droiddeck.launcher.ui.HomeIdle()
     private val stickNavigation = com.droiddeck.launcher.input.LauncherStickNavigation(ui) { event ->
         val decor = window.decorView
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && decor.isInTouchMode) decor.requestFocusFromTouch()
@@ -2246,6 +2247,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var touchDragged = false
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (homeIdle.touch(event)) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 com.droiddeck.launcher.ui.ScreenTaps.count++
@@ -2272,6 +2274,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (homeIdle.key(event)) return true
         if (com.droiddeck.launcher.ui.AgentPet.handleBack(this, event)) return true
         if (compatLaunch != null) {
             if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_BUTTON_B) {
@@ -2313,6 +2316,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     internal fun onMenuMotion(event: MotionEvent) = triggerKeys.onMotion(event)
 
     override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
+        if (event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)) homeIdle.reset()
         if (compatLaunch != null && !compatLaunch!!.loading.ended &&
             com.droiddeck.launcher.input.PadBridge.isControllerMotionEvent(event)) {
             stickNavigation.cancel()

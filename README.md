@@ -21,10 +21,13 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 
 **[3.2.0.31 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.31)** 支持 Android 8.0 及以上 ARM64 设备。首次安装请[下载 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.31/Project-Horizon-3.2.0.31-arm64.apk)。已安装用户可从「更多 → 更新」选择「稳定版」检查更新。
 
-正式版与 [3.2.0.31 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.31-preview) 使用同一份签名 APK，已安装该预览版的用户无需重装。升级前请先恢复需要保留的 Steam 快照，在游戏内存档并结束会话。
+**[3.2.0.33 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.33-preview)** 包含 3.2.0.32 的沉浸式首页和手柄校准。[下载预览版 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.33-preview/Project-Horizon-3.2.0.33-arm64.apk)，或在「更多 → 更新」选择「预览版」检查更新。安装后无法直接覆盖降级到旧版。
+
+3.2.0.31 正式版与 [3.2.0.31 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.31-preview) 使用同一份签名 APK，已安装该预览版的用户无需重装。升级前请先恢复需要保留的 Steam 快照，在游戏内存档并结束会话。
 
 | 版本与下载 | 本版主要变化 |
 | --- | --- |
+| [3.2.0.33 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.33-preview) | 新增沉浸式首页和手柄校准，优化 Steam 中文封面、首页流畅度和检测状态。 |
 | [3.2.0.31 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.31) | 手机默认横屏、6 / 7 英寸掌机布局、手柄导航和 16 KB 音频库对齐修复。 |
 | [3.2.0.29 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.29-preview) | Steam 会话快照、骁龙 NPU 辅助插帧、ZeroFG 和默认只读的功耗面板。 |
 | [3.2.0.28 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.28-preview) | nx2Arm Edge、原生移植目录、Steam 攻略与着色器预编译、Winlator 手柄布局和设置搜索历史。 |
@@ -34,6 +37,14 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 **使用快照前请先在游戏中存档。** 保存会结束 Steam 会话，至少预留 3 GiB。快照仅限同一构建。NPU 需要兼容的骁龙 DSP 和已安装的 Lossless Scaling，调频需要设备支持和用户授权。上述功能仍需真机验证。详见[更新指南](docs/horizon-updates.md)。
 
 ## 更新记录
+
+### 3.2.0.33 预览版
+
+本次合并发布两轮 Android 更新，安装 3.2.0.33 即可。详见[沉浸式首页与手柄检测](docs/horizon-game-library.md#沉浸式首页与手柄检测)。
+
+- **3.2.0.32 新增**　沉浸式首页支持横向选游戏、按平台切换最近游玩和收藏，保留经典布局和自定义壁纸。手柄检测页可查看双摇杆原始输入和校准输出，检查扳机与按键，按设备保存中心点、死区和灵敏度。
+- **3.2.0.33 优化**　优先读取 Steam 本地缓存中符合当前语言的横幅和封面，改善小图标模糊和竖版标题裁切。减少首页重复绘制，改进游戏库缓存替换。修复转动摇杆时仍显示「待检测」的问题，单独显示检测状态和上次按键。
+- **平板实测**　OPPO Pad 3 Pro 搭配北通阿修罗 2 Pro+ 星闪版（Switch Pro 模式），在 Steam《护核纪元》里验证四向移动和松手回中。
 
 ### 3.2.0.31 正式版
 

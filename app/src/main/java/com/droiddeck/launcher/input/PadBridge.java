@@ -58,6 +58,7 @@ public final class PadBridge {
     private final FakeInputWriter[] playerWriters = new FakeInputWriter[SLOTS];
     private final PadState[] playerStates = new PadState[SLOTS];
     private final float[][] rawSticks = new float[SLOTS][4];
+    private final PadTuning[] tuningBySlot = new PadTuning[SLOTS];
     private final Map<Integer, Boolean> rightStickLayouts = new HashMap<>();
     private final boolean[][] keyTriggers = new boolean[SLOTS][2];
     private final int[] retainedSticks = new int[SLOTS];
@@ -395,7 +396,7 @@ public final class PadBridge {
         long timing = InputTiming.begin();
         PadState pad = stateFor(slot);
         boolean pressed = event.getAction() == KeyEvent.ACTION_DOWN;
-        switch (event.getKeyCode()) {
+        switch (PadTuning.forDevice(device).mapButton(event.getKeyCode())) {
             case KeyEvent.KEYCODE_BUTTON_A: pad.press(0, pressed); break;
             case KeyEvent.KEYCODE_BUTTON_B: pad.press(1, pressed); break;
             case KeyEvent.KEYCODE_BUTTON_X: pad.press(2, pressed); break;
@@ -464,11 +465,13 @@ public final class PadBridge {
 
     private void projectSticks(int slot) {
         PadState pad = stateFor(slot);
+        PadTuning tuning = tuningBySlot[slot];
+        float zone = tuning == null || tuning.getDeadZone() < 0 ? stickDeadZone : tuning.getDeadZone() / 100f;
         for (int side = 0; side < 2; side++) {
             if ((retainedSticks[slot] & (1 << side)) == 0) continue;
             float x = rawSticks[slot][side * 2];
             float y = rawSticks[slot][side * 2 + 1];
-            boolean centred = inStickDeadZone(x, y, stickDeadZone);
+            boolean centred = inStickDeadZone(x, y, zone);
             if (side == JoyCon.LEFT) {
                 pad.leftX = centred ? 0f : x;
                 pad.leftY = centred ? 0f : y;
@@ -482,6 +485,7 @@ public final class PadBridge {
     private void clearPlayerState(int slot) {
         stateFor(slot).clear();
         retainedSticks[slot] = 0;
+        tuningBySlot[slot] = null;
         Arrays.fill(rawSticks[slot], 0f);
         Arrays.fill(keyTriggers[slot], false);
     }
@@ -514,6 +518,7 @@ public final class PadBridge {
         scheduleStats();
         int side = JoyCon.side(device);
         if (side >= 0) {
+            tuningBySlot[slot] = null;
             int[] stick = JoyCon.stickAxes(side, device, event.getSource());
             float x = event.getAxisValue(stick[0]);
             float y = event.getAxisValue(stick[1]);
@@ -543,6 +548,12 @@ public final class PadBridge {
             rx = SwitchStickCenter.horizontal(rx);
             ry = SwitchStickCenter.vertical(ry);
         }
+        PadTuning tuning = PadTuning.forDevice(device);
+        tuningBySlot[slot] = tuning;
+        lx = tuning.leftX(lx);
+        ly = tuning.leftY(ly);
+        rx = tuning.rightX(rx);
+        ry = tuning.rightY(ry);
         retainStick(slot, JoyCon.LEFT, lx, ly);
         retainStick(slot, JoyCon.RIGHT, rx, ry);
         projectSticks(slot);

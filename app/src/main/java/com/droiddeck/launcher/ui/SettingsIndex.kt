@@ -91,6 +91,7 @@ internal object SettingsIndex {
         s(SettingsSection.PERFORMANCE, R.string.perf_hostname, "name"),
 
         s(SettingsSection.CONTROLLER, R.string.setup_tab_controller, "gamepad", "buttons", "mapping", "profile", "remap"),
+        s(SettingsSection.CONTROLLER, R.string.hz_pad_lab, "stick", "drift", "dead zone", "摇杆", "死区", "漂移", "扳机"),
         SettingsEntry(SettingsPlace.TAB, R.string.rail_storage, tab = "storage", words = listOf("sd card", "space", "uninstall", "disk")),
         SettingsEntry(SettingsPlace.TAB, R.string.rail_sync, tab = "sync", words = listOf("syncthing", "saves")),
         SettingsEntry(SettingsPlace.TAB, R.string.rail_decky, tab = "decky", words = listOf("plugins", "plugin store", "homebrew", "loader")),
@@ -99,6 +100,9 @@ internal object SettingsIndex {
 
         s(SettingsSection.LAUNCHER, R.string.setup_theme, "color", "dark"),
         s(SettingsSection.LAUNCHER, R.string.horizon_wallpaper, "background", "video", "动态壁纸", "视频壁纸"),
+        s(SettingsSection.LAUNCHER, R.string.hz_home_layout, "immersive", "classic", "沉浸", "经典", "首页背景"),
+        s(SettingsSection.LAUNCHER, R.string.hz_home_idle, "wallpaper", "idle", "壁纸"),
+        s(SettingsSection.LAUNCHER, R.string.hz_home_sounds, "sound", "音效"),
         s(SettingsSection.LAUNCHER, R.string.setup_app_scale, "size", "zoom"),
         s(SettingsSection.LAUNCHER, R.string.setup_launcher_icon),
         s(SettingsSection.LAUNCHER, R.string.setup_animations),

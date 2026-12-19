@@ -87,7 +87,7 @@ internal const val HORIZON_ANDROID_GAMES = "android-games"
 internal const val HORIZON_ANDROID_APPS = "android-apps"
 internal val LocalGameLibrary = staticCompositionLocalOf<GameLibrary?> { null }
 
-private enum class LibraryFilter(@StringRes val label: Int, val platform: GamePlatform? = null) {
+internal enum class LibraryFilter(@StringRes val label: Int, val platform: GamePlatform? = null) {
     ALL(R.string.horizon_game_all),
     SWITCH(R.string.horizon_switch_platform, GamePlatform.SWITCH),
     ANDROID(R.string.horizon_android_platform, GamePlatform.ANDROID),
@@ -189,6 +189,7 @@ internal fun HorizonGamePage(route: String, s: FrontEndState, a: FrontEndActions
     val compact = compactLibrary()
     var managing by rememberSaveable { mutableStateOf(false) }
     val homeScroll = rememberScrollState()
+    val presentation = LocalHomePresentation.current
     val focus = LocalFrontFocus.current
     val keyboardMode = LocalInputModeManager.current.inputMode != InputMode.Touch
     fun back() {
@@ -218,6 +219,8 @@ internal fun HorizonGamePage(route: String, s: FrontEndState, a: FrontEndActions
             SecondaryButton(stringResource(R.string.horizon_game_back), onClick = ::back)
             Text(stringResource(if (library.discovery == null && !library.scanFailed) R.string.horizon_game_scanning else R.string.horizon_game_missing))
         }
+    } else if (route == HORIZON_HOME && presentation?.immersive == true) {
+        ImmersiveHome(presentation, library, a, content, open, onSelect)
     } else if (route == HORIZON_HOME) {
         Column(content.verticalScroll(homeScroll), verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 16.dp)) {
             val platforms = LibraryFilter.entries.filter { it != LibraryFilter.FAVORITES }
@@ -237,7 +240,7 @@ internal fun HorizonGamePage(route: String, s: FrontEndState, a: FrontEndActions
                 }
             } else {
                 HomeGames(R.string.horizon_game_recent, "recent", recent, library, open) {
-                    if (quick != null) SecondaryButton(stringResource(R.string.horizon_game_continue, quick.title)) {
+                    if (quick != null) SecondaryButton(stringResource(R.string.hz_home_launch, quick.title)) {
                         val entry = library.default(quick)
                         if (entry != null) library.launch(quick, entry, a.onSteamGame)
                         else open(quick, "tile:recent:${quick.id}")
@@ -522,7 +525,7 @@ private fun HorizonGameDetail(game: Game, library: GameLibrary, a: FrontEndActio
 }
 
 @Composable
-private fun LibraryMessage(library: GameLibrary) {
+internal fun LibraryMessage(library: GameLibrary) {
     val message = library.message ?: when {
         !GameStore.readable -> R.string.horizon_game_store_error
         library.scanFailed -> R.string.horizon_game_scan_failed
@@ -633,10 +636,10 @@ private fun Modifier.backButton(enabled: Boolean, back: () -> Unit) = if (!enabl
     }
 }
 
-private fun Game.icon(library: GameLibrary): Bitmap? = entries.firstNotNullOfOrNull { library.app(it)?.app?.icon }
+internal fun Game.icon(library: GameLibrary): Bitmap? = entries.firstNotNullOfOrNull { library.app(it)?.app?.icon }
 
 @StringRes
-private fun GamePlatform.label(): Int = when (this) {
+internal fun GamePlatform.label(): Int = when (this) {
     GamePlatform.SWITCH -> R.string.horizon_switch_platform
     GamePlatform.PC -> R.string.horizon_pc_tab
     GamePlatform.ANDROID -> R.string.horizon_android_platform

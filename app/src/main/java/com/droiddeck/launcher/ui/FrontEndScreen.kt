@@ -470,6 +470,8 @@ fun FrontEndScreen(s: FrontEndState, a: FrontEndActions, page: (@Composable () -
     val textInput = androidx.compose.ui.platform.LocalTextInputService.current
     val bottomTextInput = remember(textInput) { textInput?.let { androidx.compose.ui.text.input.TextInputService(BottomScreenTextInput(it)) } }
     val wallpaper = rememberLauncherWallpaper()
+    val homeContext = androidx.compose.ui.platform.LocalContext.current
+    val presentation = remember(homeContext) { HomePresentation(homeContext) }
     val wallpaperKind = wallpaper.selected?.kind
     val wallpaperVisible = wallpaperKind != null && !wallpaper.playbackFailed &&
         !s.sessionRunning && !s.sessionStarting && s.preparingGames.isEmpty() && !s.shortcutPicker &&
@@ -490,6 +492,7 @@ fun FrontEndScreen(s: FrontEndState, a: FrontEndActions, page: (@Composable () -
             LocalFrontFocus provides frontFocus,
             LocalNarrowPane provides (maxWidth < NarrowPaneWidth),
             LocalLauncherWallpaper provides wallpaper,
+            LocalHomePresentation provides presentation,
             LocalLauncherWallpaperVisible provides wallpaperVisible,
             androidx.compose.ui.platform.LocalTextInputService provides (if (s.dualScreen) bottomTextInput else textInput),
             LocalBottomTyping provides s.dualScreen,
@@ -827,9 +830,14 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         val swipeContext = androidx.compose.ui.platform.LocalContext.current
         remember { com.droiddeck.launcher.core.AppUiPrefs.pageSwipe(swipeContext).also { PageSwipe.on = it } }
         val agentKeyboardOpen = openTab == "agent" && WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+        val idle = (swipeContext.findActivity() as? com.droiddeck.launcher.FrontEndActivity)?.homeIdle
+        val visible by androidx.compose.animation.core.animateFloatAsState(
+            if (selected == HORIZON_HOME && s.pageKey == null && idle?.hidden == true) 0f else 1f,
+            Motion.tw(if (idle?.hidden == true) 480 else 150), label = "homeVisibility")
         LauncherLayout(
             bottomNavigation && !s.dualScreen, pal.line,
-            Modifier.fillMaxSize().onGloballyPositioned { screenAt = it.positionInRoot() }
+            Modifier.fillMaxSize().then(if (visible == 1f) Modifier else Modifier.graphicsLayer { alpha = visible })
+                .onGloballyPositioned { screenAt = it.positionInRoot() }
                 .then(if (openTab == "agent") Modifier.imePadding() else Modifier),
             navigation = {
                 if (s.dualScreen || (bottomNavigation && agentKeyboardOpen)) Unit

@@ -27,7 +27,9 @@ internal class LauncherStickNavigation(
         if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK)) return false
         val input = event.device ?: return false
         val device = input.id
-        if (SwitchStickCenter.offsets(event, input) and SwitchStickCenter.LEFT == 0) {
+        val shifted = SwitchStickCenter.offsets(event, input) and SwitchStickCenter.LEFT != 0
+        val tuning = PadTuning.forDevice(input)
+        if (!shifted && (!tuning.adjustsNavigation || !PadBridge.isControllerMotionEvent(event, input))) {
             cancel(device)
             return false
         }
@@ -36,12 +38,12 @@ internal class LauncherStickNavigation(
             return true
         }
         if (event.actionMasked != MotionEvent.ACTION_MOVE) return false
-        val x = event.getAxisValue(MotionEvent.AXIS_X)
-        val y = event.getAxisValue(MotionEvent.AXIS_Y)
+        val x = tuning.leftX(if (shifted) SwitchStickCenter.horizontal(event.x) else event.x)
+        val y = tuning.leftY(if (shifted) SwitchStickCenter.vertical(event.y) else event.y)
         val current = held?.takeIf { it.deviceId == device }?.keyCode ?: KeyEvent.KEYCODE_UNKNOWN
         val hat = direction(event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y), current)
         val key = if (hat != KeyEvent.KEYCODE_UNKNOWN) hat else
-            direction(SwitchStickCenter.horizontal(x), SwitchStickCenter.vertical(y), current)
+            direction(x, y, current)
         if (current == key) return true
 
         release(canceled = false)
