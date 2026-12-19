@@ -19,6 +19,7 @@ import org.junit.Test
 
 class DownloaderResumeTest {
     private val data = ByteArray(300_000) { (it % 251).toByte() }
+    private val sha256 = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it.toInt() and 0xff) }
     private val cutAt = 100_000
     private val requests = CopyOnWriteArrayList<String?>()
     private lateinit var server: ServerSocket
@@ -64,7 +65,11 @@ class DownloaderResumeTest {
         val validator = etag?.let { tag -> "ETag: $tag\r\n" } ?: ""
         val content = if (corrupt && "/corrupt" in path) ByteArray(data.size) else data
         val from = range?.removePrefix("bytes=")?.substringBefore('-')?.toIntOrNull()
-        if (misbehave) {
+        if ("/unavailable" in path) {
+            out.write("HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+        } else if ("/invalid-206" in path) {
+            out.write("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 8-10/11\r\nContent-Length: 3\r\nConnection: close\r\n\r\nbad".toByteArray())
+        } else if (misbehave) {
             val start = if (from == null) "200 OK" else "206 Partial Content"
             val extra = if (from == null) "" else "Content-Range: bytes 0-${data.size - 1}/${data.size}\r\n"
             out.write("HTTP/1.1 $start\r\n${extra}${validator}Content-Length: ${data.size}\r\nConnection: close\r\n\r\n".toByteArray())
@@ -78,16 +83,83 @@ class DownloaderResumeTest {
                 out.flush()
             }
         } else if (from == null) {
-            out.write("HTTP/1.1 200 OK\r\n${validator}Content-Length: ${data.size}\r\nConnection: close\r\n\r\n".toByteArray())
+            val length = if ("/no-length" in path) "" else "Content-Length: ${data.size}\r\n"
+            out.write("HTTP/1.1 200 OK\r\n${validator}${length}Connection: close\r\n\r\n".toByteArray())
             out.write(content, 0, cutAt)
             out.flush()
         } else {
             val rest = data.size - from
             out.write(("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $from-${data.size - 1}/${data.size}\r\n" +
                 "${validator}Content-Length: $rest\r\nConnection: close\r\n\r\n").toByteArray())
-            out.write(content, from, rest)
+            out.write(content, from, if ("/cut-twice" in path && from == cutAt) rest / 2 else rest)
             out.flush()
         }
+    }
+
+    @Test fun verifiedPackageResumesOnceAndReusesOnlyIntactCache() {
+        val url = "http://127.0.0.1:${server.localPort}/horizon.apk"
+        val target = File(dir, "horizon.apk")
+        val progress = mutableListOf<Float>()
+        assertTrue(Downloader.downloadVerifiedFile(url, target, data.size.toLong(), sha256, null))
+        assertTrue(Downloader.downloadVerifiedFile(url, target, data.size.toLong(), sha256) { progress.add(it) })
+        assertEquals(listOf(1f), progress)
+        assertEquals(listOf<String?>(null, "bytes=$cutAt-"), requests.toList())
+        assertFalse(File(dir, "horizon.apk.resume.properties").exists())
+        target.writeBytes(ByteArray(data.size))
+        misbehave = true
+        assertTrue(Downloader.downloadVerifiedFile(url, target, data.size.toLong(), sha256, null))
+        assertArrayEquals(data, target.readBytes())
+        assertEquals(listOf<String?>(null, "bytes=$cutAt-", null), requests.toList())
+    }
+
+    @Test fun repeatedInterruptionsLeaveAResumableFileForManualRetry() {
+        val url = "http://127.0.0.1:${server.localPort}/cut-twice"
+        val target = File(dir, "linuxfs.tar.zst")
+        assertFalse(Downloader.downloadVerifiedFile(url, target, data.size.toLong(), sha256, null))
+        assertEquals(listOf<String?>(null, "bytes=$cutAt-"), requests.toList())
+        val kept = target.length()
+        assertTrue(kept > cutAt && kept < data.size)
+        assertTrue(Downloader.downloadVerifiedFile(url, target, data.size.toLong(), sha256, null))
+        assertEquals("bytes=$kept-", requests.last())
+        assertArrayEquals(data, target.readBytes())
+    }
+
+    @Test fun releaseSizeDetectsAnInterruptedResponseEvenWithoutContentLength() {
+        val url = "http://127.0.0.1:${server.localPort}/no-length"
+        val target = File(dir, "peanuts.apk")
+        assertTrue(Downloader.downloadVerifiedFile(url, target, data.size.toLong(), sha256, null))
+        assertEquals(listOf<String?>(null, "bytes=$cutAt-"), requests.toList())
+        assertArrayEquals(data, target.readBytes())
+    }
+
+    @Test fun inconsistentReleaseSizeCannotReplaceAnExistingPartial() {
+        val url = "http://127.0.0.1:${server.localPort}/first"
+        val target = File(dir, "component.part")
+        assertFalse(Downloader.downloadFile(url, target, true, sha256, null))
+        assertFalse(Downloader.downloadVerifiedFile(url, target, data.size + 1L, sha256, null))
+        assertEquals(cutAt.toLong(), target.length())
+        assertEquals(listOf<String?>(null, "bytes=$cutAt-"), requests.toList())
+    }
+
+    @Test fun unavailableMirrorPreservesValidatedPartialAndConfiguredSourceIsPreferredOnRetry() {
+        val url = "http://127.0.0.1:${server.localPort}/component"
+        val unavailable = "http://127.0.0.1:${server.localPort}/unavailable"
+        val target = File(dir, "component.part")
+        assertFalse(Downloader.downloadCandidates(url, listOf(url, unavailable), target, true, sha256, null))
+        assertEquals(cutAt.toLong(), target.length())
+        assertTrue(Downloader.downloadCandidates(url, listOf(unavailable, url), target, true, sha256, null))
+        assertEquals(listOf<String?>(null, null, "bytes=$cutAt-"), requests.toList())
+        assertArrayEquals(data, target.readBytes())
+    }
+
+    @Test fun unsolicitedPartialResponseDoesNotRecurseOrReplaceAnExistingPartial() {
+        val url = "http://127.0.0.1:${server.localPort}/first"
+        val bad = "http://127.0.0.1:${server.localPort}/invalid-206"
+        val target = File(dir, "component.part")
+        assertFalse(Downloader.downloadFile(url, target, true, sha256, null))
+        assertFalse(Downloader.downloadVerifiedFile(bad, target, data.size.toLong(), sha256, null))
+        assertEquals(listOf<String?>(null, null), requests.toList())
+        assertEquals(cutAt.toLong(), target.length())
     }
 
     @Test fun cutOffDownloadResumesFromWhatWasKept() {
@@ -144,7 +216,6 @@ class DownloaderResumeTest {
         val first = "http://127.0.0.1:${server.localPort}/first"
         val second = "http://127.0.0.1:${server.localPort}/second"
         val target = File(dir, "runtime.tar.zst")
-        val sha256 = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it.toInt() and 0xff) }
         assertFalse(Downloader.downloadFile(first, target, true, sha256, null))
         misbehave = true
         assertTrue(Downloader.downloadFile(second, target, true, sha256, null))
@@ -156,7 +227,6 @@ class DownloaderResumeTest {
         val first = "http://127.0.0.1:${server.localPort}/corrupt"
         val second = "http://127.0.0.1:${server.localPort}/clean"
         val target = File(dir, "runtime.tar.zst")
-        val sha256 = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it.toInt() and 0xff) }
         misbehave = true
         corrupt = true
         assertTrue(Downloader.downloadCandidates(first, listOf(first, second), target, true, sha256, null))

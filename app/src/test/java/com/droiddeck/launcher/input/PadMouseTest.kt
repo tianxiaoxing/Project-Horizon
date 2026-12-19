@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.input
 
+import android.hardware.input.InputManager
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import org.junit.Assert.assertEquals
@@ -9,7 +11,10 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.InputDeviceBuilder
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
@@ -90,6 +95,34 @@ class PadMouseTest {
         motion(leftX = 0.55f)
         pad.step(0.016f)
         assertEquals(listOf("key 106 down", "key 106 up"), events)
+    }
+
+    @Test @Config(sdk = [34], shadows = [PadBridgeRoutingTest.RegisteredMotionEvent::class])
+    fun calibratedSticksNavigateAndStopWithoutChangingDpadDirection() {
+        val app = RuntimeEnvironment.getApplication()
+        val device = InputDeviceBuilder.newBuilder().setId(21).setName("menu pad").setDescriptor("menu-21")
+            .setSources(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK).setExternal(true).build()
+        shadowOf(app.getSystemService(InputManager::class.java)).addInputDevice(device)
+        PadTuning.init(app)
+        PadTuning.save(device.descriptor, PadTuning(Sticks(ly = -.15f, ry = .23f),
+            sensitivity = 120, invertLeft = true, invertRight = true))
+        try {
+            motion(leftY = .4f, rightY = 1f, device = device.id)
+            pad.step(.1f)
+            assertEquals(listOf("key 103 down", "key 103 up", "scroll start"), events)
+            assertEquals(-200f, scrolledY, .01f)
+            motion(leftY = -.15f, rightY = .23f, device = device.id)
+            pad.step(.1f)
+            now += 500
+            pad.step(.1f)
+            assertEquals(-200f, scrolledY, .01f)
+            assertEquals(5, events.size)
+            motion(leftY = .4f, rightY = .23f, hatY = 1f, device = device.id)
+            assertEquals(listOf("key 108 down", "key 108 up"), events.takeLast(2))
+        } finally {
+            pad.reset()
+            PadTuning.save(device.descriptor, PadTuning())
+        }
     }
 
     @Test fun otherButtons() {

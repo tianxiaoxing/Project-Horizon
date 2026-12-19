@@ -14,6 +14,7 @@ import java.net.HttpURLConnection;
 import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -151,6 +152,26 @@ public final class Downloader {
         return downloadCandidates(url, sources(url, expectedSha256), destination, resume, expectedSha256, cancelled, progress);
     }
 
+    /** Only for staging files with a published digest. Never pass the installed package here. */
+    public static boolean downloadVerifiedFile(String url, File destination, long expectedSize, String expectedSha256,
+                                               java.util.function.Consumer<Float> progress) {
+        LAST_FAILURE.remove();
+        if (expectedSha256 == null || !expectedSha256.matches("(?i)[0-9a-f]{64}"))
+            throw new IllegalArgumentException("Expected SHA-256 must be 64 hex characters");
+        if (expectedSize > 0 && destination.isFile() && destination.length() >= expectedSize) {
+            if (destination.length() == expectedSize && expectedSha256.equalsIgnoreCase(Hashes.sha256(destination))) {
+                resumeFile(destination).delete();
+                if (progress != null) progress.accept(1f);
+                return true;
+            }
+            if (!discardPartial(destination, new Identity())) {
+                failed(url, "cannot replace invalid download");
+                return false;
+            }
+        }
+        return downloadCandidates(url, sources(url, expectedSha256), destination, true, expectedSha256, null, progress, expectedSize);
+    }
+
     static List<String> sources(String url, String expectedSha256) {
         return expectedSha256 == null ? java.util.Collections.singletonList(url) : DownloadSource.INSTANCE.candidates(url);
 
@@ -164,15 +185,39 @@ public final class Downloader {
     static boolean downloadCandidates(String original, List<String> sources, File destination, boolean resume,
                                       String expectedSha256, java.util.function.BooleanSupplier cancelled,
                                       java.util.function.Consumer<Float> progress) {
+        return downloadCandidates(original, sources, destination, resume, expectedSha256, cancelled, progress, -1);
+    }
+
+    private static boolean downloadCandidates(String original, List<String> sources, File destination, boolean resume,
+                                      String expectedSha256, java.util.function.BooleanSupplier cancelled,
+                                      java.util.function.Consumer<Float> progress, long expectedSize) {
         Identity identity = loadIdentity(destination, resume, expectedSha256);
         LAST_FAILURE.remove();
+        // A saved URL may only change the order of currently configured sources.
+        int preferred = identity.source == null ? -1 : sources.indexOf(identity.source);
+        if (preferred > 0) {
+            sources = new ArrayList<>(sources);
+            sources.add(0, sources.remove(preferred));
+        }
+        boolean canRetry = expectedSize > 0;
         for (int i = 0; i < sources.size(); i++) {
             String source = sources.get(i);
             if (isCancelled(cancelled)) return false;
             if (i > 0) Log.i(TAG, "retrying " + original + " via " + source);
-            Outcome outcome = attempt(source, destination, resume, identity, expectedSha256, cancelled, progress);
+            long before = source.equals(identity.source) ? destination.length() : 0;
+            Outcome outcome = attempt(source, destination, resume, identity, expectedSha256, expectedSize, cancelled, progress);
+            if (canRetry && outcome == Outcome.RETRY && source.equals(identity.source) && strongETag(identity.etag)
+                    && destination.length() > before && destination.length() < expectedSize) {
+                canRetry = false;
+                outcome = attempt(source, destination, true, identity, expectedSha256, expectedSize, cancelled, progress);
+            }
             if (outcome == Outcome.CANCELLED) return false;
             if (outcome == Outcome.DONE) {
+                if (expectedSize > 0 && destination.length() != expectedSize) {
+                    failed(source, "size mismatch");
+                    if (!discardPartial(destination, identity)) return false;
+                    continue;
+                }
                 if (expectedSha256 != null) {
                     String actualSha256 = Hashes.sha256(destination);
                     if (isCancelled(cancelled)) return false;
@@ -212,7 +257,7 @@ public final class Downloader {
     }
 
     private static boolean strongETag(String value) {
-        return value != null && !value.isEmpty() && !value.startsWith("W/");
+        return value != null && value.matches("\"[!#-~\\x80-\\xff]*\"");
     }
 
     private static Identity loadIdentity(File dest, boolean resume, String expectedSha256) {
@@ -234,7 +279,8 @@ public final class Downloader {
                 identity.etag = etag;
                 return identity;
             }
-        } catch (IOException e) {
+        } catch (IOException | IllegalArgumentException e) {
+            if (marker.exists()) Log.w(TAG, "cannot read download validator", e);
         }
         if (!discardPartial(dest, identity)) Log.w(TAG, "could not discard unidentified partial " + dest);
         return identity;
@@ -266,16 +312,13 @@ public final class Downloader {
     }
 
     private static Outcome attempt(String url, File destination, boolean resume, Identity identity,
-                                   String expectedSha256, java.util.function.BooleanSupplier cancelled,
+                                   String expectedSha256, long expectedSize, java.util.function.BooleanSupplier cancelled,
                                    java.util.function.Consumer<Float> progress) {
         if (isCancelled(cancelled)) return Outcome.CANCELLED;
         HttpURLConnection connection = null;
-        long have = resume && destination.isFile() ? destination.length() : 0;
+        long have = resume && destination.isFile() && url.equals(identity.source) && strongETag(identity.etag)
+                ? destination.length() : 0;
         try {
-            if (have > 0 && (!url.equals(identity.source) || !strongETag(identity.etag))) {
-                if (!discardPartial(destination, identity)) return Outcome.RETRY;
-                have = 0;
-            }
             connection = open(url, STALL_TIMEOUT_MS);
             if (cancelled instanceof Cancellation) ((Cancellation) cancelled).attach(connection);
             if (have > 0) {
@@ -286,7 +329,7 @@ public final class Downloader {
             if (have > 0 && code == HTTP_RANGE_NOT_SATISFIABLE) {
                 connection.disconnect();
                 if (!discardPartial(destination, identity)) return Outcome.RETRY;
-                return attempt(url, destination, false, identity, expectedSha256, cancelled, progress);
+                return attempt(url, destination, false, identity, expectedSha256, expectedSize, cancelled, progress);
             }
             if (code / 100 != 2) {
                 Log.w(TAG, url + " -> HTTP " + code);
@@ -295,38 +338,46 @@ public final class Downloader {
                         ? Outcome.FATAL : Outcome.RETRY;
             }
             boolean appending = code == HttpURLConnection.HTTP_PARTIAL;
-            if (appending && !rangeStartsAt(connection.getHeaderField("Content-Range"), have)) {
-                connection.disconnect();
-                if (!discardPartial(destination, identity)) return Outcome.RETRY;
-                return attempt(url, destination, false, identity, expectedSha256, cancelled, progress);
+            if (appending && have == 0) {
+                failed(url, "unexpected HTTP 206 without a range request");
+                return Outcome.RETRY;
             }
             String etag = connection.getHeaderField("ETag");
-            if (have > 0 && appending && (!strongETag(etag) || !etag.equals(identity.etag))) {
+            if (appending && (!rangeStartsAt(connection.getHeaderField("Content-Range"), have)
+                    || !strongETag(etag) || !etag.equals(identity.etag))) {
                 connection.disconnect();
                 if (!discardPartial(destination, identity)) return Outcome.RETRY;
-                return attempt(url, destination, false, identity, expectedSha256, cancelled, progress);
-            }
-            if (!appending && have > 0) {
-                if (!discardPartial(destination, identity)) return Outcome.RETRY;
-                have = 0;
+                return attempt(url, destination, false, identity, expectedSha256, expectedSize, cancelled, progress);
             }
             if (!appending) have = 0;
             long length = connection.getContentLengthLong();
             long total = appending ? rangeTotal(connection.getHeaderField("Content-Range")) : -1;
+            if (expectedSize > 0) {
+                if ((total >= 0 && total != expectedSize) || (!appending && length >= 0 && length != expectedSize)) {
+                    failed(url, "size mismatch");
+                    return Outcome.RETRY;
+                }
+                total = expectedSize;
+            }
             if (total < 0) total = length < 0 ? -1 : length + have;
             File parent = destination.getParentFile();
             if (parent != null && !parent.isDirectory()) parent.mkdirs();
-            identity.source = url;
-            identity.etag = strongETag(etag) ? etag : null;
-            saveIdentity(destination, identity, expectedSha256);
             long written = have;
             InputStream input = connection.getInputStream();
             if (cancelled instanceof Cancellation) ((Cancellation) cancelled).attach(input);
             try (InputStream in = new BufferedInputStream(input, 1 << 16);
                  OutputStream out = new FileOutputStream(destination, appending)) {
+                // An unavailable mirror must not invalidate a previous source's partial file.
+                identity.source = url;
+                identity.etag = strongETag(etag) ? etag : null;
+                saveIdentity(destination, identity, expectedSha256);
                 byte[] buffer = new byte[1 << 16];
                 long lastReport = 0;
                 for (int read = in.read(buffer); read > 0; read = in.read(buffer)) {
+                    if (expectedSize > 0 && read > expectedSize - written) {
+                        failed(url, "response exceeds expected size");
+                        return Outcome.RETRY;
+                    }
                     out.write(buffer, 0, read);
                     written += read;
                     if (isCancelled(cancelled)) return Outcome.CANCELLED;

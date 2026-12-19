@@ -4,6 +4,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.text.format.DateFormat
+import android.view.KeyEvent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,14 +22,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -42,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.frontend.Library
 import java.util.Date
 import kotlinx.coroutines.delay
 import org.projecthorizon.library.*
@@ -53,21 +60,44 @@ internal fun homeQueue(games: List<Game>, favorite: (Game) -> Boolean, stars: Bo
 
 @Composable
 internal fun ImmersiveHome(
-    style: HomePresentation, library: GameLibrary, actions: FrontEndActions, modifier: Modifier,
+    style: HomePresentation, library: GameLibrary, launchPc: (Library.SteamGame) -> Unit, modifier: Modifier,
     open: (Game, String) -> Unit, onSelect: (String) -> Unit,
 ) {
     HomeIdleEffect(style)
     val pal = LocalPalette.current
     val tabs = remember { LibraryFilter.entries.filterNot { it == LibraryFilter.FAVORITES } }
     val filter = style.platform
-    val games = remember(library.games, filter) {
-        library.games.filter { filter.platform == null || it.platform == filter.platform }
-    }
+    fun platformGames() = library.games.filter { filter.platform == null || it.platform == filter.platform }
+    val games = remember(library.games, filter) { platformGames() }
     val shelf = filter.name + if (style.favorites) ".stars" else ".games"
     val queue by remember(games, style, library) {
         derivedStateOf { homeQueue(games, library::favorite, style.favorites) }
     }
     val game = queue.find { it.id == style.selection[shelf] } ?: queue.firstOrNull()
+    val selectedCard = remember { FocusRequester() }
+    val activeSection = remember { FocusRequester() }
+    val inputMode = LocalInputModeManager.current
+    var focusedCard by remember { mutableStateOf<String?>(null) }
+    var restoreCard by remember { mutableStateOf(false) }
+    LaunchedEffect(restoreCard, shelf) {
+        if (restoreCard) {
+            if (inputMode.inputMode == InputMode.Keyboard) focusSoon {
+                if (game == null) activeSection else selectedCard
+            }
+            restoreCard = false
+        }
+    }
+    val play = game?.let { item ->
+        gamePlayAction(item, library, library.default(item)) { library.launch(item, it, launchPc) }
+    }
+    fun toggleStar(item: Game) {
+        val index = queue.indexOf(item)
+        if (!library.toggleFavorite(item) || !style.favorites) return
+        val remaining = homeQueue(platformGames(), library::favorite, true)
+        val next = remaining.getOrNull(index) ?: remaining.lastOrNull()
+        if (next == null) style.selection.remove(shelf) else style.selection[shelf] = next.id
+        restoreCard = focusedCard == item.id || next == null
+    }
     val wallpaper = LocalLauncherWallpaperVisible.current
     val art = style.art == 1 || (!wallpaper && style.art == 0)
     val label = remember(games) {
@@ -86,25 +116,24 @@ internal fun ImmersiveHome(
                 Box(Modifier.weight(1f)) {
                     SheetChips(tabs.map { stringResource(it.label) }, tabs.indexOf(filter), navigation = true,
                         selectedModifier = Modifier.paneEntry()) {
-                        if (style.platform != tabs[it]) style.tick()
+                        if (style.platform != tabs[it]) {
+                            restoreCard = focusedCard != null
+                            style.tick()
+                        }
                         style.platform = tabs[it]
                     }
                 }
                 if (!narrow) HomeStatus()
+                else LocalQuickMenu.current?.let { QuickButton(it) }
             }
             LibraryMessage(library)
             if (game != null) {
                 val focusKey = "reel:" + game.id
                 val details = { open(game, focusKey) }
-                val entry = library.default(game)
-                val ready = entry != null && library.status(entry) == EntryStatus.READY
-                val launch: () -> Unit = {
-                    if (entry != null && ready) library.launch(game, entry, actions.onSteamGame)
-                    else details()
-                }
                 val height = (heightAvailable - cardWidth - (if (tight) 130.dp else 164.dp))
                     .coerceAtLeast(if (tight) 116.dp else 150.dp)
-                HomeHero(game, library, art, wallpaper, tight, narrow, ready, launch, details, Modifier.fillMaxWidth().height(height))
+                HomeHero(game, library, art, wallpaper, tight, narrow, focusedCard == game.id,
+                    play, details, { toggleStar(game) }, Modifier.fillMaxWidth().height(height))
             } else {
                 Column(Modifier.fillMaxWidth().heightIn(min = heightAvailable * .45f).padding(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
@@ -118,11 +147,11 @@ internal fun ImmersiveHome(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                HomeSection(stringResource(label), !style.favorites, "home-main") {
+                HomeSection(stringResource(label), !style.favorites, "home-main", activeSection) {
                     if (style.favorites) style.tick()
                     style.favorites = false
                 }
-                HomeSection(stringResource(R.string.horizon_game_favorites), style.favorites, "home-stars") {
+                HomeSection(stringResource(R.string.horizon_game_favorites), style.favorites, "home-stars", activeSection) {
                     if (!style.favorites) style.tick()
                     style.favorites = true
                 }
@@ -155,8 +184,23 @@ internal fun ImmersiveHome(
                             }
                             val show = { choose(); open(item, id) }
                             HomeCard(item, library, cardWidth, active, Modifier.paneItem(id)
-                                .then(if (active) Modifier.firstTile() else Modifier)
-                                .onFocusChanged { if (it.isFocused) choose() },
+                                .then(if (active) Modifier.firstTile().focusRequester(selectedCard) else Modifier)
+                                .onFocusChanged {
+                                    if (it.isFocused) {
+                                        focusedCard = item.id
+                                        choose()
+                                    } else if (focusedCard == item.id) focusedCard = null
+                                }
+                                .onPreviewKeyEvent {
+                                    val event = it.nativeKeyEvent
+                                    val pressed = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+                                    when (event.keyCode) {
+                                        KeyEvent.KEYCODE_BUTTON_X -> if (pressed && active) play?.invoke()
+                                        KeyEvent.KEYCODE_BUTTON_Y -> if (pressed) toggleStar(item)
+                                        else -> return@onPreviewKeyEvent false
+                                    }
+                                    true
+                                },
                                 { if (active) show() else choose() }, show)
                         }
                     }
@@ -167,11 +211,12 @@ internal fun ImmersiveHome(
 }
 
 @Composable
-private fun HomeSection(name: String, active: Boolean, tag: String, pick: () -> Unit) {
+private fun HomeSection(name: String, active: Boolean, tag: String, activeSection: FocusRequester, pick: () -> Unit) {
     val pal = LocalPalette.current
     val source = remember { MutableInteractionSource() }
     val focus by source.collectIsFocusedAsState()
-    Box(Modifier.testTag(tag).semantics { selected = active }.clip(CircleShape)
+    Box(Modifier.testTag(tag).then(if (active) Modifier.focusRequester(activeSection) else Modifier)
+        .semantics { selected = active }.clip(CircleShape)
         .background(if (active) pal.signal.copy(alpha = .16f) else pal.surface.copy(alpha = .42f))
         .glideBorder(focus, CircleShape, pal.signal)
         .clickable(interactionSource = source, indication = LocalIndication.current, onClick = pick)
@@ -184,7 +229,8 @@ private fun HomeSection(name: String, active: Boolean, tag: String, pick: () -> 
 
 @Composable
 private fun HomeHero(game: Game, library: GameLibrary, art: Boolean, wallpaper: Boolean,
-    tight: Boolean, narrow: Boolean, ready: Boolean, launch: () -> Unit, details: () -> Unit, modifier: Modifier) {
+    tight: Boolean, narrow: Boolean, shortcuts: Boolean, launch: (() -> Unit)?, details: () -> Unit,
+    favorite: () -> Unit, modifier: Modifier) {
     val pal = LocalPalette.current
     val shape = RoundedCornerShape(if (tight) 18.dp else 24.dp)
     val transparent = wallpaper && !art
@@ -231,12 +277,46 @@ private fun HomeHero(game: Game, library: GameLibrary, art: Boolean, wallpaper: 
                 lineHeight = if (roomy) 44.sp else if (tight) 31.sp else 36.sp,
                 maxLines = if (roomy) 2 else 1, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (ready) PrimaryButton(stringResource(R.string.horizon_game_play), compact = tight || narrow,
-                    modifier = Modifier.testTag("home-play").controllerConfirm(onClick = launch),
-                    icon = Icons.Filled.PlayArrow, onClick = launch)
-                SecondaryButton(stringResource(R.string.hz_home_details), compact = tight || narrow,
-                    modifier = Modifier.testTag("home-details"), onClick = details)
+                val compact = tight || this@BoxWithConstraints.maxWidth < 560.dp
+                if (launch != null) HomeShortcut(shortcuts, "X") {
+                    PrimaryButton(stringResource(R.string.horizon_game_play), compact = compact,
+                        modifier = Modifier.testTag("home-play").controllerConfirm(onClick = launch),
+                        icon = Icons.Filled.PlayArrow, onClick = launch)
+                }
+                HomeShortcut(shortcuts, "A") {
+                    SecondaryButton(stringResource(R.string.hz_home_details), compact = compact,
+                        modifier = Modifier.testTag("home-details"), onClick = details)
+                }
+                HomeShortcut(shortcuts, "Y") {
+                    val starred = library.favorite(game)
+                    val source = remember { MutableInteractionSource() }
+                    val gold = Color(0xFFFFC854)
+                    Box(Modifier.testTag("home-favorite").paneItem("home:favorite").downToFirstTile()
+                        .size(if (compact) 44.dp else 48.dp).clip(CircleShape)
+                        .background(if (starred) gold.copy(alpha = .17f) else pal.surface.copy(alpha = .5f))
+                        .glideBorder(rememberHot(source), CircleShape, pal.signal, if (starred) gold else pal.line2)
+                        .semantics { selected = starred }
+                        .controllerConfirm(onClick = favorite).hoverable(source)
+                        .clickable(source, LocalIndication.current, role = Role.Button, onClick = favorite),
+                        contentAlignment = Alignment.Center) {
+                        Icon(if (starred) Icons.Filled.Star else Icons.Filled.StarBorder,
+                            stringResource(if (starred) R.string.horizon_game_unfavorite else R.string.horizon_game_favorite),
+                            tint = if (starred) gold else pal.onBackground, modifier = Modifier.size(22.dp))
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun HomeShortcut(visible: Boolean, key: String, content: @Composable () -> Unit) {
+    Box {
+        content()
+        if (visible) Box(Modifier.offset(x = (-5).dp, y = (-7).dp).size(19.dp)
+            .background(Color.White, CircleShape).border(1.dp, Color.Black.copy(alpha = .25f), CircleShape),
+            contentAlignment = Alignment.Center) {
+            Text(key, color = Color(0xFF101725), fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -306,6 +386,20 @@ private fun HomeCard(game: Game, library: GameLibrary, width: Dp, active: Boolea
 }
 
 @Composable
+private fun QuickButton(open: () -> Unit) {
+    val pal = LocalPalette.current
+    val source = remember { MutableInteractionSource() }
+    Box(Modifier.testTag("home-quick").size(42.dp).clip(CircleShape)
+        .background(pal.signal.copy(alpha = .15f))
+        .glideBorder(rememberHot(source), CircleShape, pal.signal)
+        .controllerConfirm(onClick = open)
+        .clickable(source, LocalIndication.current, role = Role.Button, onClick = open),
+        contentAlignment = Alignment.Center) {
+        Icon(Icons.Filled.Tune, stringResource(R.string.hz_quick_menu), tint = pal.signal, modifier = Modifier.size(21.dp))
+    }
+}
+
+@Composable
 private fun HomeStatus() {
     val context = LocalContext.current
     val pads = connectedPads().size
@@ -325,7 +419,8 @@ private fun HomeStatus() {
             if (active) delay(15000)
         } while (active)
     }
-    Row(Modifier.background(pal.surface.copy(alpha = .5f), CircleShape).padding(horizontal = 10.dp, vertical = 5.dp),
+    val quick = LocalQuickMenu.current
+    Row(Modifier.background(pal.surface.copy(alpha = .5f), CircleShape).padding(start = 10.dp, end = if (quick == null) 10.dp else 0.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Filled.SportsEsports, stringResource(R.string.hz_home_pad_count, pads),
             tint = if (pads > 0) pal.good else pal.onSurfaceVariant, modifier = Modifier.size(17.dp))
@@ -335,5 +430,6 @@ private fun HomeStatus() {
         if (charge in 0..100) Text("$charge%", fontSize = 12.sp, maxLines = 1,
             color = if (charge < 15) pal.error else pal.onBackground)
         Text(time, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1)
+        quick?.let { QuickButton(it) }
     }
 }

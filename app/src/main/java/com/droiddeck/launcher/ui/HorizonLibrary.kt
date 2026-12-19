@@ -133,17 +133,21 @@ internal fun HorizonPlatformHeader(route: String, modifier: Modifier, onSelect: 
 }
 
 @Composable
-internal fun HandheldHints() {
+internal fun HandheldHints(showMenu: Boolean) {
     val pal = LocalPalette.current
     Row(
         Modifier.fillMaxWidth().padding(horizontal = paneMargin(), vertical = 4.dp).testTag("handheld-hints"),
         horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.End),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        for ((keys, action) in listOf(
-            "L2 / R2" to R.string.horizon_pad_pages, "L1 / R1" to R.string.horizon_pad_tabs,
-            "A" to R.string.horizon_pad_select, "B" to R.string.horizon_pad_back,
-        )) {
+        val quickVisible = showMenu && LocalQuickMenu.current != null
+        for ((keys, action) in buildList<Pair<String, Int>> {
+            if (quickVisible) add("Start" to R.string.hz_quick_menu)
+            add("L2 / R2" to R.string.horizon_pad_pages)
+            add("L1 / R1" to R.string.horizon_pad_tabs)
+            add("A" to R.string.horizon_pad_select)
+            add("B" to R.string.horizon_pad_back)
+        }) {
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(keys, color = pal.onBackground, fontSize = 11.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, Shape12).padding(horizontal = 7.dp, vertical = 2.dp))
@@ -205,7 +209,21 @@ internal fun HorizonGamePage(route: String, s: FrontEndState, a: FrontEndActions
         val key = cardToRestore ?: return@LaunchedEffect
         if (gameId == null) {
             if (keyboardMode && focus != null) {
-                focusWithinFrames(done = { focus.last == key }, target = { focus.items[key] ?: FocusRequester.Default })
+                if (key.startsWith("reel:")) {
+                    focusSoon {
+                        when {
+                            (focus.attached[key] ?: 0) > 0 -> {
+                                // The focus group consults paneEntry() when returning from the detail page.
+                                focus.last = key
+                                focus.items.getValue(key)
+                            }
+                            focus.firstTileAttached > 0 -> focus.firstTile
+                            else -> focus.primary
+                        }
+                    }
+                } else {
+                    focusWithinFrames(done = { focus.last == key }, target = { focus.items[key] ?: FocusRequester.Default })
+                }
             }
             cardToRestore = null
         }
@@ -220,7 +238,7 @@ internal fun HorizonGamePage(route: String, s: FrontEndState, a: FrontEndActions
             Text(stringResource(if (library.discovery == null && !library.scanFailed) R.string.horizon_game_scanning else R.string.horizon_game_missing))
         }
     } else if (route == HORIZON_HOME && presentation?.immersive == true) {
-        ImmersiveHome(presentation, library, a, content, open, onSelect)
+        ImmersiveHome(presentation, library, a.onSteamGame, content, open, onSelect)
     } else if (route == HORIZON_HOME) {
         Column(content.verticalScroll(homeScroll), verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 16.dp)) {
             val platforms = LibraryFilter.entries.filter { it != LibraryFilter.FAVORITES }
@@ -411,41 +429,20 @@ private fun HorizonGameDetail(game: Game, library: GameLibrary, a: FrontEndActio
         }
     }
     val chosen = library.default(game)
-    val available = library.playable(game)
-    val askRuntime = game.platform == GamePlatform.SWITCH && chosen == null && available.size > 1
-    var pickRuntime by rememberSaveable(game.id) { mutableStateOf(false) }
-    val playable = askRuntime || chosen != null && library.status(chosen) == EntryStatus.READY
-    if (pickRuntime && askRuntime) AlertDialog(
-        onDismissRequest = { pickRuntime = false },
-        title = { Text(stringResource(R.string.horizon_switch_pick)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                available.forEach { entry ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SecondaryButton(launchEntryLabel(game, entry, library)) {
-                            pickRuntime = false
-                            library.launch(game, entry, a.onSteamGame)
-                        }
-                        LaunchEntryBuildTime(game, entry, library)
-                    }
-                }
-            }
-        },
-        confirmButton = { SecondaryButton(stringResource(R.string.horizon_game_back)) { pickRuntime = false } },
-    )
+    val play = gamePlayAction(game, library, chosen) { library.launch(game, it, a.onSteamGame) }
+    val playable = play != null
     val playFocus = remember(game.id, playable) { FocusRequester() }
     var focused by remember(game.id, playable) { mutableStateOf(false) }
     val requestPlayFocus = Modifier.focusRequester(playFocus).onFocusChanged { focused = it.isFocused }
     val keyboardMode = LocalInputModeManager.current.inputMode != InputMode.Touch
-    LaunchedEffect(game.id) { if (keyboardMode) focusWithinFrames(done = { focused }) { playFocus } }
+    LaunchedEffect(playFocus) { if (keyboardMode) focusWithinFrames(done = { focused }) { playFocus } }
     Box(modifier) {
         game.background?.let { CoverImage(it, Modifier.fillMaxSize().alpha(0.16f)) }
         HorizonWorkspace(game.title, Modifier.fillMaxSize(), stringResource(game.platform.label())) {
             Actions {
                 PrimaryButton(stringResource(R.string.horizon_game_play), enabled = playable, main = true,
-                    modifier = Modifier.testTag("horizon-play").then(if (playable) requestPlayFocus else Modifier)) {
-                    if (askRuntime) pickRuntime = true else chosen?.let { library.launch(game, it, a.onSteamGame) }
-                }
+                    modifier = Modifier.testTag("horizon-play").then(if (playable) requestPlayFocus else Modifier)
+                        .controllerConfirm(playable) { play?.invoke() }) { play?.invoke() }
                 SecondaryButton(stringResource(R.string.horizon_game_back), modifier = if (!playable) requestPlayFocus else Modifier, onClick = back)
                 SecondaryButton(stringResource(if (library.favorite(game)) R.string.horizon_game_unfavorite else R.string.horizon_game_favorite)) { library.toggleFavorite(game) }
                 SecondaryButton(stringResource(R.string.horizon_game_edit)) { open(GameDialog.GAME) }
@@ -522,6 +519,47 @@ private fun HorizonGameDetail(game: Game, library: GameLibrary, a: FrontEndActio
             if (imageProblem) Text(stringResource(R.string.horizon_game_image_error), color = MaterialTheme.colorScheme.error)
         }
     }
+}
+
+@Composable
+internal fun gamePlayAction(
+    game: Game, library: GameLibrary, chosen: LaunchEntry?, launch: (LaunchEntry) -> Unit,
+): (() -> Unit)? {
+    if (chosen != null) {
+        if (library.status(chosen) != EntryStatus.READY) return null
+        return { launch(chosen) }
+    }
+    if (game.platform != GamePlatform.SWITCH) return null
+    val available = library.playable(game)
+    if (available.size < 2) return null
+    var picking by rememberSaveable(game.id) { mutableStateOf(false) }
+    if (picking) {
+        val first = remember { FocusRequester() }
+        val keyboardMode = LocalInputModeManager.current.inputMode != InputMode.Touch
+        val close = { picking = false }
+        AlertDialog(
+            modifier = Modifier.backButton(true, close).testTag("switch-entry-picker"),
+            onDismissRequest = close,
+            title = { Text(stringResource(R.string.horizon_switch_pick)) },
+            text = {
+                LaunchedEffect(first) { if (keyboardMode) focusSoon { first } }
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    available.forEachIndexed { index, entry ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SecondaryButton(launchEntryLabel(game, entry, library),
+                                modifier = if (index == 0) Modifier.focusRequester(first) else Modifier) {
+                                close()
+                                launch(entry)
+                            }
+                            LaunchEntryBuildTime(game, entry, library)
+                        }
+                    }
+                }
+            },
+            confirmButton = { SecondaryButton(stringResource(R.string.horizon_game_back), onClick = close) },
+        )
+    }
+    return { picking = true }
 }
 
 @Composable

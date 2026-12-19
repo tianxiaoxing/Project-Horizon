@@ -18,6 +18,13 @@ internal data class Sticks(val lx: Float = 0f, val ly: Float = 0f, val rx: Float
         val right = PadBridge.inStickDeadZone(rx, ry, radius)
         return Sticks(if (left) 0f else lx, if (left) 0f else ly, if (right) 0f else rx, if (right) 0f else ry)
     }
+
+    fun normalized(mask: Int): Sticks = if (mask == 0) this else Sticks(
+        if (mask and SwitchStickCenter.LEFT != 0) SwitchStickCenter.horizontal(lx) else lx,
+        if (mask and SwitchStickCenter.LEFT != 0) SwitchStickCenter.vertical(ly) else ly,
+        if (mask and SwitchStickCenter.RIGHT != 0) SwitchStickCenter.horizontal(rx) else rx,
+        if (mask and SwitchStickCenter.RIGHT != 0) SwitchStickCenter.vertical(ry) else ry,
+    )
 }
 
 internal data class PadTuning(
@@ -62,6 +69,17 @@ internal data class PadTuning(
         @JvmStatic @Synchronized fun forDevice(device: InputDevice): PadTuning =
             cache.getOrPut(device) { device.descriptor?.takeIf { it.isNotBlank() }?.let(::load) ?: stock }
 
+        fun sessionSticks(event: MotionEvent, device: InputDevice?,
+                          ax: Int = MotionEvent.AXIS_Z, ay: Int = MotionEvent.AXIS_RZ): Sticks {
+            val raw = Sticks(event.x, event.y, event.getAxisValue(ax), event.getAxisValue(ay))
+            if (device == null || JoyCon.side(device) >= 0) return raw
+            val sticks = raw.normalized(SwitchStickCenter.offsets(event, device, ax, ay))
+            val tuning = forDevice(device)
+            if (tuning == stock) return sticks
+            val corrected = tuning.corrected(sticks)
+            return if (tuning.deadZone > 0) corrected.withDeadZone(tuning.deadZone / 100f) else corrected
+        }
+
         fun load(descriptor: String): PadTuning {
             val p = prefs ?: return stock
             val key = "pad.$descriptor."
@@ -95,12 +113,29 @@ internal data class PadTuning(
     }
 }
 
+internal data class PadTriggers(val left: Float = 0f, val right: Float = 0f)
+
 internal data class PadReading(
-    val raw: Sticks, val normalized: Sticks, val lt: Float, val rt: Float, val hatX: Float, val hatY: Float,
+    val raw: Sticks, val normalized: Sticks, val triggers: PadTriggers, val hatX: Float, val hatY: Float,
 )
 
 internal class PadReader {
     private val layouts = HashMap<Int, Boolean>()
+    private val keyTriggers = BooleanArray(2)
+
+    fun resetTriggers() = keyTriggers.fill(false)
+
+    fun key(event: KeyEvent, device: InputDevice, current: PadTriggers): PadTriggers {
+        val down = event.action == KeyEvent.ACTION_DOWN
+        return when (event.keyCode) {
+            KeyEvent.KEYCODE_BUTTON_L2 -> current.copy(left = PadBridge.keyTrigger(current.left, down,
+                event.repeatCount, PadBridge.analogTrigger(device, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE), keyTriggers, 0))
+            KeyEvent.KEYCODE_BUTTON_R2 -> current.copy(right = PadBridge.keyTrigger(current.right, down,
+                event.repeatCount, PadBridge.analogTrigger(device, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS), keyTriggers, 1))
+            else -> current
+        }
+    }
+
     fun read(event: MotionEvent, device: InputDevice): PadReading {
         val wired = PadBridge.wiredXboxLayout(device, event.source)
         val rxRy = PadBridge.rightStickUsesRxRy(event, device, layouts)
@@ -108,14 +143,10 @@ internal class PadReader {
         val ay = if (rxRy) MotionEvent.AXIS_RY else MotionEvent.AXIS_RZ
         val raw = Sticks(event.x, event.y, event.getAxisValue(ax), event.getAxisValue(ay))
         val mask = SwitchStickCenter.offsets(event, device, ax, ay)
-        val normalized = Sticks(
-            if (mask and SwitchStickCenter.LEFT != 0) SwitchStickCenter.horizontal(raw.lx) else raw.lx,
-            if (mask and SwitchStickCenter.LEFT != 0) SwitchStickCenter.vertical(raw.ly) else raw.ly,
-            if (mask and SwitchStickCenter.RIGHT != 0) SwitchStickCenter.horizontal(raw.rx) else raw.rx,
-            if (mask and SwitchStickCenter.RIGHT != 0) SwitchStickCenter.vertical(raw.ry) else raw.ry,
-        )
-        return PadReading(raw, normalized, PadBridge.triggerValue(event, device, wired, rxRy, true),
-            PadBridge.triggerValue(event, device, wired, rxRy, false),
+        val lt = PadBridge.triggerValue(event, device, wired, rxRy, true)
+        val rt = PadBridge.triggerValue(event, device, wired, rxRy, false)
+        val triggers = PadTriggers(PadBridge.axisTrigger(lt, keyTriggers, 0), PadBridge.axisTrigger(rt, keyTriggers, 1))
+        return PadReading(raw, raw.normalized(mask), triggers,
             event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y))
     }
 }

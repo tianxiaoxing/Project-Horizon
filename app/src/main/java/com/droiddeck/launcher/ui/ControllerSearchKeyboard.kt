@@ -71,7 +71,7 @@ internal fun deleteSearchCharacter(value: String): String {
 
 @Composable
 internal fun ControllerSearchKeyboard(value: String, onEdit: ((String) -> String) -> Unit, firstKey: FocusRequester, compact: Boolean) {
-    CaptureSearchStick()
+    CaptureDialogStick()
     var layout by remember { mutableStateOf(SearchKeyboardLayout.NINE_KEYS) }
     var uppercase by remember { mutableStateOf(false) }
     var lastTap by remember { mutableStateOf<SearchKeyTap?>(null) }
@@ -151,7 +151,7 @@ internal fun ControllerSearchKeyboard(value: String, onEdit: ((String) -> String
 }
 
 @Composable
-private fun CaptureSearchStick() {
+internal fun CaptureDialogStick() {
     val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
     DisposableEffect(window) {
         val previous = window.callback

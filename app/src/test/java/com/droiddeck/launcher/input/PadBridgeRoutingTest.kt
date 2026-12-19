@@ -283,6 +283,9 @@ class PadBridgeRoutingTest {
                 val reading = reader.read(event, pad)
                 assertTrue(bridge.onMotionEvent(event))
                 assertTrue(navigation.handle(event))
+                val menu = PadTuning.sessionSticks(event, pad)
+                assertEquals(state.leftX, menu.lx, .001f)
+                assertEquals(state.leftY, menu.ly, .001f)
                 return reading.normalized
             } finally { event.recycle() }
         }
@@ -295,6 +298,8 @@ class PadBridgeRoutingTest {
             assertEquals(0f, state.leftX, .001f)
             assertEquals(0f, state.leftY, .001f)
             assertTrue(keys.isEmpty())
+            sample(-.41f, .45f)
+            assertTrue(keys.isEmpty())
             sample(-.42f, 1f)
             assertEquals(-1f, state.leftY, .001f)
             assertEquals(KeyEvent.KEYCODE_DPAD_UP, keys.last().keyCode)
@@ -305,6 +310,20 @@ class PadBridgeRoutingTest {
             PadTuning.save(pad.descriptor, PadTuning())
             assertEquals(PadTuning(), PadTuning.forDevice(pad))
         } finally { navigation.cancel(); bridge.stop() }
+    }
+
+    @Test fun sessionSticksIgnoreCustomSettingsForSplitControllers() {
+        PadTuning.init(RuntimeEnvironment.getApplication())
+        val half = device(InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE,
+            vendor = 0x057e, product = 0x2006)
+        PadTuning.save(half.descriptor, PadTuning(invertLeft = true))
+        val event = stickReport(half, 0f, .8f, rx = 0f, ry = 0f)
+        try {
+            assertEquals(.8f, PadTuning.sessionSticks(event, half).ly, .001f)
+        } finally {
+            event.recycle()
+            PadTuning.save(half.descriptor, PadTuning())
+        }
     }
 
     private fun switchPro(id: Int = nextId++, rightAxes: Pair<Int, Int> = MotionEvent.AXIS_Z to MotionEvent.AXIS_RZ) =

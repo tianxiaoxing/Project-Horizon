@@ -89,6 +89,26 @@ import com.droiddeck.launcher.R
 
 internal enum class CheckState { OK, WARN, BUSY }
 
+@Composable
+private fun ExternalDisplayRows(host: MenuHost) {
+    val state = LocalExternalUi.current ?: return
+    val ctx = LocalContext.current
+    val options = state.value
+    fun save(next: AppUiPrefs.ExternalUi) {
+        AppUiPrefs.setExternalUi(ctx, next)
+        state.value = next
+    }
+    val hint = if (LocalExternalLauncher.current) R.string.horizon_external_active else R.string.horizon_external_hint
+    ChoiceRow(host, "external-scale", stringResource(R.string.horizon_external_scale), stringResource(hint),
+        listOf(AppUiPrefs.SCALE_AUTO to stringResource(R.string.common_auto)) +
+            AppUiPrefs.scales.map { it to stringResource(R.string.ctrl_percent, it) },
+        options.scale) { save(options.copy(scale = it)) }
+    ChoiceRow(host, "external-margin", stringResource(R.string.horizon_external_margin),
+        stringResource(R.string.horizon_external_margin_hint, 2),
+        AppUiPrefs.externalMargins.map { it to stringResource(R.string.ctrl_percent, it) },
+        options.margin) { save(options.copy(margin = it)) }
+}
+
 private val OVERVIEW_TAB = SettingsSection.OVERVIEW.ordinal
 private val PERFORMANCE_TAB = SettingsSection.PERFORMANCE.ordinal
 private val CONTROLLER_TAB = SettingsSection.CONTROLLER.ordinal
@@ -455,12 +475,13 @@ internal fun SetupPanel(
                                 if (s.theme == Themes.TRUE_BLACK) HighlightColorRow()
                                 LauncherWallpaperRow()
                                 HomeStyleRows(host)
-                                ChoiceRow(
+                                if (!LocalExternalLauncher.current) ChoiceRow(
                                     host, "app-scale", stringResource(R.string.setup_app_scale), stringResource(R.string.setup_app_scale_hint),
                                     listOf(AppUiPrefs.SCALE_AUTO to stringResource(R.string.horizon_auto_scale, s.suggestedScale)) +
                                         AppUiPrefs.scales.map { it to stringResource(R.string.ctrl_percent, it) },
                                     s.scaleChoice, onPick = a.onAppScale,
                                 )
+                                ExternalDisplayRows(host)
                                 ChoiceRow(
                                     host, "launcher-icon", stringResource(R.string.setup_launcher_icon), null,
                                     com.droiddeck.launcher.LauncherIcon.options.map { (style, label) -> style to stringResource(label) },
@@ -504,6 +525,7 @@ internal fun SetupPanel(
                                     stringResource(R.string.horizon_handheld_hint),
                                     listOf(
                                         AppUiPrefs.HANDHELD_AUTO to stringResource(R.string.horizon_handheld_auto),
+                                        AppUiPrefs.HANDHELD_FIVE to stringResource(R.string.horizon_handheld_five),
                                         AppUiPrefs.HANDHELD_SIX to stringResource(R.string.horizon_handheld_six),
                                         AppUiPrefs.HANDHELD_SEVEN to stringResource(R.string.horizon_handheld_seven),
                                         AppUiPrefs.HANDHELD_OFF to stringResource(R.string.widgets_off),

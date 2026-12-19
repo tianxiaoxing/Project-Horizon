@@ -23,6 +23,8 @@ import org.robolectric.shadows.InputDeviceBuilder
 class PadPartialAxesTest {
     private val directory = Files.createTempDirectory("partial-pad").toFile()
     private lateinit var bridge: PadBridge
+    private val reader = PadReader()
+    private var levels = PadTriggers()
 
     @Before fun start() {
         JoyConPadTest.RecordingWriter.pads.clear()
@@ -304,8 +306,10 @@ class PadPartialAxesTest {
     private fun pad(): PadState = requireNotNull(JoyConPadTest.RecordingWriter.pads[0])
 
     private fun key(device: InputDevice, code: Int, action: Int = KeyEvent.ACTION_DOWN, repeat: Int = 0) {
-        assertTrue(bridge.onKeyEvent(KeyEvent(0L, 0L, action, code, repeat, 0,
-            device.id, 0, 0, InputDevice.SOURCE_GAMEPAD)))
+        val event = KeyEvent(0L, 0L, action, code, repeat, 0, device.id, 0, 0, InputDevice.SOURCE_GAMEPAD)
+        assertTrue(bridge.onKeyEvent(event))
+        levels = reader.key(event, device, levels)
+        assertEquals(PadTriggers(pad().leftTrigger, pad().rightTrigger), levels)
     }
 
     private fun motion(device: InputDevice, vararg values: Pair<Int, Float>) {
@@ -316,7 +320,11 @@ class PadPartialAxesTest {
         val event = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, 1,
             arrayOf(MotionEvent.PointerProperties().apply { id = 0 }), arrayOf(coords),
             0, 0, 1f, 1f, device.id, 0, InputDevice.SOURCE_JOYSTICK, 0)
-        try { assertTrue(bridge.onMotionEvent(event)) } finally { event.recycle() }
+        try {
+            assertTrue(bridge.onMotionEvent(event))
+            levels = reader.read(event, device).triggers
+            assertEquals(PadTriggers(pad().leftTrigger, pad().rightTrigger), levels)
+        } finally { event.recycle() }
     }
 
     private fun device(vararg axes: Int, wired: Boolean = false, zeroToOneAxes: Set<Int> = emptySet()): InputDevice {

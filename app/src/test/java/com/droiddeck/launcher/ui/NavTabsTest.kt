@@ -23,6 +23,11 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyPress
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -46,10 +51,12 @@ import org.robolectric.annotation.Config
 import org.projecthorizon.library.EmbeddedPort
 import org.projecthorizon.library.GameDiscovery
 import org.projecthorizon.library.GameLibrary
+import org.projecthorizon.library.GameStore
 import org.projecthorizon.library.InstalledGameApp
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w1200dp-h752dp-land", application = android.app.Application::class)
+@OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
 class NavTabsTest {
     @get:Rule val compose = createRobolectricComposeRule()
     private val ctx: Context = ApplicationProvider.getApplicationContext()
@@ -58,6 +65,10 @@ class NavTabsTest {
 
     @Before @After fun reset() {
         ctx.getSharedPreferences("session", Context.MODE_PRIVATE).edit().clear().commit()
+        // Favorite edits keep the title and ID in memory across Robolectric activities.
+        if (GameStore.records.isNotEmpty()) {
+            check(GameStore.update(ctx, emptyList(), GameStore.records.map { it.id }.toSet()))
+        }
         NavTabs.load(ctx)
     }
 
@@ -195,6 +206,11 @@ class NavTabsTest {
         defaultBar.forEach { compose.onNodeWithTag("rail-$it").assertIsDisplayed().assertHeightIsAtLeast(44.dp) }
     }
 
+    @Test @Config(qualifiers = "zh-rCN-w853dp-h480dp-land-360dpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun homeOnFiveInchHandheld() = homeJourney(AppUiPrefs.HANDHELD_FIVE,
+        AppUiPrefs.handheldScale(AppUiPrefs.HANDHELD_FIVE, 853, 480), "five")
+
     @Test @Config(qualifiers = "zh-rCN-w960dp-h540dp-land-320dpi")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun homeOnSixInchHandheld() = homeJourney(AppUiPrefs.HANDHELD_SIX, 125, "six")
@@ -207,21 +223,30 @@ class NavTabsTest {
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun homeOnPhone() = homeJourney(AppUiPrefs.HANDHELD_OFF, 100, "phone")
 
-    private fun homeJourney(mode: Int, scale: Int, name: String) {
+    @Test @Config(qualifiers = "zh-rCN-w1920dp-h1080dp-land-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun homeOnTvKeepsNavigationInsideTheSafeArea() {
+        val saved = AppUiPrefs.externalUi(ctx)
+        try {
+            AppUiPrefs.setExternalUi(ctx, AppUiPrefs.ExternalUi(margin = 5))
+            homeJourney(AppUiPrefs.HANDHELD_SIX, 125, "tv", external = true)
+        } finally {
+            AppUiPrefs.setExternalUi(ctx, saved)
+        }
+    }
+
+    private fun homeJourney(mode: Int, scale: Int, name: String, external: Boolean = false) {
         val host = org.robolectric.Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).create().get()
         val library = GameLibrary(host, { emptyList() }, { true }, {})
         val games = listOf("Aurora", "Blue Skies", "City Lights", "Daybreak", "Echo", "Forest", "Galaxy", "Harbor").mapIndexed { i, title ->
             EmbeddedPort(File(host.cacheDir, "$i.nxpack"), "010000000000000$i", title, null, true)
         }
         library.scanned(GameDiscovery(emptyList(), games, null, org.projecthorizon.library.PeanutsRuntime.Scan(), false, false))
-        // The in-memory game store can outlive a single Robolectric activity.
-        val blueSkies = library.games.single { it.title == "Blue Skies" }
-        check(library.remove(blueSkies))
         lateinit var view: android.view.View
         compose.mainClock.autoAdvance = false
         compose.setContent {
             view = androidx.compose.ui.platform.LocalView.current
-            DroidDeckTheme(appScale = scale) {
+            LauncherDisplayLayout(null, scale, external) {
                 CompositionLocalProvider(LocalGameLibrary provides library) {
                     FrontEndScreen(state(handheldMode = mode), actions())
                 }
@@ -248,6 +273,14 @@ class NavTabsTest {
         item.assertIsFocused().assertIsSelected()
         compose.onNode(hasTestTag("home-title") and hasText("Blue Skies")).assertIsDisplayed()
         compose.onNodeWithTag("home-play").assertIsDisplayed()
+        compose.onNodeWithTag("home-quick").assertIsDisplayed()
+        compose.onNodeWithTag("home-favorite").assertIsDisplayed()
+        if (external) {
+            compose.onNodeWithTag("handheld-hints").assertDoesNotExist()
+            val menu = compose.onNodeWithTag("home-quick").fetchSemanticsNode().boundsInRoot
+            val rail = compose.onNodeWithTag("rail-$HORIZON_HOME").fetchSemanticsNode().boundsInRoot
+            assertTrue("TV safe area: $menu $rail", rail.left >= 95f && menu.right <= 1825f && menu.top >= 53f)
+        }
         val bounds = item.fetchSemanticsNode().boundsInRoot
         assertTrue("visible card $bounds", bounds.height >= bounds.width)
         item.performKeyPress(pad(android.view.KeyEvent.KEYCODE_BUTTON_A))
@@ -299,7 +332,6 @@ class NavTabsTest {
             initial.assertIsSelected()
             compose.onNode(hasTestTag("home-title") and hasText("Aurora")).assertIsDisplayed()
         }
-        compose.runOnIdle { check(library.remove(blueSkies)) }
     }
 
     @Test @Config(qualifiers = "zh-rCN-w960dp-h540dp-land-320dpi")
@@ -345,6 +377,84 @@ class NavTabsTest {
             file.parentFile?.mkdirs()
             file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w800dp-h360dp-land-320dpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun quickMenuFromGamepadPreservesTheRail() {
+        compose.mainClock.autoAdvance = false
+        lateinit var view: android.view.View
+        compose.setContent {
+            view = androidx.compose.ui.platform.LocalView.current
+            DroidDeckTheme { FrontEndScreen(state(downloads = 2), actions()) }
+        }
+        fun advance() = compose.mainClock.advanceTimeBy(900)
+        advance()
+        compose.runOnIdle { view.requestFocusFromTouch() }
+        val rail = compose.onNodeWithTag("rail-pc")
+        rail.performClick()
+        advance()
+        rail.requestFocus()
+        advance()
+        rail.assertIsSelected().assertIsFocused().performKeyInput { pressKey(Key.ButtonStart) }
+        advance()
+        compose.onNodeWithTag("quick-menu").assertExists()
+        advance()
+        val first = compose.onNodeWithTag("quick-pad")
+        compose.runOnIdle {
+            val decor = org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView
+            val image = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
+            decor.draw(android.graphics.Canvas(image))
+            val file = File("build/reports/handheld", "quick-phone.png")
+            file.parentFile?.mkdirs()
+            file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        first.assertIsDisplayed().assertIsFocused().performKeyInput { pressKey(Key.ButtonB) }
+        advance()
+        compose.onNodeWithTag("quick-menu").assertDoesNotExist()
+        advance()
+        rail.assertIsSelected().assertIsFocused()
+        val handled = rail.performKeyPress(pad(android.view.KeyEvent.KEYCODE_BUTTON_START))
+        assertTrue("Start not consumed after dismiss. View focus ${view.hasFocus()}, window ${view.hasWindowFocus()}", handled)
+        advance()
+        compose.onNodeWithTag("quick-menu").assertExists()
+        advance()
+        first.assertIsDisplayed().assertIsFocused()
+    }
+
+    @Test fun quickMenuFromKeyboardOpensRuntimeCenter() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { DroidDeckTheme { FrontEndScreen(state(), actions()) } }
+        fun advance() = compose.mainClock.advanceTimeBy(900)
+        advance()
+        val rail = compose.onNodeWithTag("rail-$HORIZON_HOME")
+        rail.requestFocus()
+        advance()
+        rail.assertIsFocused().performKeyInput { pressKey(Key.F10) }
+        advance()
+        compose.onNodeWithTag("quick-menu").assertExists()
+        advance()
+        compose.onNodeWithTag("quick-pad").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        advance()
+        compose.onNodeWithTag("quick-runtime").assertIsFocused().performKeyInput { pressKey(Key.ButtonA) }
+        advance()
+        compose.onNodeWithTag("runtime-center").assertExists()
+        advance()
+        compose.onNodeWithTag("runtime-center").assertIsDisplayed()
+        compose.onNodeWithTag("quick-menu").assertDoesNotExist()
+    }
+
+    @Test fun railLongPressOpensMenuWithoutSwitchingTabs() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { DroidDeckTheme { FrontEndScreen(state(), actions()) } }
+        compose.mainClock.advanceTimeBy(1200)
+        compose.onNodeWithTag("rail-pc").performTouchInput { longClick() }
+        compose.mainClock.advanceTimeBy(900)
+        compose.onNodeWithTag("quick-menu").assertIsDisplayed()
+        compose.onNodeWithTag("quick-pad").performClick()
+        compose.mainClock.advanceTimeBy(900)
+        compose.onNodeWithTag("pad-lab-empty").assertIsDisplayed()
+        compose.onNodeWithTag("rail-$HORIZON_HOME").assertIsSelected()
     }
 
     @Test fun handheldAtSixteenByNineShowsHintsAndWrapsAcrossTheRail() {

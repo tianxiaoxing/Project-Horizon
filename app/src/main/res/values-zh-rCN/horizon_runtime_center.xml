@@ -1,0 +1,17 @@
+<resources>
+    <string name="hz_runtime_center">运行环境与修复</string>
+    <string name="hz_runtime_repair">管理与修复</string>
+    <string name="hz_runtime_repair_hint">在下一步选「修复运行时」，保留 Steam、游戏和设置。桌面组件会在下次使用时重新安装。</string>
+    <string name="hz_runtime_update">更新 Linux 运行环境</string>
+    <string name="hz_runtime_pending">上次移除未完成。请先在「配置」中查看 Linux 运行时状态。</string>
+    <string name="hz_runtime_incomplete">Linux %1$s 尚未就绪，请检查运行环境文件。</string>
+    <string name="hz_runtime_pc_components">游戏无法启动或画面异常时，可以在组件管理中检查 DXVK 或切回之前的版本。</string>
+    <string name="hz_runtime_download_status">下载源 · %1$s　可用空间 · %2$s</string>
+    <string name="hz_runtime_download_hint">下载失败时可以切换来源，再重新获取目录或安装。此设置也会用于其他组件下载。</string>
+    <string name="hz_runtime_use_auto">恢复自动选择</string>
+    <string name="hz_runtime_use_direct">切换为直连</string>
+    <string name="hz_runtime_peanuts_blocked">已安装的花生未通过签名或启动接口检查。请核对官方版本后重新扫描。</string>
+    <string name="hz_runtime_nx_count">nx2Arm · 已就绪 %1$d 款，待构建 %2$d 款</string>
+    <string name="hz_runtime_peanuts_count">花生 · 目录中识别到 %1$d 款游戏</string>
+    <string name="hz_runtime_rescan">重新扫描游戏和运行环境</string>
+</resources>

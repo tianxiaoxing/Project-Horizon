@@ -6,7 +6,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.files.HorizonStorage
@@ -31,16 +33,19 @@ internal fun PcGameImportActions(s: FrontEndState, a: FrontEndActions) {
 }
 
 @Composable
-internal fun PcRuntimeSection(s: FrontEndState, a: FrontEndActions) {
+internal fun PcRuntimeSection(s: FrontEndState, a: FrontEndActions, exitCenter: (() -> Unit)? = null) {
     val context = LocalContext.current
     val progress by PcRuntimeCheck.progress.collectAsState()
     val result by PcRuntimeCheck.result.collectAsState()
     LaunchedEffect(context) { PcRuntimeCheck.restore(context) }
     val checking = progress != PcRuntimeCheck.Progress.IDLE
-    val available = !s.busy && !s.runtimeActionsBlocked && !checking
+    val available = s.runtimeIdle && !s.removalPending && !checking
     val summary = when {
+        s.busy && s.percent >= 0 -> stringResource(R.string.setup_runtime_progress, s.stage, s.percent)
         s.busy -> s.stage.ifBlank { stringResource(R.string.horizon_pc_preparing) }
+        s.removalPending -> stringResource(R.string.hz_runtime_pending)
         s.ready -> stringResource(R.string.horizon_pc_ready, s.installed.orEmpty())
+        s.installed != null -> stringResource(R.string.hz_runtime_incomplete, s.installed)
         else -> stringResource(R.string.horizon_pc_missing)
     }
     HorizonWorkspaceSection(stringResource(R.string.horizon_workspace_environment)) {
@@ -48,19 +53,31 @@ internal fun PcRuntimeSection(s: FrontEndState, a: FrontEndActions) {
         when {
             s.sessionRunning -> {
                 Text(stringResource(R.string.horizon_pc_session, s.running.orEmpty()))
-                SecondaryButton(stringResource(R.string.horizon_pc_resume), onClick = a.onResume)
+                SecondaryButton(stringResource(R.string.horizon_pc_resume)) { exitCenter?.invoke(); a.onResume() }
             }
-            !s.ready -> {
-                PrimaryButton(
-                    stringResource(if (s.available == null) R.string.horizon_pc_retry_catalog else R.string.horizon_pc_install),
-                    enabled = available, onClick = a.onRuntime,
-                )
+            !s.removalPending && (!s.ready || exitCenter != null) -> {
+                if (s.available != null) Text(stringResource(R.string.horizon_component_available, s.available))
+                if (!available && !checking && !s.busy) Text(stringResource(R.string.horizon_pc_busy))
+                val button = when {
+                    s.available == null -> R.string.horizon_pc_retry_catalog
+                    s.installed == null -> R.string.horizon_pc_install
+                    s.installed == s.available -> R.string.hz_runtime_repair
+                    else -> R.string.hz_runtime_update
+                }
+                if (button == R.string.hz_runtime_repair) Text(stringResource(R.string.hz_runtime_repair_hint))
+                SecondaryButton(stringResource(button), enabled = available, modifier = Modifier.testTag("runtime-pc-action")) {
+                    // The host presents confirmation dialogs for repair and unsupported hardware.
+                    if (s.available != null && (s.available == s.installed || (s.installed == null && !s.adreno))) {
+                        exitCenter?.invoke()
+                    }
+                    a.onRuntime()
+                }
                 if (!s.busy && s.available == null) Text(stringResource(R.string.horizon_pc_no_catalog))
             }
         }
-        PcGameHubEntry()
+        if (exitCenter == null) PcGameHubEntry()
 
-        if (s.ready && !s.sessionRunning) {
+        if (s.ready && !s.sessionRunning && !s.removalPending) {
             if (checking) {
                 Text(stringResource(if (progress == PcRuntimeCheck.Progress.CANCELLING)
                     R.string.horizon_pc_cancelling else R.string.horizon_pc_checking))
@@ -68,7 +85,10 @@ internal fun PcRuntimeSection(s: FrontEndState, a: FrontEndActions) {
                     enabled = progress == PcRuntimeCheck.Progress.RUNNING, onClick = PcRuntimeCheck::cancel)
             } else {
                 Actions {
-                    SecondaryButton(stringResource(R.string.horizon_pc_proton), enabled = available, onClick = a.onProtons)
+                    SecondaryButton(stringResource(R.string.horizon_pc_proton), enabled = available) {
+                        exitCenter?.invoke()
+                        a.onProtons()
+                    }
                     SecondaryButton(stringResource(R.string.horizon_pc_check), enabled = available) {
                         val message = when (PcRuntimeCheck.start(context)) {
                             PcRuntimeCheck.Start.STARTED -> null
@@ -77,7 +97,7 @@ internal fun PcRuntimeSection(s: FrontEndState, a: FrontEndActions) {
                         }
                         if (message != null) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                     }
-                    SecondaryButton(
+                    if (exitCenter == null) SecondaryButton(
                         stringResource(if (s.pcSampleOpening) R.string.horizon_pc_sample_opening else R.string.horizon_pc_sample),
                         enabled = available && !s.pcSampleOpening, onClick = a.onOpenPcSample,
                     )
@@ -94,7 +114,10 @@ internal fun PcRuntimeSection(s: FrontEndState, a: FrontEndActions) {
                 val time = DateFormat.getDateTimeInstance().format(Date(it.timestamp))
                 val exit = if (it.code >= 0) " · " + it.code else ""
                 Text(stringResource(label) + " · " + time + exit)
-                SecondaryButton(stringResource(R.string.horizon_pc_logs)) { a.onBrowseFiles(LinuxRuntime.logDir(context)) }
+                SecondaryButton(stringResource(R.string.horizon_pc_logs)) {
+                    exitCenter?.invoke()
+                    a.onBrowseFiles(LinuxRuntime.logDir(context))
+                }
             }
         }
     }

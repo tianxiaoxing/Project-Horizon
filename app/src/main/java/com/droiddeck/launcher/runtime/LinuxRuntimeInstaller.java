@@ -388,7 +388,7 @@ public final class LinuxRuntimeInstaller {
                 return fail("Cannot download proot", AddonPack.PROOT.getFailure());
             if (!AddonPack.DIRECTAUDIO.await(context, () -> true, packProgress(listener, downloading)))
                 return fail("Cannot download DirectAudio", AddonPack.DIRECTAUDIO.getFailure());
-            boolean ok = Downloader.downloadFile(release.url, archive, true, release.sha256, (fraction) -> {
+            boolean ok = Downloader.downloadVerifiedFile(release.url, archive, release.size, release.sha256, (fraction) -> {
                 if (listener != null) {
                     listener.onProgress(Step.DOWNLOADING, downloading,
                             fraction < 0 ? -1 : Math.round(fraction * 100f));

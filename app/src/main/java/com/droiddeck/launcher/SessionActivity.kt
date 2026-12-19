@@ -91,7 +91,7 @@ import com.droiddeck.launcher.input.InputMotion
 import com.droiddeck.launcher.input.HeldInput
 import com.droiddeck.launcher.input.DeckControls
 import com.droiddeck.launcher.input.PadBridge
-import com.droiddeck.launcher.input.SwitchStickCenter
+import com.droiddeck.launcher.input.PadTuning
 import com.droiddeck.launcher.input.PhysicalShortcuts
 import com.droiddeck.launcher.input.PhysicalShortcutRouter
 import com.droiddeck.launcher.input.PadMouse
@@ -3845,15 +3845,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
         val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
         val hatActive = maxOf(abs(hatX), abs(hatY)) >= DRAWER_HAT_THRESHOLD
-        val device = event.device
-        val stickOffset = device != null &&
-            (SwitchStickCenter.offsets(event, device) and SwitchStickCenter.LEFT) != 0
-        val rawX = event.getAxisValue(MotionEvent.AXIS_X)
-        val rawY = event.getAxisValue(MotionEvent.AXIS_Y)
-        val stickX = if (stickOffset) SwitchStickCenter.horizontal(rawX) else rawX
-        val stickY = if (stickOffset) SwitchStickCenter.vertical(rawY) else rawY
-        val x = if (hatActive) hatX else centeredStickAxis(event, MotionEvent.AXIS_X, stickX)
-        val y = if (hatActive) hatY else centeredStickAxis(event, MotionEvent.AXIS_Y, stickY)
+        val sticks = PadTuning.sessionSticks(event, event.device)
+        val x = if (hatActive) hatX else centeredStickAxis(event, MotionEvent.AXIS_X, sticks.lx)
+        val y = if (hatActive) hatY else centeredStickAxis(event, MotionEvent.AXIS_Y, sticks.ly)
         val directionThreshold = if (drawerDirectionKey == KeyEvent.KEYCODE_UNKNOWN) {
             DRAWER_STICK_ENTER_THRESHOLD
         } else {

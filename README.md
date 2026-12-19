@@ -21,12 +21,13 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 
 **[3.2.0.31 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.31)** 支持 Android 8.0 及以上 ARM64 设备。首次安装请[下载 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.31/Project-Horizon-3.2.0.31-arm64.apk)。已安装用户可从「更多 → 更新」选择「稳定版」检查更新。
 
-**[3.2.0.33 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.33-preview)** 包含 3.2.0.32 的沉浸式首页和手柄校准。[下载预览版 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.33-preview/Project-Horizon-3.2.0.33-arm64.apk)，或在「更多 → 更新」选择「预览版」检查更新。安装后无法直接覆盖降级到旧版。
+**[3.2.0.34 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.34-preview)** 新增启动器快捷菜单、5 英寸掌机布局、外接屏设置和运行环境修复入口。[下载预览版 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.34-preview/Project-Horizon-3.2.0.34-arm64.apk)，或在「更多 → 更新」选择「预览版」检查更新。安装后无法直接覆盖降级到旧版。
 
 3.2.0.31 正式版与 [3.2.0.31 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.31-preview) 使用同一份签名 APK，已安装该预览版的用户无需重装。升级前请先恢复需要保留的 Steam 快照，在游戏内存档并结束会话。
 
 | 版本与下载 | 本版主要变化 |
 | --- | --- |
+| [3.2.0.34 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.34-preview) | 按 Start 打开快捷菜单，新增 5 英寸掌机预设、外接屏缩放和安全边距，改进运行环境管理、下载续传和故障修复。 |
 | [3.2.0.33 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.33-preview) | 新增沉浸式首页和手柄校准，优化 Steam 中文封面、首页流畅度和检测状态。 |
 | [3.2.0.31 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.31) | 手机默认横屏、6 / 7 英寸掌机布局、手柄导航和 16 KB 音频库对齐修复。 |
 | [3.2.0.29 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.29-preview) | Steam 会话快照、骁龙 NPU 辅助插帧、ZeroFG 和默认只读的功耗面板。 |
@@ -37,6 +38,13 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 **使用快照前请先在游戏中存档。** 保存会结束 Steam 会话，至少预留 3 GiB。快照仅限同一构建。NPU 需要兼容的骁龙 DSP 和已安装的 Lossless Scaling，调频需要设备支持和用户授权。上述功能仍需真机验证。详见[更新指南](docs/horizon-updates.md)。
 
 ## 更新记录
+
+### 3.2.0.34 预览版
+
+- **快捷菜单**　在启动器按 Start、F10 或长按导航标签。可恢复会话、打开手柄校准、调节全屏和壁纸声音。沉浸式首页选中封面后，X 启动、A 查看详情、Y 切换收藏。修复返回时焦点丢失，改进扳机行程显示和会话菜单的摇杆校准。
+- **掌机与外接屏**　新增 5 英寸预设，支持手选 5、6、7 英寸布局。独立外接屏可单独调节缩放和安全边距。详见[快捷菜单与掌机设置](docs/horizon-game-library.md#快捷菜单)。
+- **运行环境与修复**　从快捷菜单或更新页检查 PC 运行环境，分别启停 nx2Arm 和花生，重新授权原游戏目录。下载中断后可在满足续传条件时重试，完整缓存通过校验即可复用。详见[运行环境与修复](docs/horizon-updates.md#运行环境与修复)。
+- **验证范围**　453 项自动化测试通过。手机、掌机及电视布局用模拟窗口验证，仍需在奥丁掌机和外接电视上实测。
 
 ### 3.2.0.33 预览版
 

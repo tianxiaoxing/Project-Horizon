@@ -1,0 +1,17 @@
+<resources>
+    <string name="hz_runtime_center">Runtimes &amp; repair</string>
+    <string name="hz_runtime_repair">Manage &amp; repair</string>
+    <string name="hz_runtime_repair_hint">Choose Repair runtime on the next screen to keep Steam, games and settings. Desktop components reinstall on next use.</string>
+    <string name="hz_runtime_update">Update Linux runtime</string>
+    <string name="hz_runtime_pending">Removal was interrupted. Review the Linux runtime in Setup before continuing.</string>
+    <string name="hz_runtime_incomplete">Linux %1$s is not ready. Check the runtime files.</string>
+    <string name="hz_runtime_pc_components">If a game fails to start or renders incorrectly, check DXVK or switch versions in Components.</string>
+    <string name="hz_runtime_download_status">Source · %1$s   Free space · %2$s</string>
+    <string name="hz_runtime_download_hint">If a download fails, switch source and retry the catalog or installation. This also affects other component downloads.</string>
+    <string name="hz_runtime_use_auto">Use automatic selection</string>
+    <string name="hz_runtime_use_direct">Use direct connection</string>
+    <string name="hz_runtime_peanuts_blocked">The installed app failed the signature or launcher check. Check the official Peanuts Native release, then rescan.</string>
+    <string name="hz_runtime_nx_count">nx2Arm · %1$d ready, %2$d need a build</string>
+    <string name="hz_runtime_peanuts_count">Peanuts Native · %1$d games found in folder</string>
+    <string name="hz_runtime_rescan">Rescan games and runtimes</string>
+</resources>

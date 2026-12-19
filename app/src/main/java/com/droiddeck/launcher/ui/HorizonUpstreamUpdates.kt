@@ -32,13 +32,16 @@ internal fun PeanutsUpdates(idle: Boolean, showCheck: Boolean = true) {
     val result = HorizonComponents.results[HorizonComponents.PEANUTS]
     val release = result?.release
     val apk = release?.apk
-    val installed = library.discovery?.peanutsInstalled == true
-    val version = if (installed) PeanutsRuntime.packageInfo(activity)?.versionName else null
+    val info = PeanutsRuntime.packageInfo(activity)
+    val installed = info != null
     val code = if (installed) PeanutsInstaller.installedVersion(activity) else 0
     val progress = PeanutsInstaller.progress
     HorizonWorkspaceSection(stringResource(R.string.horizon_peanuts_name)) {
-        Text(version?.let { stringResource(R.string.horizon_component_installed, it) }
+        Text(info?.let { stringResource(R.string.horizon_component_installed, it.versionName ?: code.toString()) }
             ?: stringResource(R.string.horizon_peanuts_absent))
+        if (installed && library.discovery?.peanutsLaunchable == false) {
+            Text(stringResource(R.string.hz_runtime_peanuts_blocked), color = MaterialTheme.colorScheme.error)
+        }
         Text(stringResource(R.string.horizon_component_requires_android), style = MaterialTheme.typography.bodySmall)
         ComponentRelease(result)
         if (release != null && apk == null) Text(stringResource(R.string.horizon_component_unverified))
@@ -82,6 +85,31 @@ private fun ComponentRelease(result: HorizonComponents.Result?) {
 }
 
 @Composable
+internal fun NxProfileActions(idle: Boolean) {
+    val context = LocalContext.current
+    Actions {
+        if (BuildConfig.DEBUG) SecondaryButton(stringResource(R.string.horizon_component_profile_import), enabled = idle) {
+            try {
+                context.startActivity(Intent().setClassName(context.packageName, "org.projecthorizon.sx.SxBuildActivity")
+                    .putExtra("openProfiles", true))
+            } catch (_: ActivityNotFoundException) {
+                android.widget.Toast.makeText(context, R.string.horizon_upstream_profiles_unavailable, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+        SecondaryButton(stringResource(R.string.horizon_component_source)) { openUrl(context, "https://github.com/${HorizonComponents.NX}/releases") }
+    }
+}
+
+@Composable
+internal fun PcComponentActions(enabled: Boolean = true, open: () -> Unit) {
+    val context = LocalContext.current
+    Actions {
+        SecondaryButton(stringResource(R.string.horizon_upstream_components), enabled = enabled, onClick = open)
+        SecondaryButton(stringResource(R.string.horizon_component_source)) { openUrl(context, "https://github.com/${HorizonComponents.PC}/releases") }
+    }
+}
+
+@Composable
 internal fun HorizonUpstreamUpdates(s: FrontEndState, a: FrontEndActions) {
     val context = LocalContext.current
     val activity = context.findActivity() as? FrontEndActivity ?: return
@@ -103,27 +131,14 @@ internal fun HorizonUpstreamUpdates(s: FrontEndState, a: FrontEndActions) {
         if (BuildConfig.DEBUG) Text(stringResource(R.string.horizon_component_installed, HorizonComponents.NX_BASE + " · Base + Edge"))
         ComponentRelease(catalog[HorizonComponents.NX])
         Text(stringResource(R.string.horizon_component_nx_types), style = MaterialTheme.typography.bodySmall)
-        Actions {
-            if (BuildConfig.DEBUG) SecondaryButton(stringResource(R.string.horizon_component_profile_import), enabled = idle) {
-                try {
-                    context.startActivity(Intent().setClassName(context.packageName, "org.projecthorizon.sx.SxBuildActivity")
-                        .putExtra("openProfiles", true))
-                } catch (_: ActivityNotFoundException) {
-                    android.widget.Toast.makeText(context, R.string.horizon_upstream_profiles_unavailable, android.widget.Toast.LENGTH_LONG).show()
-                }
-            }
-            SecondaryButton(stringResource(R.string.horizon_component_source)) { openUrl(context, "https://github.com/${HorizonComponents.NX}/releases") }
-        }
+        NxProfileActions(idle)
     }
     HorizonWorkspaceSection(stringResource(R.string.horizon_component_pc)) {
         s.installed?.let { Text(stringResource(R.string.horizon_component_installed, it)) }
         s.available?.let { Text(stringResource(R.string.horizon_component_available, it)) }
         ComponentRelease(catalog[HorizonComponents.PC])
         Text(stringResource(R.string.horizon_upstream_components_hint), style = MaterialTheme.typography.bodyMedium)
-        Actions {
-            SecondaryButton(stringResource(R.string.horizon_upstream_components)) { a.onComponentsTab("dxvk") }
-            SecondaryButton(stringResource(R.string.horizon_component_source)) { openUrl(context, "https://github.com/${HorizonComponents.PC}/releases") }
-        }
+        PcComponentActions { a.onComponentsTab("dxvk") }
     }
     val agentReady = AgentHost.installed && (AgentSetup.ready || AgentSetup.completed(context))
     fun agent(task: String?) {

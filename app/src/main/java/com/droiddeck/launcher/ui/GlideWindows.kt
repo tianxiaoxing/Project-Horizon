@@ -76,7 +76,11 @@ internal fun WindowDialog(
     content: @Composable () -> Unit,
 ) {
     if (!LocalPresentationWindow.current) {
-        Dialog(onDismissRequest, properties, content)
+        val insets = LocalExternalInsets.current
+        Dialog(onDismissRequest, properties) {
+            if (insets == null || properties.usePlatformDefaultWidth) content()
+            else Box(Modifier.padding(insets)) { content() }
+        }
         return
     }
     Popup(

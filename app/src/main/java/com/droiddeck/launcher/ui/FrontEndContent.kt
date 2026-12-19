@@ -153,6 +153,7 @@ internal fun Pane(
             PageSwipe.direction = 0
         }
         val roomForHints = maxHeight >= 318.dp && maxWidth >= 490.dp
+        val roomForMenuHint = maxWidth >= 570.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
         Column(Modifier.fillMaxSize()) {
         if (s.pageKey == null && !s.shortcutPicker && topLevelPage(selected) in setOf(HORIZON_ANDROID_GAMES, "switch", "pc")) {
             val narrow = LocalNarrowPane.current
@@ -216,7 +217,7 @@ internal fun Pane(
         if (LocalHandheld.current && s.pageKey == null && roomForHints &&
             selected in setOf(HORIZON_HOME, HORIZON_LIBRARY, "switch", "switch-tools", "pc", "desktop",
                 "stores", "recomps", HORIZON_ANDROID_GAMES, HORIZON_ANDROID_APPS, "setup")) {
-            HandheldHints()
+            HandheldHints(showMenu = roomForMenuHint)
         }
         }
       }

@@ -1,0 +1,8 @@
+<resources>
+    <string name="horizon_handheld_five">5 英寸掌机</string>
+    <string name="horizon_external_scale">外接屏缩放</string>
+    <string name="horizon_external_hint">仅在启动器窗口移到外接屏后生效。镜像投屏沿用本机布局。</string>
+    <string name="horizon_external_active">正在使用外接屏布局。这里的调整不会改变本机屏幕和游戏画面。</string>
+    <string name="horizon_external_margin">外接屏安全边距</string>
+    <string name="horizon_external_margin_hint">如果电视裁掉了侧栏或底部按键，可以先试试每边留出 %1$d%%。</string>
+</resources>

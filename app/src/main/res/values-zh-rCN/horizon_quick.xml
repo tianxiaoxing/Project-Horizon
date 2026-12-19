@@ -1,0 +1,9 @@
+<resources>
+    <string name="setup_tab_performance">性能</string>
+    <string name="setup_controller_haptics">手柄振动反馈</string>
+    <string name="setup_controller_haptics_hint">在启动器里用方向键、A 或肩键移动和选择时轻微振动，触屏操作不振动。</string>
+    <string name="hz_quick_menu">快捷菜单</string>
+    <string name="hz_quick_display">掌机与外接屏</string>
+    <string name="hz_quick_update">有新版本</string>
+    <string name="hz_quick_touch">长按导航栏里的任意标签，也能打开快捷菜单。</string>
+</resources>

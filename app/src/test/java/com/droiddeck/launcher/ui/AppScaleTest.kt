@@ -2,6 +2,7 @@ package com.droiddeck.launcher.ui
 
 import android.content.Context
 import android.content.res.Configuration
+import android.view.Display
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -97,5 +98,51 @@ class AppScaleTest {
         assertEquals(HORIZON_LIBRARY, AppUiPrefs.homePage(context))
         prefs.edit().putString("home-page", "gone").commit()
         assertEquals(HORIZON_HOME, AppUiPrefs.homePage(context))
+    }
+
+    @Test fun externalSettingsNeverReplaceHandheldOrSystemSettings() {
+        AppUiPrefs.setHandheldMode(context, AppUiPrefs.HANDHELD_SIX)
+        AppUiPrefs.setScale(context, 115)
+        val before = Configuration(context.resources.configuration)
+        assertEquals(AppUiPrefs.ExternalUi(), AppUiPrefs.externalUi(context))
+        val external = AppUiPrefs.ExternalUi(150, 3)
+        AppUiPrefs.setExternalUi(context, external)
+        assertEquals(external, AppUiPrefs.externalUi(context))
+        AppUiPrefs.setExternalUi(context, AppUiPrefs.ExternalUi())
+        assertEquals(AppUiPrefs.SCALE_AUTO, AppUiPrefs.externalUi(context).scale)
+        assertEquals(115, AppUiPrefs.launcherScaleChoice(context))
+        assertEquals(AppUiPrefs.HANDHELD_SIX, AppUiPrefs.handheldMode(context))
+        assertEquals(before, context.resources.configuration)
+    }
+
+    @Test fun onlyPresentationWindowsOutsideDualScreenUseExternalUi() {
+        val flag = Display.FLAG_PRESENTATION
+        assertTrue(useExternalUi(2, flag, builtIn = false, reserved = false))
+        assertFalse(useExternalUi(Display.DEFAULT_DISPLAY, flag, false, false))
+        assertFalse(useExternalUi(2, 0, false, false))
+        assertFalse(useExternalUi(2, flag, true, false))
+        assertFalse(useExternalUi(2, flag, false, true))
+    }
+
+    @Test fun externalMarginShrinksContentWithoutChangingDensityOrFontScale() {
+        assertEquals(100, externalAutoScale(960, 540))
+        assertEquals(115, externalAutoScale(1280, 720))
+        assertEquals(150, externalAutoScale(1920, 1080))
+        val base = Configuration().apply {
+            screenWidthDp = 1920
+            screenHeightDp = 1080
+            smallestScreenWidthDp = 1080
+            densityDpi = 160
+            fontScale = 1.2f
+        }
+        val scaled = scaledAppConfiguration(base, 150)
+        assertSame(scaled, insetConfiguration(scaled, 0))
+        val safe = insetConfiguration(scaled, 5)
+        assertEquals(1152, safe.screenWidthDp)
+        assertEquals(648, safe.screenHeightDp)
+        assertEquals(648, safe.smallestScreenWidthDp)
+        assertEquals(240, safe.densityDpi)
+        assertEquals(1.2f, safe.fontScale, 0f)
+        assertEquals(1280, scaled.screenWidthDp)
     }
 }

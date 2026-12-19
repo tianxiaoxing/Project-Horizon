@@ -1,0 +1,8 @@
+<resources>
+    <string name="horizon_handheld_five">5-inch handheld</string>
+    <string name="horizon_external_scale">External display scale</string>
+    <string name="horizon_external_hint">Applies when the launcher window is on an external display. Mirroring keeps the built-in layout.</string>
+    <string name="horizon_external_active">External display layout active. Adjustments here leave the built-in screen and game output unchanged.</string>
+    <string name="horizon_external_margin">External display safe margin</string>
+    <string name="horizon_external_margin_hint">If a TV cuts off the sidebar or button hints, try a %1$d%% margin on each edge.</string>
+</resources>

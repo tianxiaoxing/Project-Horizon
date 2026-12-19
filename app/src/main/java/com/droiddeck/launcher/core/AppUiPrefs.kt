@@ -69,17 +69,18 @@ object AppUiPrefs {
     const val HANDHELD_SIX = 1
     const val HANDHELD_OFF = 2
     const val HANDHELD_SEVEN = 3
+    const val HANDHELD_FIVE = 4
 
     fun handheldMode(context: Context): Int =
         context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).getInt("handheld-mode", HANDHELD_AUTO)
 
     fun setHandheldMode(context: Context, mode: Int) {
-        require(mode in HANDHELD_AUTO..HANDHELD_SEVEN)
+        require(mode in HANDHELD_AUTO..HANDHELD_FIVE)
         context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).edit().putInt("handheld-mode", mode).apply()
     }
 
     fun handheldEnabled(mode: Int): Boolean = when (mode) {
-        HANDHELD_SIX, HANDHELD_SEVEN -> true
+        HANDHELD_FIVE, HANDHELD_SIX, HANDHELD_SEVEN -> true
         HANDHELD_OFF -> false
         else -> isOdin(Build.MANUFACTURER, Build.BRAND, Build.MODEL, Build.DEVICE, Build.PRODUCT)
     }
@@ -103,14 +104,41 @@ object AppUiPrefs {
     // Use Android's actual window size in dp. Never shrink a dense display or override a saved percentage.
     internal fun handheldScale(mode: Int, widthDp: Int, heightDp: Int): Int {
         if (!handheldEnabled(mode) || widthDp <= heightDp) return DEFAULT_SCALE
-        val large = mode == HANDHELD_SEVEN || (mode == HANDHELD_AUTO &&
-            listOf(Build.MODEL, Build.PRODUCT, Build.DEVICE).any { it.contains("portal", ignoreCase = true) })
-        val targetHeight = if (large) 490 else 420
+        val size = if (mode == HANDHELD_AUTO) odinSize(Build.MODEL, Build.PRODUCT, Build.DEVICE) else mode
+        val targetHeight = when (size) {
+            HANDHELD_FIVE -> 370
+            HANDHELD_SEVEN -> 490
+            else -> 420
+        }
         val desired = 100f * minOf(heightDp.toFloat(), widthDp * 9f / 16f) / targetHeight
         return scales.filter { it >= DEFAULT_SCALE }.minBy { kotlin.math.abs(it - desired) }
     }
 
+    internal fun odinSize(vararg names: String): Int = when {
+        names.any { it.contains("portal", ignoreCase = true) } -> HANDHELD_SEVEN
+        names.any { it.contains("mini", ignoreCase = true) } -> HANDHELD_FIVE
+        else -> HANDHELD_SIX
+    }
+
     const val SCALE_AUTO = 0
+
+    internal val externalMargins = listOf(0, 2, 3, 5)
+    internal data class ExternalUi(val scale: Int = SCALE_AUTO, val margin: Int = 0)
+
+    internal fun externalUi(context: Context): ExternalUi {
+        val prefs = context.getSharedPreferences("app-ui", Context.MODE_PRIVATE)
+        return ExternalUi(
+            prefs.getInt("external-scale", SCALE_AUTO).takeIf { it in scales } ?: SCALE_AUTO,
+            prefs.getInt("external-margin", 0).takeIf { it in externalMargins } ?: 0,
+        )
+    }
+
+    internal fun setExternalUi(context: Context, options: ExternalUi) {
+        require(options.scale == SCALE_AUTO || options.scale in scales)
+        require(options.margin in externalMargins)
+        context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).edit()
+            .putInt("external-scale", options.scale).putInt("external-margin", options.margin).apply()
+    }
 
     fun launcherScaleChoice(context: Context): Int =
         if (context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).contains("scale")) scale(context) else SCALE_AUTO

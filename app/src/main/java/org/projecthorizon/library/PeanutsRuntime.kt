@@ -31,10 +31,11 @@ internal object PeanutsRuntime {
 
     fun changeFolder(context: Context, next: Uri?) {
         val previous = folder(context)
-        if (next == previous) return
         val resolver = context.contentResolver
         val read = Intent.FLAG_GRANT_READ_URI_PERMISSION
         if (next != null) resolver.takePersistableUriPermission(next, read)
+        // Android may have revoked access since the user last picked this directory.
+        if (next == previous) return
         preferences(context).edit().putString(FOLDER, next?.toString()).apply()
         if (previous != null && resolver.persistedUriPermissions.any { it.uri == previous && it.isReadPermission }) {
             resolver.releasePersistableUriPermission(previous, read)

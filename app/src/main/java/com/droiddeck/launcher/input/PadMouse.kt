@@ -93,17 +93,11 @@ class PadMouse(private val listener: Listener, private val clock: () -> Long = S
         val rxRyStick = PadBridge.rightStickUsesRxRy(event, device, rightStickLayouts)
         val rightXAxis = if (rxRyStick) MotionEvent.AXIS_RX else MotionEvent.AXIS_Z
         val rightYAxis = if (rxRyStick) MotionEvent.AXIS_RY else MotionEvent.AXIS_RZ
-        val offsets = device?.let { SwitchStickCenter.offsets(event, it, rightXAxis, rightYAxis) } ?: 0
-        val leftX = event.getAxisValue(MotionEvent.AXIS_X)
-        val leftY = event.getAxisValue(MotionEvent.AXIS_Y)
-        val rightX = event.getAxisValue(rightXAxis)
-        val rightY = event.getAxisValue(rightYAxis)
-        val leftOffset = (offsets and SwitchStickCenter.LEFT) != 0
-        val rightOffset = (offsets and SwitchStickCenter.RIGHT) != 0
-        sticks.leftX = if (leftOffset) SwitchStickCenter.horizontal(leftX) else leftX
-        sticks.leftY = if (leftOffset) SwitchStickCenter.vertical(leftY) else leftY
-        sticks.rightX = scrollAxis(if (rightOffset) SwitchStickCenter.horizontal(rightX) else rightX)
-        sticks.rightY = scrollAxis(if (rightOffset) SwitchStickCenter.vertical(rightY) else rightY)
+        val calibrated = PadTuning.sessionSticks(event, device, rightXAxis, rightYAxis)
+        sticks.leftX = calibrated.lx
+        sticks.leftY = calibrated.ly
+        sticks.rightX = scrollAxis(calibrated.rx)
+        sticks.rightY = scrollAxis(calibrated.ry)
         val signedLeft = PadBridge.signedZTriggers(event, device, wired, rxRyStick, true)
         val signedRight = PadBridge.signedZTriggers(event, device, wired, rxRyStick, false)
         val analogTriggers = hasTriggerAxes(event)

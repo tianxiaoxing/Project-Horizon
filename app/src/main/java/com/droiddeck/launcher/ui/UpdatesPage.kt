@@ -9,6 +9,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -60,6 +64,8 @@ internal fun UpdatesPage(s: FrontEndState, a: FrontEndActions, modifier: Modifie
     val release = u.catalog?.let { AppUpdates.release(it, u.follow) }
     val offer = u.catalog?.let { AppUpdates.offer(it, u.follow) }
     val installed = stringResource(R.string.horizon_update_installed, BuildConfig.VERSION_NAME)
+    var center by rememberSaveable { mutableStateOf(false) }
+    if (center) RuntimeCenterDialog(s, a) { center = false }
 
     HorizonWorkspace(stringResource(R.string.upd_title), modifier) {
         HorizonWorkspaceSection(stringResource(R.string.horizon_update_channel)) {
@@ -97,6 +103,9 @@ internal fun UpdatesPage(s: FrontEndState, a: FrontEndActions, modifier: Modifie
                     stringResource(R.string.store_check_updates), enabled = idle,
                     modifier = Modifier.testTag("horizon-update-check"), onClick = actions.onCheck,
                 )
+                SecondaryButton(stringResource(R.string.hz_runtime_center), modifier = Modifier.testTag("runtime-center-open")) {
+                    center = true
+                }
                 if (offer == Offer.UPDATE && release?.apk != null) {
                     PrimaryButton(stringResource(R.string.horizon_update_install), enabled = canInstall && AppUpdates.installable(release)) {
                         actions.onInstall(release)

@@ -86,7 +86,7 @@ import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.frontend.GameFiles
 import com.droiddeck.launcher.frontend.GameFileSync
 import com.droiddeck.launcher.frontend.GameLaunchIntent
-import com.droiddeck.launcher.ui.DroidDeckTheme
+import com.droiddeck.launcher.ui.LauncherDisplayTheme
 import com.droiddeck.launcher.ui.RomsDialog
 import com.droiddeck.launcher.files.InAppFilePicker
 import com.droiddeck.launcher.session.SessionArtifacts
@@ -1495,7 +1495,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 handheldMode, windowSize.screenWidthDp, windowSize.screenHeightDp,
             )
             val appScale = if (scaleChoice == com.droiddeck.launcher.core.AppUiPrefs.SCALE_AUTO) suggestedScale else scaleChoice
-            DroidDeckTheme(theme, appScale = appScale) {
+            LauncherDisplayTheme(theme, appScale, ownScreen?.id, dual || shortcutPicker) {
             com.droiddeck.launcher.ui.FocusGlideHost(androidx.compose.ui.Modifier.fillMaxSize().exposeTestTags()) {
                 if (decky.deckyPendingZip != null) com.droiddeck.launcher.ui.DeckyZipWarningDialog(
                     onConfirm = { decky.confirmPluginZip() }, onCancel = { decky.cancelPluginZip() },
@@ -2271,6 +2271,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val slop = ViewConfiguration.get(this).scaledTouchSlop
         if (touchDragged || kotlin.math.hypot(event.rawX - touchDownX, event.rawY - touchDownY) > slop) return
         com.droiddeck.launcher.ui.releaseTextField(field, IntArray(2).also(field::getLocationOnScreen), event.rawX, event.rawY)
+    }
+
+    internal var openQuickMenu: (() -> Unit)? = null
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        // In touch mode Compose may have no focused target. Give page shortcuts first refusal.
+        if (currentFocus !is android.widget.EditText && com.droiddeck.launcher.ui.handleQuickKey(event, openQuickMenu)) return true
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

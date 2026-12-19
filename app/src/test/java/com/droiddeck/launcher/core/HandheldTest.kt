@@ -26,6 +26,8 @@ class HandheldTest {
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).edit().clear().commit()
         assertEquals(100, AppUiPrefs.handheldScale(AppUiPrefs.HANDHELD_SIX, 792, 360))
+        assertEquals(100, AppUiPrefs.handheldScale(AppUiPrefs.HANDHELD_FIVE, 800, 360))
+        assertEquals(150, AppUiPrefs.handheldScale(AppUiPrefs.HANDHELD_FIVE, 960, 540))
         assertEquals(100, AppUiPrefs.handheldScale(AppUiPrefs.HANDHELD_OFF, 960, 540))
         assertEquals(100, AppUiPrefs.handheldScale(AppUiPrefs.HANDHELD_SIX, 540, 960))
         assertEquals(125, AppUiPrefs.handheldScale(AppUiPrefs.HANDHELD_SIX, 960, 540))
@@ -35,6 +37,17 @@ class HandheldTest {
         assertEquals(100, AppUiPrefs.launcherScaleChoice(context))
         AppUiPrefs.setScale(context, AppUiPrefs.SCALE_AUTO)
         assertEquals(AppUiPrefs.SCALE_AUTO, AppUiPrefs.launcherScaleChoice(context))
+    }
+
+    @Test fun miniAndPortalUseTheirOwnSizesWithoutRenumberingSavedModes() {
+        val context = RuntimeEnvironment.getApplication()
+        assertEquals(AppUiPrefs.HANDHELD_FIVE, AppUiPrefs.odinSize("AYN Odin2 Mini Pro"))
+        assertEquals(AppUiPrefs.HANDHELD_SEVEN, AppUiPrefs.odinSize("AYN", "odin2_portal"))
+        assertEquals(AppUiPrefs.HANDHELD_SIX, AppUiPrefs.odinSize("Odin 2 Pro"))
+        AppUiPrefs.setHandheldMode(context, AppUiPrefs.HANDHELD_FIVE)
+        assertTrue(AppUiPrefs.handheldEnabled(AppUiPrefs.handheldMode(context)))
+        assertFalse(AppUiPrefs.handheldEnabled(2))
+        assertEquals(AppUiPrefs.HANDHELD_SEVEN, 3)
     }
 
     @Test fun manualModePersistsAndDoesNotOverwriteKeyboardPreference() {

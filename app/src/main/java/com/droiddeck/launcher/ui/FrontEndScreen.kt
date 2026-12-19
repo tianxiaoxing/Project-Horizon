@@ -486,7 +486,7 @@ fun FrontEndScreen(s: FrontEndState, a: FrontEndActions, page: (@Composable () -
     }) {
         if (wallpaperVisible) LauncherWallpaperLayer(wallpaper)
         CompositionLocalProvider(
-            LocalHandheld provides (!s.dualScreen && !s.shortcutPicker && maxWidth > maxHeight &&
+            LocalHandheld provides (!LocalExternalLauncher.current && !s.dualScreen && !s.shortcutPicker && maxWidth > maxHeight &&
                 remember(s.handheldMode) { com.droiddeck.launcher.core.AppUiPrefs.handheldEnabled(s.handheldMode) }),
             androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground,
             LocalFrontFocus provides frontFocus,
@@ -826,10 +826,21 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             MainTabSteps.handler = handler
             onDispose { if (MainTabSteps.handler === handler) MainTabSteps.handler = null }
         }
-        CompositionLocalProvider(LocalShowSection provides { key -> selected = key }) {
+        var quick by remember { mutableStateOf<QuickPage?>(null) }
+        val openMenu = remember { { quick = QuickPage.MENU } }
+        val quickAction = openMenu.takeUnless { processSettingsPageVisible || s.shortcutPicker }
+        CompositionLocalProvider(LocalShowSection provides { key -> selected = key }, LocalQuickMenu provides quickAction) {
         val swipeContext = androidx.compose.ui.platform.LocalContext.current
         remember { com.droiddeck.launcher.core.AppUiPrefs.pageSwipe(swipeContext).also { PageSwipe.on = it } }
-        val agentKeyboardOpen = openTab == "agent" && WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+        val keyboardOpen = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+        val agentKeyboardOpen = openTab == "agent" && keyboardOpen
+        // Modal windows handle their own keys. Keep the launcher's shortcut attached across dismissals.
+        val menuKey = quickAction.takeUnless { keyboardOpen }
+        val host = swipeContext.findActivity() as? com.droiddeck.launcher.FrontEndActivity
+        DisposableEffect(host, menuKey) {
+            host?.openQuickMenu = menuKey
+            onDispose { host?.openQuickMenu = null }
+        }
         val idle = (swipeContext.findActivity() as? com.droiddeck.launcher.FrontEndActivity)?.homeIdle
         val visible by androidx.compose.animation.core.animateFloatAsState(
             if (selected == HORIZON_HOME && s.pageKey == null && idle?.hidden == true) 0f else 1f,
@@ -837,6 +848,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         LauncherLayout(
             bottomNavigation && !s.dualScreen, pal.line,
             Modifier.fillMaxSize().then(if (visible == 1f) Modifier else Modifier.graphicsLayer { alpha = visible })
+                .onKeyEvent { handleQuickKey(it.nativeKeyEvent, menuKey) }
                 .onGloballyPositioned { screenAt = it.positionInRoot() }
                 .then(if (openTab == "agent") Modifier.imePadding() else Modifier),
             navigation = {
@@ -866,6 +878,14 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
                 )
         }
 
+        CompositionLocalProvider(LocalFrontFocus provides null) {
+            when (quick) {
+                QuickPage.MENU -> LauncherQuickMenu(s, a, { quick = it }, onRailSelect)
+                QuickPage.PAD -> ControllerLab { quick = null }
+                QuickPage.RUNTIME -> RuntimeCenterDialog(s, a) { quick = null }
+                null -> Unit
+            }
+        }
         }
         FlightsLayer(screenAt)
         GamesDialogs(a, s.steamGames)

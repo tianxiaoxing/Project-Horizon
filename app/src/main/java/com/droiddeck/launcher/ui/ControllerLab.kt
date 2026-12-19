@@ -105,6 +105,7 @@ private fun PadPanel(device: InputDevice, pads: List<InputDevice>, select: (Int)
     var adjusting by remember { mutableStateOf(false) }
     var centering by remember { mutableStateOf(false) }
     var reading by remember { mutableStateOf<PadReading?>(null) }
+    var triggers by remember { mutableStateOf(PadTriggers()) }
     var held by remember { mutableStateOf(emptySet<Int>()) }
     var last by remember { mutableStateOf("") }
     var message by remember { mutableIntStateOf(0) }
@@ -114,6 +115,8 @@ private fun PadPanel(device: InputDevice, pads: List<InputDevice>, select: (Int)
         testing = false
         centering = false
         held = emptySet()
+        reader.resetTriggers()
+        triggers = PadTriggers()
     }
     fun back() {
         when {
@@ -150,6 +153,7 @@ private fun PadPanel(device: InputDevice, pads: List<InputDevice>, select: (Int)
                 if (event.deviceId == device.id && !split && event.actionMasked == MotionEvent.ACTION_MOVE) {
                     val sample = reader.read(event, device)
                     reading = sample
+                    triggers = sample.triggers
                     if (centering) {
                         if (origin == null) origin = sample.normalized
                         if (!sample.normalized.near(origin!!, .035f)) unstable = true
@@ -161,6 +165,7 @@ private fun PadPanel(device: InputDevice, pads: List<InputDevice>, select: (Int)
                 if (!capture || !PadBridge.isControllerKeyEvent(event)) return previous.dispatchKeyEvent(event)
                 if (event.deviceId != device.id) return true
                 val code = event.keyCode
+                triggers = reader.key(event, device, triggers)
                 if (event.action == KeyEvent.ACTION_DOWN) {
                     held = held + code
                     last = faceKeys[code] ?: KeyEvent.keyCodeToString(code).removePrefix("KEYCODE_BUTTON_").removePrefix("KEYCODE_")
@@ -222,8 +227,8 @@ private fun PadPanel(device: InputDevice, pads: List<InputDevice>, select: (Int)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), content = instruments)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TriggerMeter("L2", if (KeyEvent.KEYCODE_BUTTON_L2 in held) 1f else reading?.lt ?: 0f)
-                    TriggerMeter("R2", if (KeyEvent.KEYCODE_BUTTON_R2 in held) 1f else reading?.rt ?: 0f)
+                    TriggerMeter("L2", triggers.left)
+                    TriggerMeter("R2", triggers.right)
                 }
                 val x = reading?.hatX ?: 0f
                 val y = reading?.hatY ?: 0f
