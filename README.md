@@ -21,12 +21,13 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 
 **[3.2.0.34 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.34)** 支持 Android 8.0 及以上 ARM64 设备。首次安装请[下载 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.34/Project-Horizon-3.2.0.34-arm64.apk)。已安装用户可从「更多 → 更新」选择「稳定版」检查更新。
 
-**[3.2.0.37 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.37-preview)** 已有同一份游戏时，可以把 .hznx 备份恢复为独立副本，保留原游戏和存档。[下载预览版 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.37-preview/Project-Horizon-3.2.0.37-arm64.apk)，或在「更多 → 更新」选择「预览版」。安装后无法直接覆盖降级。
+**[3.2.0.38 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.38-preview)** 内置 nx2Arm 支持精简直读游戏占用、并行迁移和按需删除已编译游戏。[下载预览版 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.38-preview/Project-Horizon-3.2.0.38-arm64.apk)，或在「更多 → 更新」选择「预览版」。安装后无法直接覆盖降级。
 
 3.2.0.34 正式版与 [3.2.0.34 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.34-preview) 使用同一份签名 APK，已安装该预览版的用户无需重装。升级前请先恢复需要保留的 Steam 快照，在游戏内存档并结束会话。
 
 | 版本与下载 | 本版主要变化 |
 | --- | --- |
+| [3.2.0.38 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.38-preview) | nx2Arm 分组并行迁移、按需加载大型运行文件，删除游戏时可分别保留存档和配置。 |
 | [3.2.0.37 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.37-preview) | 修复 nx2Arm 备份无法重新导入的问题，支持恢复为独立副本、分组粘贴恢复码和临时改用应用内存储。 |
 | [3.2.0.36 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.36-preview) | nx2Arm 固定目录直读、旧游戏迁移、重装后接入原目录，含 HNR 实验入口和组件更新。 |
 | [3.2.0.34 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.34) | 按 Start 打开快捷菜单，新增 5 英寸掌机预设、外接屏缩放和安全边距，改进运行环境管理、下载续传和故障修复。 |
@@ -40,6 +41,12 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 **使用快照前请先在游戏中存档。** 保存会结束 Steam 会话，至少预留 3 GiB。快照仅限同一构建。NPU 需要兼容的骁龙 DSP 和已安装的 Lossless Scaling，调频需要设备支持和用户授权。上述功能仍需真机验证。详见[更新指南](docs/horizon-updates.md)。
 
 ## 更新记录
+
+### 3.2.0.38 预览版
+
+- **精简占用**　新迁移或重新接入的直读游戏按需加载大型模块，已有直读游戏点「精简占用」即可。保持原索引和恢复码不变。正常退出或导出后回收相同的临时文件。
+- **迁移与校验**　分组并行写入和回读，核验完成后才切换位置。迁移过程中仍需额外空间。
+- **删除游戏**　打开内置 nx2Arm 游戏库，在卡片删除已编译游戏。默认保留存档和配置，同编号副本共享的存档受保护。直读目录默认保留，需单独勾选才能清理。[操作说明](docs/horizon-game-library.md#删除已编译游戏)
 
 ### 3.2.0.37 预览版
 

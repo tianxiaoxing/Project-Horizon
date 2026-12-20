@@ -322,7 +322,115 @@ class SxArchiveTest {
         val restored = SxLibrary.packs(app).single()
         assertEquals(folder, SxDirect.folder(restored))
         assertFalse(File(restored.pack, "RomFS").exists())
-        assertNotNull(SxLibrary.host(app, restored))
+        val restoredHost = requireNotNull(SxLibrary.host(app, restored))
+        // Windows refuses to unlink a read-only file in a writable directory. Android permits it.
+        if (File.separatorChar == '\\') assertTrue(restoredHost.setWritable(true))
+        File(folder, ".nomedia").writeText(folder.path)
+        SxRemoval.remove(app, restored, true, true, true) {}
+        assertFalse(folder.exists())
+    }
+
+    @Test fun keepUserFilesWhenCleaningMediaMarker() {
+        val dir = tmp.newFolder().canonicalFile
+        val marker = File(dir, ".nomedia").apply { writeText("custom") }
+        SxRemoval.finishFolder(dir)
+        assertEquals("custom", marker.readText())
+        val extra = File(dir, "notes.txt").apply { writeText("keep") }
+        marker.writeText(dir.path)
+        SxRemoval.finishFolder(dir)
+        assertEquals("keep", extra.readText())
+        assertTrue(marker.exists())
+    }
+
+    @Config(shadows = [Storage::class])
+    @Test fun compactUsesVerifiedIndexForLaunchAndExportAndOnlyDeletesListedFiles() {
+        org.robolectric.shadows.ShadowOs.setSysconfValue(android.system.OsConstants._SC_PAGESIZE, 16384L)
+        val app = RuntimeEnvironment.getApplication()
+        val storage = tmp.newFolder().canonicalFile
+        org.robolectric.shadows.ShadowEnvironment.setExternalStorageDirectory(storage.toPath())
+        val root = File(storage, "Games").apply { mkdir() }
+        SxTransfer.select(app, Docs.buildTreeDocumentUri("com.android.externalstorage.documents", "primary:Games"), true)
+        val source = tmp.newFile()
+        val hash = backup(source)
+        val jobs = File(SxGuest.scope(app), "jobs").apply { mkdir() }
+        val job = File(jobs, java.util.UUID.randomUUID().toString()).apply { mkdir() }
+        val (before, _) = SxArchive().read(source.inputStream(), job) { it == hash }
+        File(job, "completed").writeText(before.pack.path)
+        val data = ByteArray(513123) { it.toByte() }
+        val shaders = File(before.pack, "shaders.dmsv").apply { writeBytes(data) }
+        val mod = File(before.pack, "mods/main.patched.bin").apply { parentFile!!.mkdir(); writeBytes(data) }
+        repeat(100) { File(before.pack, "RomFS/small-$it").writeText("test-$it") }
+        val transfer = SxTransfer(app, { false }) {}
+        transfer.move(before)
+        val linked = SxLibrary.packs(app).single()
+        val folder = requireNotNull(SxDirect.folder(linked))
+        assertEquals(root, folder.parentFile)
+        assertFalse(shaders.exists())
+        assertFalse(mod.exists())
+        SxCompact.prepare(linked)
+        assertArrayEquals(data, shaders.readBytes())
+        assertArrayEquals(data, mod.readBytes())
+        val out = tmp.newFile()
+        val export = SxArchive().write(linked, SxLibrary.host(app, linked)!!, out.outputStream())
+        val (imported, _) = SxArchive().read(out.inputStream(), tmp.newFolder()) { it == export }
+        assertArrayEquals(data, File(imported.pack, "shaders.dmsv").readBytes())
+        assertEquals("test-99", File(imported.pack, "RomFS/small-99").readText())
+        mod.writeText("local edit")
+        assertEquals(data.size.toLong(), SxCompact.trim(linked))
+        assertEquals("local edit", mod.readText())
+        val index = File(folder, SxDirect.INDEX)
+        val good = index.readBytes()
+        val offset = JSONObject(File(job, "compact.json").readText()).getJSONObject("shaders.dmsv").getLong("at")
+        RandomAccessFile(index, "rw").use { it.seek(offset); it.write(19) }
+        assertThrows(IllegalStateException::class.java) { SxCompact.prepare(linked) }
+        assertFalse(shaders.exists())
+        assertThrows(IllegalStateException::class.java) { SxRemoval.remove(app, linked, true, true, true) {} }
+        assertTrue(File(folder, "RomFS/small-77").exists())
+        assertTrue(job.isDirectory)
+        index.writeBytes(good)
+        val extra = File(folder, "RomFS/keep-me.txt").apply { writeText("unrelated") }
+        SxRemoval.remove(app, linked, true, true, true) {}
+        assertEquals("unrelated", extra.readText())
+        assertFalse(index.exists())
+        assertFalse(job.exists())
+        assertFalse(File(folder, "RomFS/small-77").exists())
+        assertTrue(source.isFile)
+    }
+
+    @Test fun deletionProtectsSharedSaveAndRestoresOnlyTheRequestedSettings() {
+        val app = RuntimeEnvironment.getApplication()
+        val scope = SxGuest.scope(app)
+        val source = tmp.newFile()
+        val hash = backup(source)
+        val jobs = File(scope, "jobs").apply { mkdir() }
+        fun install(): com.nx.android.domain.Ported {
+            val job = File(jobs, java.util.UUID.randomUUID().toString()).apply { mkdir() }
+            val (port, _) = SxArchive().read(source.inputStream(), job) { it == hash }
+            SxRemoval.applySettings(scope, port)
+            File(job, "completed").writeText(port.pack.path)
+            return port
+        }
+        val a = install()
+        val b = install()
+        val save = File(scope, "save/$id/data").apply { parentFile!!.mkdirs(); writeText("live") }
+        val device = File(scope, "save/" + id + "_device/slot").apply { parentFile!!.mkdirs(); writeText("device") }
+        val history = File(scope, "save-backups/$id/old.zip").apply { parentFile!!.mkdirs(); writeText("backup") }
+        File(a.pack, "settings.txt").writeText("layout=left")
+        SxRemoval.remove(app, a, false, true, false) {}
+        assertEquals("live", save.readText())
+        assertTrue(b.pack.exists())
+        val c = install()
+        assertEquals("layout=left", File(c.pack, "settings.txt").readText())
+        SxRemoval.remove(app, b, true, false, false) {}
+        SxRemoval.remove(app, c, true, false, false) {}
+        assertEquals("live", save.readText())
+        val d = install()
+        assertFalse(File(d.pack, "settings.txt").exists())
+        SxRemoval.remove(app, d, false, false, false) {}
+        assertFalse(save.exists())
+        assertFalse(device.exists())
+        assertEquals("backup", history.readText())
+        assertTrue(source.exists())
     }
 
     @Test fun singleFileBackupCanStreamDataToFixedFolderWithoutStagingItInside() {

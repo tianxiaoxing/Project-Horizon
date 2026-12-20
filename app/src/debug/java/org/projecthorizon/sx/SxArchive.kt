@@ -10,11 +10,20 @@ import java.security.DigestOutputStream
 import java.security.MessageDigest
 
 /** A sequential, uncompressed container. A single RomFS file can exceed 4 GiB on SAF. */
-internal class SxArchive(private val tick: (Long) -> Unit = {}) {
+internal class SxArchive(
+    private val cancelled: () -> Boolean = { false },
+    private val progress: (Int, Long) -> Unit = { _, _ -> },
+    private val tick: (Long) -> Unit = {},
+) {
     private val buffer = ByteArray(512 * 1024)
     private var total = 0L
+    private var files = 0
+    private fun complete(size: Long) {
+        total += size
+        tick(total)
+        if (++files % 512 == 0) progress(files, total)
+    }
     private val magic = "Horizon/nx2Arm/1"
-    private val linkedMagic = "Horizon/nx2Arm/folder/1"
 
     private fun stream(input: InputStream, out: OutputStream?, length: Long? = null) {
         var left = length ?: Long.MAX_VALUE
@@ -47,10 +56,11 @@ internal class SxArchive(private val tick: (Long) -> Unit = {}) {
     fun write(pack: Ported, host: File, output: OutputStream, directory: File? = null): String {
         val digest = MessageDigest.getInstance("SHA-256")
         DataOutputStream(DigestOutputStream(output.buffered(buffer.size), digest)).use { out ->
+          SxPayloadQueue(cancelled).use { queue ->
             val id = pack.titleId.lowercase()
             val rom = if (pack.romfsAt.isEmpty()) File(pack.pack, PortablePack.ROMFS) else File(pack.romfsAt)
             check(rom.isDirectory && rom.canonicalFile == rom) { "找不到游戏的 RomFS" }
-            out.writeUTF(if (directory == null) magic else linkedMagic)
+            out.writeUTF(if (directory == null) magic else LINKED_MAGIC)
             out.writeUTF(id)
             var count = 0
             fun entry(path: String, size: Long) {
@@ -62,6 +72,7 @@ internal class SxArchive(private val tick: (Long) -> Unit = {}) {
                 check(depth <= 128 && !Files.isSymbolicLink(file.toPath())) { "不支持目录链接或过深的路径" }
                 val dest = payload(directory, path)
                 if (file.isDirectory) {
+                    queue.drain()
                     if (dest != null && file != dest) check(dest.mkdir()) { "无法创建游戏子目录，文件名可能冲突" }
                     entry(path, -1)
                     for (child in file.listFiles() ?: error("无法读取游戏目录")) {
@@ -81,20 +92,19 @@ internal class SxArchive(private val tick: (Long) -> Unit = {}) {
                     out.write(bytes)
                 } else {
                     val size = file.length()
-                    entry(path, size)
-                    val content = if (dest == null) null else MessageDigest.getInstance("SHA-256")
-                    file.inputStream().use { input ->
-                        if (dest == null) stream(input, out, size)
-                        else {
-                            val reader = DigestInputStream(input, content!!)
-                            if (file == dest) stream(reader, null, size)
-                            else {
-                                check(dest.createNewFile()) { "目标文件已存在，未覆盖" }
-                                dest.outputStream().use { stream(reader, it, size) }
-                            }
-                            out.write(content.digest())
+                    if (dest != null) {
+                        check(valid(path)) { "不支持的数据包路径" }
+                        queue.enqueue(file, dest.takeUnless { it == file }, size) { hash ->
+                            entry(path, size)
+                            out.write(hash)
+                            complete(size)
                         }
-                        check(input.read() == -1) { "导出期间文件已变化" }
+                    } else {
+                        entry(path, size)
+                        file.inputStream().use { input ->
+                            stream(input, out, size)
+                            check(input.read() == -1) { "导出期间文件已变化" }
+                        }
                     }
                 }
             }
@@ -102,10 +112,12 @@ internal class SxArchive(private val tick: (Long) -> Unit = {}) {
             put(rom, "pack/RomFS")
             val aoc = File(SxDirect.folder(pack) ?: directory?.takeIf { rom.parentFile == it } ?: pack.pack, "aoc")
             if (aoc.exists()) put(aoc, "pack/aoc")
+            queue.drain()
             entry("runtime", -1)
             put(File(host.parentFile, "build.json"), "runtime/build.json")
             put(host, "runtime/" + host.name)
             out.writeUTF("")
+          }
         }
         return hex(digest.digest())
     }
@@ -115,8 +127,9 @@ internal class SxArchive(private val tick: (Long) -> Unit = {}) {
              trusted: (String) -> Boolean): Pair<Ported, String> {
         val digest = MessageDigest.getInstance("SHA-256")
         DataInputStream(DigestInputStream(input.buffered(buffer.size), digest)).use { src ->
+          SxPayloadQueue(cancelled).use { queue ->
             require(!fromIndex || directory != null)
-            check(src.readUTF() == (if (fromIndex) linkedMagic else magic)) { "请选择 Horizon 的 .hznx 或直读目录内的 .hzdir 文件" }
+            check(src.readUTF() == (if (fromIndex) LINKED_MAGIC else magic)) { "请选择 Horizon 的 .hznx 或直读目录内的 .hzdir 文件" }
             val id = src.readUTF()
             check(id.matches(Regex("[0-9a-f]{16}"))) { "游戏编号不正确" }
             val pack = File(job, "ports/$id-data")
@@ -140,9 +153,10 @@ internal class SxArchive(private val tick: (Long) -> Unit = {}) {
                     else {
                         check(size >= 0 && data.isFile && data.length() == size) { "直读文件缺失或长度变化" }
                         val expected = ByteArray(32).also { src.readFully(it) }
-                        val content = MessageDigest.getInstance("SHA-256")
-                        DigestInputStream(data.inputStream(), content).use { stream(it, null, size) }
-                        check(content.digest().contentEquals(expected)) { "直读游戏内容校验失败" }
+                        queue.enqueue(data, null, size) { hash ->
+                            check(hash.contentEquals(expected)) { "直读游戏内容校验失败" }
+                            complete(size)
+                        }
                     }
                     continue
                 }
@@ -157,6 +171,7 @@ internal class SxArchive(private val tick: (Long) -> Unit = {}) {
                     if (data == null) remaining -= size else free -= size
                 }
             }
+            queue.drain()
             check(src.read() == -1) { "数据包尾部异常" }
             val hash = hex(digest.digest())
             check(trusted(hash)) { "备份校验失败。换机或重装后，请填入导出时单独保存的恢复码" }
@@ -167,12 +182,14 @@ internal class SxArchive(private val tick: (Long) -> Unit = {}) {
             val result = SxLibrary.resultPack(job, pack.path) ?: error("数据包不可用")
             check(result.romfsAt.isEmpty() && result.runnable && !result.hostDeclared) { "当前环境无法运行此备份" }
             return (if (directory == null) result else result.copy(romfsAt = File(directory, "RomFS").path)) to hash
+          }
         }
     }
 
     companion object {
         const val CODE_LENGTH = 32
-        private const val MAX_ENTRIES = 1_000_000
+        const val LINKED_MAGIC = "Horizon/nx2Arm/folder/1"
+        const val MAX_ENTRIES = 1_000_000
         private const val MAX_META = 4L * 1024 * 1024
         fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
         fun valid(path: String): Boolean {

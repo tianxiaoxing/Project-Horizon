@@ -33,7 +33,7 @@ internal class SxTransfer(
     private fun archive(label: String): SxArchive {
         var last = -1L
         report(label)
-        return SxArchive { bytes ->
+        return SxArchive(cancelled, { files, bytes -> report("$label · $files 个文件 · " + bytes / 1048576 + " MB") }) { bytes ->
             check(!cancelled()) { "任务已取消" }
             val mb = bytes / 1048576
             if (mb / 64 > last) {
@@ -69,6 +69,7 @@ internal class SxTransfer(
         val uri = DocumentsContract.createDocument(resolver, root, "application/octet-stream", name)
             ?: error("无法在指定目录创建文件，请重新选择目录")
         val hash = try {
+            SxCompact.prepare(port)
             val writer = archive("正在导出")
             val digest = writer.write(port, host, requireNotNull(resolver.openOutputStream(uri, "w")) { "无法写入备份" })
             check(archive("正在回读验证").fingerprint(open(uri)) == digest) { "备份写入不完整" }
@@ -80,6 +81,8 @@ internal class SxTransfer(
                 Log.w("Horizon", "Cannot remove incomplete backup", cleanup)
             }
             throw e
+        } finally {
+            SxCompact.trim(port)
         }
         return remember(port, uri, HnrRuntime.name(context, uri), hash)
     }
@@ -169,6 +172,8 @@ internal class SxTransfer(
                     check(!file.exists()) { "已切换直读，部分内部缓存未能释放" }
                 }
             }
+            report("回收重复运行文件")
+            SxCompact.enable(port)
             return receipt
         } finally {
             if (!committed) removeStaging(dir)
@@ -268,6 +273,7 @@ internal class SxTransfer(
                 }
                 SxDirect.bind(port, dir, directHash)
                 SxDirect.prepare(port)
+                SxCompact.enable(port)
                 remember(port, Uri.fromFile(File(dir, SxDirect.INDEX)), dir.name, directHash)
             }
             val host = SxLibrary.host(context, port) ?: error("运行库与本机或当前 nx2Arm 不兼容")
@@ -276,6 +282,7 @@ internal class SxTransfer(
             check(prefs.edit().putBoolean(hash, true).putString("restored:" + port.pack.path, hash).commit()) {
                 "无法保存校验记录"
             }
+            SxRemoval.applySettings(SxGuest.scope(context), port)
             val marker = File(job, "completed.pending").apply { writeText(port.pack.canonicalPath) }
             check(marker.renameTo(File(job, "completed"))) { "未能登记游戏" }
             registered = true
@@ -288,6 +295,9 @@ internal class SxTransfer(
     }
 
     companion object {
+        fun forget(context: Context, port: Ported) {
+            preferences(context).edit().remove("latest:" + port.pack.path).remove("restored:" + port.pack.path).apply()
+        }
         private fun sameDocument(a: Uri, b: Uri) = a == b ||
             (a.authority == "com.android.externalstorage.documents" && a.authority == b.authority &&
                 a.pathSegments.dropLast(1).lastOrNull() == "document" &&

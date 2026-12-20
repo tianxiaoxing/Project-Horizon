@@ -63,7 +63,7 @@ internal class SxSavePanel(private val activity: ComponentActivity) {
         run("正在读取备份…", "无法读取存档备份") { Outcome(snapshots(), "") }
     }
 
-    fun beforePlay(game: Ported, launchGame: () -> Unit, failure: () -> Unit) {
+    fun beforePlay(game: Ported, launchGame: () -> Unit, failure: (String) -> Unit) {
         if (working || SxSessionState.busy(activity) || SessionState.running) return
         working = true
         SxSessionState.saving = true
@@ -71,12 +71,18 @@ internal class SxSavePanel(private val activity: ComponentActivity) {
             try {
                 withContext(Dispatchers.IO + NonCancellable) {
                     SxSaveStore(SxGuest.scope(activity), game.titleId).recover()
+                    try {
+                        SxCompact.prepare(game)
+                    } catch (e: Exception) {
+                        SxCompact.trim(game)
+                        throw e
+                    }
                 }
                 if (!activity.isFinishing && !activity.isDestroyed) launchGame()
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                failure()
+            } catch (e: Exception) {
+                failure(e.message ?: "请检查存档、固定目录和可用空间")
             } finally {
                 SxSessionState.saving = false
                 working = false
@@ -93,7 +99,7 @@ internal class SxSavePanel(private val activity: ComponentActivity) {
         }
     }
 
-    fun onPlayerStopped(path: String, title: String, onDone: () -> Unit = {}, report: (String) -> Unit) {
+    fun onPlayerStopped(path: String, title: String, backup: Boolean, onDone: () -> Unit = {}, report: (String) -> Unit) {
         if (working || SxSessionState.saving) {
             onDone()
             return
@@ -102,14 +108,6 @@ internal class SxSavePanel(private val activity: ComponentActivity) {
         SxSessionState.saving = true
         activity.lifecycleScope.launch {
             try {
-                val request = withContext(Dispatchers.IO + NonCancellable) {
-                    val config = davSettings.load() ?: return@withContext null
-                    val scope = SxGuest.scope(activity)
-                    val game = SxLibrary.resolve(activity, path, title) ?: return@withContext null
-                    if (!usesStandardSave(game)) return@withContext null
-                    val auto = SxAutoSave(scope, config.account, game.titleId)
-                    if (auto.enabled) auto to scope else null
-                } ?: return@launch
                 for (attempt in 1..25) {
                     if (!SxSessionState.playing(activity)) break
                     delay(100)
@@ -118,7 +116,21 @@ internal class SxSavePanel(private val activity: ComponentActivity) {
                     report("播放器尚未退出。本次可在存档页手动备份。")
                     return@launch
                 }
-                val (auto, scope) = request
+                val (auto, scope) = withContext(Dispatchers.IO + NonCancellable) {
+                    val game = SxLibrary.resolve(activity, path, title) ?: return@withContext null
+                    try {
+                        SxCompact.trim(game)
+                    } catch (e: Exception) {
+                        android.util.Log.w("Horizon", "Cannot reclaim temporary game files", e)
+                        withContext(Dispatchers.Main) { report("临时文件未完全回收，可在游戏卡片点「精简占用」。") }
+                    }
+                    if (!backup) return@withContext null
+                    val config = davSettings.load() ?: return@withContext null
+                    val scope = SxGuest.scope(activity)
+                    if (!usesStandardSave(game)) return@withContext null
+                    val auto = SxAutoSave(scope, config.account, game.titleId)
+                    if (auto.enabled) auto to scope else null
+                } ?: return@launch
                 val captured = withContext(Dispatchers.IO + NonCancellable) {
                     auto.capture(SxSaveStore(scope, title)).also { SxSaveSyncJob.schedule(activity) }
                 }

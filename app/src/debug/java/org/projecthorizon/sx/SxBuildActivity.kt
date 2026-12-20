@@ -44,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -58,6 +59,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -106,6 +108,7 @@ class SxBuildActivity : ComponentActivity() {
     private var fileAccess by mutableStateOf(false)
     private var wantDirect = false
     private var moveGame by mutableStateOf<Ported?>(null)
+    private var removeGame by mutableStateOf<Ported?>(null)
     private val requestAccess = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {
         fileAccess = SxDirect.hasAccess(this)
     }
@@ -181,15 +184,22 @@ class SxBuildActivity : ComponentActivity() {
     private val savePanel = SxSavePanel(this)
     private val libraryPort by lazy { intent.getStringExtra("horizon.port") }
     private var libraryPlayStarted = 0L
+    private var playingPack: String? = null
+    private var playingTitle: String? = null
     private val player = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
         val details = result.data
-        if (result.resultCode == RESULT_OK && details != null) {
-            if (libraryPort != null) {
+        val success = result.resultCode == RESULT_OK && details != null
+        val path = details?.getStringExtra("pack") ?: playingPack
+        val title = details?.getStringExtra("title") ?: playingTitle
+        playingPack = null
+        playingTitle = null
+        if (path != null && title != null) {
+            if (success && libraryPort != null) {
                 val duration = if (libraryPlayStarted > 0) android.os.SystemClock.elapsedRealtime() - libraryPlayStarted else 0L
                 setResult(RESULT_OK, Intent().putExtra("horizon.playedMillis", duration.coerceAtLeast(0L)))
             }
-            savePanel.onPlayerStopped(details.getStringExtra("pack").orEmpty(), details.getStringExtra("title").orEmpty(),
-                onDone = { if (libraryPort != null) finish() }) {
+            savePanel.onPlayerStopped(path, title, backup = success,
+                onDone = { if (libraryPort != null) { if (success) finish() else finishLibraryLaunchFailure() } }) {
                 selection = it
                 if (libraryPort != null) android.widget.Toast.makeText(this, it, android.widget.Toast.LENGTH_LONG).show()
             }
@@ -274,6 +284,8 @@ class SxBuildActivity : ComponentActivity() {
         direct = SxTransfer.direct(this)
         wantDirect = savedInstanceState?.getBoolean("chooseDirect") ?: false
         libraryPlayStarted = savedInstanceState?.getLong("horizon.playStarted") ?: 0L
+        playingPack = savedInstanceState?.getString("horizon.playingPack")
+        playingTitle = savedInstanceState?.getString("horizon.playingTitle")
         libraryPort?.let { path ->
             if (libraryPlayStarted == 0L) lifecycleScope.launch {
                 val pack = withContext(Dispatchers.IO) {
@@ -310,6 +322,15 @@ class SxBuildActivity : ComponentActivity() {
         setContent {
             DroidDeckTheme(appScale = AppUiPrefs.scale(this)) {
                 val state by SxBuildService.state.collectAsState()
+                if (state.running && state.operation in setOf("build", SxBuildService.MOVE, SxBuildService.RESTORE,
+                        SxBuildService.EXPORT, SxBuildService.REMOVE)) {
+                    val view = LocalView.current
+                    DisposableEffect(view) {
+                        val original = view.keepScreenOn
+                        view.keepScreenOn = true
+                        onDispose { view.keepScreenOn = original }
+                    }
+                }
                 LaunchedEffect(Unit) {
                     if (openDiagnostics && !state.running) request("prepare")
                 }
@@ -423,7 +444,7 @@ class SxBuildActivity : ComponentActivity() {
                             if (entry.restored) "备份恢复" else null,
                             if (pack.status == "experimental") "实验性移植" else null,
                             when {
-                                location != null && entry.canPlay -> "固定目录直读"
+                                location != null && entry.canPlay -> if (SxCompact.enabled(pack)) "固定目录直读 · 按需加载" else "固定目录直读"
                                 location != null -> "检查目录、存储权限或 SD 卡"
                                 entry.canPlay -> "应用内"
                                 else -> "需要检查运行库"
@@ -451,11 +472,16 @@ class SxBuildActivity : ComponentActivity() {
                             if (location != null && !fileAccess) SecondaryButton("检查文件权限", compact = true) { openAccess() }
                             SecondaryButton("存档", enabled = !state.running, compact = true) { savePanel.open(pack) }
                             SecondaryButton("导出", enabled = entry.canPlay && !state.running, compact = true) { export(pack) }
+                            if (link != null && entry.canPlay) SecondaryButton("精简占用", enabled = !state.running, compact = true) {
+                                transfer(Intent(this@SxBuildActivity, SxBuildService::class.java).setAction(SxBuildService.COMPACT)
+                                    .putExtra("pack", pack.pack.path).putExtra("id", pack.titleId))
+                            }
                             listOfNotNull(link, entry.lastBackup).forEach { saved ->
                                 SecondaryButton(if (saved.direct) "直读恢复码" else "上次备份", enabled = !state.running, compact = true) {
                                     showReceipt = state.receipt?.takeIf { it.hash == saved.hash && it.pack == saved.pack } ?: saved
                                 }
                             }
+                            SecondaryButton("删除游戏", enabled = !state.running, compact = true) { removeGame = pack }
                         }
                     }
                 }
@@ -725,10 +751,45 @@ class SxBuildActivity : ComponentActivity() {
 
     @Composable
     private fun TransferDialogs(state: SxBuildService.State) {
+        removeGame?.let { port ->
+            val shared = packs.any { it.pack.pack != port.pack && it.pack.titleId.equals(port.titleId, true) }
+            val folder = remember(port) { SxDirect.folder(port) }
+            val custom = remember(port) { SxRemoval.customSave(port) }
+            var save by remember(port) { mutableStateOf(true) }
+            var settings by remember(port) { mutableStateOf(true) }
+            var files by remember(port) { mutableStateOf(false) }
+            AlertDialog(onDismissRequest = { removeGame = null }, title = { Text("删除已编译游戏？") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text(port.name + " · " + (if (port.edge) "Edge" else "基础版") + " · " + if (folder == null) "应用内" else "固定目录")
+                        when {
+                            shared -> Text("同编号游戏共用存档，已自动保留。")
+                            custom -> Text("自定义路径的存档不在清理范围内。")
+                            else -> RestoreOption("保留本地存档", save) { save = it }
+                        }
+                        RestoreOption("保留配置，同一游戏下次用相同环境时沿用", settings) { settings = it }
+                        if (folder != null) {
+                            Text(folder.path, style = MaterialTheme.typography.bodySmall)
+                            if (fileAccess) RestoreOption("同时删除固定目录中的游戏和直读索引", files) { files = it }
+                            Text(if (files) "删除后无法再用这个目录恢复。" else "仅移除应用内副本，可用 Horizon.hzdir 重新接入。")
+                        }
+                        Text("删除无法撤销。原始游戏文件、.hznx 备份和存档备份不受影响。")
+                    }
+                },
+                dismissButton = { SecondaryButton("取消", compact = true) { removeGame = null } },
+                confirmButton = {
+                    SecondaryButton(if (folder != null && !files) "仅移除游戏" else "确认删除", enabled = !state.running, compact = true) {
+                        removeGame = null
+                        transfer(Intent(this@SxBuildActivity, SxBuildService::class.java).setAction(SxBuildService.REMOVE)
+                            .putExtra("pack", port.pack.path).putExtra("id", port.titleId).putExtra("keepSave", shared || custom || save)
+                            .putExtra("keepSettings", settings).putExtra("removeFiles", files))
+                    }
+                })
+        }
         moveGame?.let { port ->
             AlertDialog(onDismissRequest = { moveGame = null }, title = { Text("移到固定目录并直读？") },
                 text = { Text(port.name + "\n将游戏数据移到 " + exportFolder?.let { DocumentsContract.getTreeDocumentId(it) } +
-                    "。迁移时需要临时空间。通过校验后清理内部资源副本，保留运行库、设置和存档。原 XCI 和已有备份不变。") },
+                    "。迁移时需要临时空间。校验后清理内部资源副本，保留运行库、设置和存档。原 XCI 和已有备份不变。请将此页留在前台，迁移期间会保持亮屏。") },
                 dismissButton = { SecondaryButton("取消", compact = true) { moveGame = null } },
                 confirmButton = {
                     PrimaryButton("开始移动", enabled = !state.running, compact = true) {
@@ -832,7 +893,7 @@ class SxBuildActivity : ComponentActivity() {
             Text(state.text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             if (state.receipt != null) SecondaryButton(if (state.receipt.source == null) "恢复码" else "恢复码与原文件",
                 compact = true) { showReceipt = state.receipt }
-            if (state.running) SecondaryButton("取消任务", compact = true) {
+            if (state.running && state.operation !in setOf(SxBuildService.REMOVE, SxBuildService.COMPACT)) SecondaryButton("取消任务", compact = true) {
                 startService(Intent(this@SxBuildActivity, SxBuildService::class.java).setAction("cancel"))
             }
         }
@@ -878,13 +939,18 @@ class SxBuildActivity : ComponentActivity() {
         }
         selection = ""
         savePanel.beforePlay(pack, launchGame = {
+            playingPack = pack.pack.canonicalPath
+            playingTitle = pack.titleId
             player.launch(Intent(this, SxPlayActivity::class.java)
                 .putExtra("pack", pack.pack.canonicalPath)
                 .putExtra("title", pack.titleId))
             if (libraryPort != null) libraryPlayStarted = android.os.SystemClock.elapsedRealtime()
         }, failure = {
-            selection = "当前存档恢复未完成，请打开存档检查本地备份。"
-            if (libraryPort != null) finishLibraryLaunchFailure()
+            selection = "准备游戏失败 · $it"
+            if (libraryPort != null) {
+                android.widget.Toast.makeText(this, selection, android.widget.Toast.LENGTH_LONG).show()
+                finishLibraryLaunchFailure()
+            }
         })
     }
 
@@ -896,6 +962,8 @@ class SxBuildActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("chooseDirect", wantDirect)
         outState.putLong("horizon.playStarted", libraryPlayStarted)
+        outState.putString("horizon.playingPack", playingPack)
+        outState.putString("horizon.playingTitle", playingTitle)
         outState.putParcelable("game", game?.uri)
         outState.putParcelable("submittedGame", submittedGame)
         outState.putParcelable("keys", keys)

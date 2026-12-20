@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Intent
 import android.net.Uri
 import android.os.IBinder
+import android.os.PowerManager
 import android.provider.OpenableColumns
 import androidx.core.content.IntentCompat
 import com.droiddeck.launcher.core.AddonPack
@@ -44,6 +45,8 @@ class SxBuildService : Service() {
         internal val state = MutableStateFlow(State())
         const val EXPORT = "export-game"
         const val MOVE = "move-game"
+        const val COMPACT = "compact-game"
+        const val REMOVE = "remove-game"
         const val RESTORE = "restore-game"
         const val DELETE_XCI = "delete-original-xci"
         val extensions = setOf("xci", "nsp", "nsz", "xcz")
@@ -70,6 +73,7 @@ class SxBuildService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "cancel") {
+            if (state.value.running && state.value.operation in setOf(REMOVE, COMPACT)) return START_NOT_STICKY
             cancel = true
             runner?.cancel()
             diagnosis?.destroyForcibly()
@@ -91,6 +95,8 @@ class SxBuildService : Service() {
         val operation = when {
             intent?.action == EXPORT -> EXPORT
             intent?.action == MOVE -> MOVE
+            intent?.action == COMPACT -> COMPACT
+            intent?.action == REMOVE -> REMOVE
             intent?.action == RESTORE -> RESTORE
             intent?.action == DELETE_XCI -> DELETE_XCI
             intent?.action == RESTORE_PROFILES -> RESTORE_PROFILES
@@ -134,7 +140,7 @@ class SxBuildService : Service() {
             .setContentText(value.text.take(120))
             .setContentIntent(open)
             .setProgress(100, value.percent ?: 0, value.percent == null)
-            .addAction(Notification.Action.Builder(null, "取消", stop).build())
+            .apply { if (value.operation !in setOf(REMOVE, COMPACT)) addAction(Notification.Action.Builder(null, "取消", stop).build()) }
             .setOnlyAlertOnce(true)
             .build()
     }
@@ -303,8 +309,31 @@ class SxBuildService : Service() {
         var succeeded = false
         var receipt: SxTransfer.Receipt? = null
         val transfer = SxTransfer(this, { cancel }) { update(it) }
+        val wake = if (operation in setOf(MOVE, RESTORE, EXPORT, REMOVE, "build"))
+            getSystemService(PowerManager::class.java)?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Horizon:SwitchFiles")
+        else null
         try {
+            wake?.apply {
+                setReferenceCounted(false)
+                acquire(60L * 60 * 1000)
+            }
             when (operation) {
+                REMOVE, COMPACT -> {
+                    val task = requireNotNull(request)
+                    val port = SxLibrary.resolve(this, task.getStringExtra("pack").orEmpty(),
+                        task.getStringExtra("id").orEmpty()) ?: error("已转换的游戏不存在")
+                    summary = if (operation == REMOVE) {
+                        SxRemoval.remove(this, port, task.getBooleanExtra("keepSave", true),
+                            task.getBooleanExtra("keepSettings", true), task.getBooleanExtra("removeFiles", false)) { update(it) }
+                    } else {
+                        check(SxDirect.readable(port)) { "请检查固定目录与权限" }
+                        update("正在核对直读索引与重复文件")
+                        val bytes = SxCompact.enable(port)
+                        if (bytes == 0L) "没有可回收的重复文件" else "已释放 " + (bytes / 1048576) + " MiB · 存档和配置保留"
+                    }
+                    succeeded = true
+                    return
+                }
                 EXPORT, MOVE -> {
                     val port = SxLibrary.resolve(this, request?.getStringExtra("pack").orEmpty(),
                         request?.getStringExtra("id").orEmpty()) ?: error("已转换的游戏不存在")
@@ -482,6 +511,7 @@ class SxBuildService : Service() {
             val host = SxLibrary.host(this, port)
                 ?: throw IOException("数据包已生成，原生宿主身份或版本校验未通过")
             check(host.canRead() && host.setReadOnly()) { "无法保护已生成的原生宿主" }
+            SxRemoval.applySettings(scope, port)
             val marker = File(job, "completed.pending").apply { writeText(port.pack.canonicalPath) }
             check(marker.renameTo(File(job, "completed"))) { "无法登记游戏数据包" }
             summary = "已登记 ${port.name} · nx2Arm " + if (edge) "Edge" else "基础版"
@@ -499,9 +529,11 @@ class SxBuildService : Service() {
             }
         } catch (e: Exception) {
             if (operation == DELETE_XCI) receipt = previous
-            summary = if (cancel) "任务已取消" else (e.message ?: "文件处理失败，原游戏未改动").take(200)
+            summary = if (operation == REMOVE) ("删除未完成，请检查剩余文件 · " + (e.message ?: "无法写入")).take(200)
+                else if (cancel) "任务已取消" else (e.message ?: "文件处理未完成，请检查游戏目录").take(200)
         } finally {
             diagnosis = null
+            if (wake?.isHeld == true) wake.release()
             runner = null
             input?.deleteRecursively()
             SxSessionState.converting = false

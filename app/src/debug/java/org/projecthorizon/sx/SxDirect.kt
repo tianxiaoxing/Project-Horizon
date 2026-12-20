@@ -51,6 +51,13 @@ internal object SxDirect {
         val target = File(root, title + "-" + UUID.randomUUID().toString().take(10))
         check(target.path.toByteArray().size < 400 && target.canonicalFile == target) { "目录路径过长或无效" }
         check(target.mkdir()) { "无法新建游戏目录，请检查可用空间和权限" }
+        // Keep Android's media scanner out of large game trees while they are populated.
+        try {
+            File(target, ".nomedia").createNewFile()
+        } catch (e: java.io.IOException) {
+            target.delete()
+            throw e
+        }
         return target
     }
 
@@ -113,7 +120,7 @@ internal object SxDirect {
         if (next != old) atomicText(env, next)
     }
 
-    private fun atomicText(file: File, value: String) {
+    fun atomicText(file: File, value: String) {
         val temp = File.createTempFile("direct-", ".tmp", file.parentFile)
         try {
             temp.outputStream().use { it.write(value.toByteArray()); it.fd.sync() }
