@@ -189,14 +189,58 @@ internal class SxTransfer(
         check(DocumentsContract.deleteDocument(resolver, source.uri)) { "系统未允许删除原文件" }
     }
 
-    fun restore(uri: Uri, code: String, fromIndex: Boolean = false): String {
-        require(uri.scheme == "content")
+    private fun installed(port: Ported, hash: String): Boolean {
+        if (restoredHash(context, port) != hash && SxDirect.hash(port) != hash &&
+            latest(context, port)?.hash != hash) return false
+        if (port.romfsAt.isEmpty() && !File(port.pack, "RomFS").isDirectory) return false
+        return SxLibrary.host(context, port) != null
+    }
+
+    fun restore(uri: Uri, code: String, fromIndex: Boolean = false,
+                copyIfPresent: Boolean = false, toDirectory: Boolean = direct(context)): String {
+        require(uri.scheme == "content") { "请在系统文件选择器中打开备份" }
+        val key = normalizeCode(code)
+        require(validCode(key)) { "恢复码应为 32 位数字或字母 A–F，请重新复制" }
+        val separate = copyIfPresent && !fromIndex
+        val external = toDirectory && !fromIndex
+        fun verify(hash: String): Boolean {
+            val local = prefs.getBoolean(hash, false)
+            check(trusted(hash, local, key)) {
+                when {
+                    key.isEmpty() -> "本机没有此文件的校验记录，请输入导出时保存的 32 位恢复码"
+                    local -> "恢复码与本机记录不符。请核对所选文件，或留空使用本机校验记录"
+                    fromIndex -> "直读恢复码不匹配或索引已变化，请使用此目录的直读恢复码"
+                    else -> "备份与恢复码不匹配，请核对文件是否完整，并使用这份 .hznx 的恢复码"
+                }
+            }
+            return true
+        }
+        fun duplicate(port: Ported) = when {
+            fromIndex -> "该直读目录已接入，可从原游戏卡片启动 · " + port.name
+            external && SxDirect.folder(port) == null ->
+                "已有应用内副本。可在卡片选择「移到固定目录」，或勾选「恢复为独立副本」"
+            else -> "已有相同游戏，未重复写入。如需重新导入，请勾选「恢复为独立副本」"
+        }
         val index = if (fromIndex) {
             check(SxDirect.hasAccess(context)) { "请先开启目录直读所需的文件访问权限" }
             SxDirect.local(uri, false).also {
                 check(it.name == SxDirect.INDEX && it.isFile) { "请选择游戏目录内的 Horizon.hzdir" }
             }
         } else null
+        // The document picker and the export tree return different URIs for the same file.
+        // Recheck the complete digest before skipping a multi-GB extraction.
+        if (!fromIndex && !separate) {
+            val known = SxLibrary.packs(context).firstOrNull { port ->
+                val last = latest(context, port)
+                (last != null && sameDocument(last.uri, uri)) ||
+                    (key.isNotEmpty() && (last?.code == key || restoredHash(context, port)?.startsWith(key) == true))
+            }
+            if (known != null) {
+                val hash = archive("正在核对已有游戏").fingerprint(open(uri))
+                verify(hash)
+                if (installed(known, hash)) return duplicate(known)
+            }
+        }
         val jobs = File(SxGuest.scope(context), "jobs")
         check(jobs.canonicalFile == jobs && (jobs.isDirectory || jobs.mkdir()))
         val job = File(jobs, UUID.randomUUID().toString())
@@ -204,25 +248,17 @@ internal class SxTransfer(
         var registered = false
         var created: File? = null
         try {
-            if (!fromIndex && direct(context)) {
+            if (external) {
                 val name = HnrRuntime.name(context, uri).substringBeforeLast('.')
                 created = SxDirect.create(directRoot(), name)
             }
             val dir = index?.parentFile ?: created
             val (port, hash) = archive(if (fromIndex) "校验直读目录" else "正在恢复")
-                .read(index?.inputStream() ?: open(uri), job, dir, fromIndex) { digest ->
-                trusted(digest, prefs.getBoolean(digest, false), code)
-            }
+                .read(index?.inputStream() ?: open(uri), job, dir, fromIndex, ::verify)
             // DLC and patches can differ despite identical title, display version and profile.
-            val existing = SxLibrary.packs(context).firstOrNull {
-                it.titleId.equals(port.titleId, true) && SxLibrary.host(context, it) != null &&
-                    (prefs.getString("restored:" + it.pack.path, null) == hash ||
-                        SxDirect.hash(it) == hash || latest(context, it)?.hash == hash)
-            }
-            if (existing != null && dir != null && SxDirect.folder(existing) == null) {
-                return "已有应用内副本，请在游戏卡片选择「移到固定目录」"
-            }
-            if (existing != null) return "已有相同备份的可用游戏，无需重复恢复 · " + existing.name
+            if (!separate) SxLibrary.packs(context).firstOrNull {
+                it.titleId.equals(port.titleId, true) && installed(it, hash)
+            }?.let { return duplicate(it) }
             if (dir != null) {
                 val directHash = if (fromIndex) hash else {
                     val runtime = File(job, "runtimes/" + port.titleId.lowercase())
@@ -243,7 +279,8 @@ internal class SxTransfer(
             val marker = File(job, "completed.pending").apply { writeText(port.pack.canonicalPath) }
             check(marker.renameTo(File(job, "completed"))) { "未能登记游戏" }
             registered = true
-            return "已恢复 " + port.name + if (dir == null) " · 可从游戏库启动" else " · 从固定目录运行"
+            return (if (separate) "已恢复独立副本 · " else "已恢复 ") + port.name +
+                if (dir == null) " · 可从游戏库启动" else " · 从固定目录运行"
         } finally {
             if (!registered) created?.let(::removeStaging)
             if (!registered && !job.deleteRecursively()) Log.w("Horizon", "Incomplete restore remains in private jobs")
@@ -251,6 +288,17 @@ internal class SxTransfer(
     }
 
     companion object {
+        private fun sameDocument(a: Uri, b: Uri) = a == b ||
+            (a.authority == "com.android.externalstorage.documents" && a.authority == b.authority &&
+                a.pathSegments.dropLast(1).lastOrNull() == "document" &&
+                b.pathSegments.dropLast(1).lastOrNull() == "document" && a.lastPathSegment == b.lastPathSegment)
+        private fun restoredHash(context: Context, port: Ported) =
+            preferences(context).getString("restored:" + port.pack.path, null)
+        fun restored(context: Context, port: Ported) = restoredHash(context, port) != null
+        fun normalizeCode(raw: String): String = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFKC)
+            .filterNot { it.isWhitespace() || it == '-' || it == '\u200b' || it == '\ufeff' }.lowercase()
+        fun validCode(key: String) = key.isEmpty() ||
+            (key.length == SxArchive.CODE_LENGTH && key.all { it in 'a'..'f' || it in '0'..'9' })
         private fun preferences(context: Context) = context.getSharedPreferences("horizon.nx.backups", Context.MODE_PRIVATE)
         fun directory(context: Context) = preferences(context).getString("tree", null)?.let(Uri::parse)
         fun direct(context: Context) = directory(context) != null && preferences(context).getBoolean("direct", false)

@@ -16,6 +16,7 @@ import androidx.core.os.BundleCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -58,6 +59,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.BuildConfig
@@ -323,7 +325,7 @@ class SxBuildActivity : ComponentActivity() {
                     val snapshot = withContext(Dispatchers.IO) {
                         SxLibrary.packs(this@SxBuildActivity).map {
                             GameCard(it, SxLibrary.host(this@SxBuildActivity, it) != null, SxLibrary.original(it),
-                                SxTransfer.latest(this@SxBuildActivity, it))
+                                SxTransfer.latest(this@SxBuildActivity, it), SxTransfer.restored(this@SxBuildActivity, it))
                         } to readProfiles()
                     }
                     packs = snapshot.first
@@ -418,6 +420,7 @@ class SxBuildActivity : ComponentActivity() {
                     Panel {
                         val detail = listOf(pack.display.takeIf(String::isNotBlank)?.let { "版本 $it" },
                             if (pack.edge) "nx2Arm Edge" else "nx2Arm 基础版",
+                            if (entry.restored) "备份恢复" else null,
                             if (pack.status == "experimental") "实验性移植" else null,
                             when {
                                 location != null && entry.canPlay -> "固定目录直读"
@@ -712,6 +715,15 @@ class SxBuildActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun RestoreOption(text: String, checked: Boolean, change: (Boolean) -> Unit) {
+        Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Checkbox, onValueChange = change),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Checkbox(checked, onCheckedChange = null)
+            Text(text, modifier = Modifier.padding(vertical = 10.dp))
+        }
+    }
+
+    @Composable
     private fun TransferDialogs(state: SxBuildService.State) {
         moveGame?.let { port ->
             AlertDialog(onDismissRequest = { moveGame = null }, title = { Text("移到固定目录并直读？") },
@@ -727,29 +739,54 @@ class SxBuildActivity : ComponentActivity() {
                 })
         }
         restoreFile?.let { uri ->
-            val fromIndex = remember(uri) { documentName(uri).endsWith(".hzdir", true) }
+            val name = remember(uri) { documentName(uri).ifBlank { uri.lastPathSegment.orEmpty().substringAfterLast('/') } }
+            val fromIndex = name.endsWith(".hzdir", true)
             var code by remember(uri) { mutableStateOf("") }
+            val key = SxTransfer.normalizeCode(code)
+            val valid = SxTransfer.validCode(key)
+            var separate by remember(uri) { mutableStateOf(false) }
+            var toDirectory by remember(uri) { mutableStateOf(!fromIndex && direct && fileAccess) }
+            val needsAccess = (fromIndex || toDirectory) && !fileAccess
             AlertDialog(onDismissRequest = { restoreFile = null }, title = { Text(if (fromIndex) "接入现有直读目录" else "恢复已转换游戏") },
                 text = {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        if (fromIndex) Text("就地使用 Horizon.hzdir 旁的资源，无需再次复制游戏。")
-                        else if (direct) Text("将 .hznx 直接展开到固定目录，保留原备份。")
-                        if ((fromIndex || direct) && !fileAccess) {
-                            Text("目录直读需要系统文件权限，Android 11 及以上需允许管理所有文件。")
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(name, style = MaterialTheme.typography.titleSmall)
+                        if (fromIndex) Text("就地使用 Horizon.hzdir 旁的资源。请使用直读恢复码。")
+                        else {
+                            if (direct) RestoreOption("展开到固定目录", toDirectory) { toDirectory = it }
+                            Text(if (toDirectory) "将游戏资源展开到固定目录，保留原备份。"
+                                else "恢复到应用内，保留原备份。")
+                            RestoreOption("恢复为独立副本", separate) { separate = it }
+                            Text(if (separate) "另建游戏卡片，占用一份游戏空间。原游戏与存档不变。"
+                                else "已有相同游戏时跳过。要重新导入，请勾选上方选项。",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (needsAccess) {
+                            Text("目录直读需要系统文件权限。Android 11 及以上需允许管理所有文件。")
                             SecondaryButton("设置直读权限") { openAccess() }
                         }
-                        Text("备份含可执行文件，只恢复自己导出的游戏。本机可直接恢复。换机或重装后，请填入导出时自己保存的恢复码，切勿使用他人提供的码。")
-                        OutlinedTextField(value = code, onValueChange = { code = it.trim().take(64) },
-                            label = { Text("恢复码（本机可留空）") }, singleLine = true)
+                        Text("只恢复自己导出的文件。本机已验证可留空，换机或重装需填写对应恢复码。请勿使用他人提供的码。",
+                            style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(value = code, onValueChange = { code = it },
+                            label = { Text(if (fromIndex) "直读恢复码" else "备份恢复码") }, singleLine = true,
+                            modifier = Modifier.fillMaxWidth(), isError = !valid,
+                            supportingText = {
+                                Text(when {
+                                    key.isEmpty() -> "32 位，支持粘贴带空格或短横线的恢复码"
+                                    !key.all { it in '0'..'9' || it in 'a'..'f' } -> "仅支持数字和字母 A–F，请检查粘贴内容"
+                                    else -> "${key.length} / 32 位"
+                                })
+                            })
                     }
                 },
                 dismissButton = { SecondaryButton("取消", compact = true) { restoreFile = null } },
                 confirmButton = {
-                    PrimaryButton("恢复", compact = true, enabled = !state.running && (fileAccess || !(direct || fromIndex)) && (code.isEmpty() ||
-                        code.matches(Regex("[a-fA-F0-9]{32}")))) {
+                    PrimaryButton(if (separate) "恢复副本" else "恢复", compact = true,
+                        enabled = !state.running && !needsAccess && valid) {
                         restoreFile = null
                         transfer(Intent(this@SxBuildActivity, SxBuildService::class.java).setAction(SxBuildService.RESTORE)
-                            .putExtra("game", uri).putExtra("code", code).putExtra("fromIndex", fromIndex).apply {
+                            .putExtra("game", uri).putExtra("code", key).putExtra("fromIndex", fromIndex)
+                            .putExtra("copyIfPresent", separate).putExtra("toDirectory", toDirectory).apply {
                                 clipData = ClipData.newRawUri("backup", uri)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             })
@@ -878,7 +915,8 @@ class SxBuildActivity : ComponentActivity() {
     }.getOrDefault("")
 
     private data class TransferDocument(val uri: Uri, val name: String)
-    private data class GameCard(val pack: Ported, val canPlay: Boolean, val source: Uri?, val lastBackup: SxTransfer.Receipt?)
+    private data class GameCard(val pack: Ported, val canPlay: Boolean, val source: Uri?,
+                                val lastBackup: SxTransfer.Receipt?, val restored: Boolean)
     private fun extension(name: String) = name.substringAfterLast('.', "").lowercase()
 
     private fun readTransferFolder(tree: Uri): List<TransferDocument> {

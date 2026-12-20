@@ -123,13 +123,37 @@ class SxArchiveTest {
         val transfer = SxTransfer(context, { cancel }) {}
         assertThrows(IllegalStateException::class.java) { transfer.restore(uri, hash.take(32)) }
         cancel = false
-        assertThrows(IllegalStateException::class.java) { transfer.restore(uri, "") }
+        assertTrue(assertThrows(IllegalStateException::class.java) { transfer.restore(uri, "") }
+            .message!!.contains("没有此文件"))
         assertTrue(File(SxGuest.scope(context), "jobs").listFiles()!!.isEmpty())
-        assertTrue(transfer.restore(uri, hash.take(32)).contains("已恢复"))
+        val formatted = hash.take(32).uppercase().chunked(8).joinToString("- \n\u200b")
+        assertTrue(transfer.restore(uri, formatted).contains("已恢复"))
         assertTrue(transfer.restore(uri, "").contains("已有"))
         val port = SxLibrary.packs(context).single()
         assertNotNull(SxLibrary.host(context, port))
         assertEquals(1, File(SxGuest.scope(context), "jobs").listFiles()!!.size)
+        val save = File(port.pack, "saves/user").apply { parentFile!!.mkdirs(); writeText("keep") }
+        val bad = (if (hash.startsWith("a")) "b" else "a") + hash.substring(1, 32)
+        assertThrows(IllegalStateException::class.java) { transfer.restore(uri, bad, copyIfPresent = true) }
+        assertThrows(IllegalArgumentException::class.java) { transfer.restore(uri, formatted + "z", copyIfPresent = true) }
+        assertEquals(1, SxLibrary.packs(context).size)
+        assertTrue(transfer.restore(uri, formatted, copyIfPresent = true).contains("已恢复独立副本"))
+        val copy = SxLibrary.packs(context).single { it.pack != port.pack }
+        assertNotNull(SxLibrary.host(context, copy))
+        assertTrue(SxTransfer.restored(context, copy))
+        assertEquals("keep", save.readText())
+        assertFalse(File(copy.pack, "saves/user").exists())
+        assertEquals(2, File(SxGuest.scope(context), "jobs").listFiles()!!.size)
+    }
+
+    @Test fun recoveryCodeRemovesFormattingWithoutTruncatingOrIgnoringBadCharacters() {
+        val key = "0123456789abcdef".repeat(2)
+        assertEquals(key, SxTransfer.normalizeCode("\uFEFF０１２３４５６７-８９ＡＢＣＤＥＦ\n" + key.takeLast(16)))
+        assertTrue(SxTransfer.validCode(key))
+        assertTrue(SxTransfer.validCode(""))
+        assertFalse(SxTransfer.validCode(SxTransfer.normalizeCode(key + "a")))
+        assertFalse(SxTransfer.validCode(SxTransfer.normalizeCode("Ｏ" + key.drop(1))))
+        assertFalse(SxTransfer.validCode(key.dropLast(1)))
     }
 
     @Test fun fixedFolderExportAndDeletionOnlyAfterRecheckingBothDocumentsAndHnr() {
@@ -188,6 +212,17 @@ class SxArchiveTest {
         assertEquals(original, receipt.source?.uri)
         assertEquals(receipt.code, SxTransfer.latest(app, port)?.code)
         assertEquals(receipt.hash, SxArchive().fingerprint(saved.inputStream()))
+        val stages = mutableListOf<String>()
+        val restore = SxTransfer(app, { false }) { stages.add(it) }
+        assertTrue(restore.restore(output, receipt.code).contains("独立副本"))
+        assertTrue(stages.any { it.contains("正在核对已有游戏") })
+        assertFalse(stages.any { it.contains("正在恢复") })
+        assertEquals(1, SxLibrary.packs(app).size)
+        SxTransfer.select(app, root, true)
+        assertTrue(restore.restore(output, receipt.code, copyIfPresent = true, toDirectory = false).contains("已恢复"))
+        assertTrue(SxTransfer.direct(app))
+        assertEquals(2, SxLibrary.packs(app).size)
+        SxTransfer.select(app, root)
         val copy = saved.readBytes()
         saved.appendText("tampered")
         assertThrows(IllegalStateException::class.java) { transfer.deleteOriginal(receipt) }
@@ -250,7 +285,8 @@ class SxArchiveTest {
         val folder = requireNotNull(SxDirect.folder(linked))
         assertEquals(receipt.code, SxTransfer.directReceipt(linked)?.code)
         assertTrue(transfer.restore(Docs.buildDocumentUri(authority, "primary:" +
-            File(folder, SxDirect.INDEX).relativeTo(storage).invariantSeparatorsPath), "", true).contains("已有"))
+            File(folder, SxDirect.INDEX).relativeTo(storage).invariantSeparatorsPath), "", true,
+            copyIfPresent = true).contains("已接入"))
         assertEquals(1, jobs.listFiles()!!.size)
         assertEquals(root, folder.parentFile)
         assertFalse(work.exists())

@@ -1,6 +1,6 @@
 # Project Horizon
 
-Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidDeck 的基础上整理了游戏与应用入口，正式版提供内置 nx2Arm 和可选装的 Peanuts Native。3.2.0.36 预览版新增 nx2Arm 固定目录直读和内置 HNR 0.40 实验入口。
+Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidDeck 的基础上整理了游戏与应用入口，正式版提供内置 nx2Arm 和可选装的 Peanuts Native。预览版还支持 nx2Arm 固定目录直读、独立副本恢复和内置 HNR 0.40 实验入口。
 
 **[Horizon 主线下载与更新](#android-下载与更新)** · [主线更新记录](#更新记录)
 
@@ -21,12 +21,13 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 
 **[3.2.0.34 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.34)** 支持 Android 8.0 及以上 ARM64 设备。首次安装请[下载 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.34/Project-Horizon-3.2.0.34-arm64.apk)。已安装用户可从「更多 → 更新」选择「稳定版」检查更新。
 
-**[3.2.0.36 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.36-preview)** 支持将 nx2Arm 游戏移到固定目录直接运行，新增内置 HNR 0.40 实验入口，合并 3.2.0.35 的备份恢复与组件更新。[下载预览版 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.36-preview/Project-Horizon-3.2.0.36-arm64.apk)，或在「更多 → 更新」选择「预览版」。安装后无法直接覆盖降级。
+**[3.2.0.37 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.37-preview)** 已有同一份游戏时，可以把 .hznx 备份恢复为独立副本，保留原游戏和存档。[下载预览版 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.37-preview/Project-Horizon-3.2.0.37-arm64.apk)，或在「更多 → 更新」选择「预览版」。安装后无法直接覆盖降级。
 
 3.2.0.34 正式版与 [3.2.0.34 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.34-preview) 使用同一份签名 APK，已安装该预览版的用户无需重装。升级前请先恢复需要保留的 Steam 快照，在游戏内存档并结束会话。
 
 | 版本与下载 | 本版主要变化 |
 | --- | --- |
+| [3.2.0.37 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.37-preview) | 修复 nx2Arm 备份无法重新导入的问题，支持恢复为独立副本、分组粘贴恢复码和临时改用应用内存储。 |
 | [3.2.0.36 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.36-preview) | nx2Arm 固定目录直读、旧游戏迁移、重装后接入原目录，含 HNR 实验入口和组件更新。 |
 | [3.2.0.34 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.34) | 按 Start 打开快捷菜单，新增 5 英寸掌机预设、外接屏缩放和安全边距，改进运行环境管理、下载续传和故障修复。 |
 | [3.2.0.33 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.33-preview) | 新增沉浸式首页和手柄校准，优化 Steam 中文封面、首页流畅度和检测状态。 |
@@ -39,6 +40,12 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 **使用快照前请先在游戏中存档。** 保存会结束 Steam 会话，至少预留 3 GiB。快照仅限同一构建。NPU 需要兼容的骁龙 DSP 和已安装的 Lossless Scaling，调频需要设备支持和用户授权。上述功能仍需真机验证。详见[更新指南](docs/horizon-updates.md)。
 
 ## 更新记录
+
+### 3.2.0.37 预览版
+
+- **重新导入游戏**　选择自己的 .hznx 后，勾选「恢复为独立副本」并点「恢复副本」。新卡片标有「备份恢复」，原游戏和存档保留。需要额外空间，存档单独恢复。默认仍会防止重复导入。
+- **恢复码与存储位置**　支持带空格、换行和短横线的 32 位恢复码。启用固定目录直读后，也可单次选择恢复到应用内。详见[恢复步骤](docs/horizon-game-library.md#转换结果备份与恢复)。
+- **实测**　在 OPPO Pad 3 Pro 上用 .36 导出的约 6.85 GB 备份，分别测试了恢复独立副本和没有本机校验记录时凭码恢复，两次均已进入游戏场景。199 项自动化测试通过。
 
 ### 3.2.0.36 预览版
 

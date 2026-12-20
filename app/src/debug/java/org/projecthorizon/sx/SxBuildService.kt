@@ -315,7 +315,9 @@ class SxBuildService : Service() {
                 }
                 RESTORE -> {
                     summary = transfer.restore(requireNotNull(game), request?.getStringExtra("code").orEmpty(),
-                        request?.getBooleanExtra("fromIndex", false) == true)
+                        request?.getBooleanExtra("fromIndex", false) == true,
+                        copyIfPresent = request?.getBooleanExtra("copyIfPresent", false) == true,
+                        toDirectory = request?.getBooleanExtra("toDirectory", false) == true)
                     succeeded = true
                     return
                 }
