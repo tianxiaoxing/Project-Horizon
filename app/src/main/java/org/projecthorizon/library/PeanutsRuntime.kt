@@ -125,12 +125,19 @@ internal object PeanutsRuntime {
     }
 }
 
-internal enum class SwitchPreference { NX2ARM, PEANUTS, ASK }
+internal enum class SwitchPreference { NX2ARM, PEANUTS, ASK, HNR }
 
 internal fun switchEntry(entries: List<LaunchEntry>, defaultId: String?, preference: SwitchPreference): LaunchEntry? {
     entries.singleOrNull()?.let { return it }
     entries.firstOrNull { it.id == defaultId }?.let { return it }
     if (preference == SwitchPreference.ASK) return null
-    val preferred = entries.filter { (it.runtime == GameRuntime.PEANUTS_NATIVE) == (preference == SwitchPreference.PEANUTS) }
+    val preferred = entries.filter {
+        when (preference) {
+            SwitchPreference.NX2ARM -> it.runtime.usesNx2Arm
+            SwitchPreference.PEANUTS -> it.runtime == GameRuntime.PEANUTS_NATIVE
+            SwitchPreference.HNR -> it.runtime == GameRuntime.HNR
+            SwitchPreference.ASK -> false
+        }
+    }
     return preferred.singleOrNull()
 }

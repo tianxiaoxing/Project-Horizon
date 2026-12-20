@@ -39,6 +39,7 @@ internal data class GameDiscovery(
     val peanuts: PeanutsRuntime.Scan,
     val peanutsInstalled: Boolean,
     val peanutsLaunchable: Boolean,
+    val documents: Set<android.net.Uri> = emptySet(),
 ) {
     companion object {
         fun scan(context: Context, apps: List<HomeApp.LaunchableApp>): GameDiscovery {
@@ -59,7 +60,8 @@ internal data class GameDiscovery(
                 InstalledGameApp(exported ?: main ?: activities.first(), exported != null)
             }
             return GameDiscovery(installed, EmbeddedSwitchPorts.scan(context), deck, PeanutsRuntime.scan(context),
-                PeanutsRuntime.isInstalled(context), PeanutsRuntime.canLaunch(context))
+                PeanutsRuntime.isInstalled(context), PeanutsRuntime.canLaunch(context),
+                context.contentResolver.persistedUriPermissions.filter { it.isReadPermission }.mapTo(hashSetOf()) { it.uri })
         }
     }
 }

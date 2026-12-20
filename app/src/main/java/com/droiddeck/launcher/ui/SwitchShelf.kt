@@ -2,6 +2,7 @@ package com.droiddeck.launcher.ui
 
 import android.content.Intent
 import android.widget.Toast
+import org.hnr.experimental.HnrPlatform
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
 import org.projecthorizon.library.PeanutsRuntime
@@ -50,7 +51,8 @@ internal fun SwitchShelf(modifier: Modifier, canTest: Boolean, maintenance: Bool
             ToggleRow(host, "switch-peanuts", stringResource(R.string.horizon_switch_peanuts), null,
                 library.peanutsEnabled, enabled = canTest, onChange = library::enablePeanuts)
             ChoiceRow(host, "switch-preference", stringResource(R.string.horizon_switch_preference), null,
-                listOf(SwitchPreference.NX2ARM to "nx2Arm", SwitchPreference.PEANUTS to "Peanuts Native",
+                listOfNotNull(SwitchPreference.NX2ARM to "nx2Arm", SwitchPreference.PEANUTS to "Peanuts Native",
+                    if (HnrPlatform.available) SwitchPreference.HNR to "HNR" else null,
                     SwitchPreference.ASK to stringResource(R.string.horizon_switch_ask)),
                 library.switchPreference, enabled = canTest, onPick = library::preferSwitch)
             if (maintenance) {
@@ -66,6 +68,7 @@ internal fun SwitchShelf(modifier: Modifier, canTest: Boolean, maintenance: Bool
                     enabled = canTest, onClick = library.refreshSources)
             }
         }
+        if (HnrPlatform.available) HnrShelf(canTest)
         PeanutsUpdates(canTest)
         HorizonWorkspaceSection(stringResource(R.string.horizon_peanuts_folder)) {
             Text(stringResource(R.string.horizon_peanuts_folder_hint))

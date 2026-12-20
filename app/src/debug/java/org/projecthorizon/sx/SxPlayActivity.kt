@@ -38,6 +38,7 @@ class SxPlayActivity : Activity(), SurfaceHolder.Callback, InputManager.InputDev
         val host = pack?.let { SxLibrary.host(this, it) }
         legacyHost = host?.name == "libdmplay.so"
         if (pack == null || host == null || !runCatching {
+                SxDirect.prepare(pack)
                 System.load(host.path)
                 // The OPPO Pad 3 Pro's Adreno 750 driver crashes compiling this
                 // build's unused compute pipelines at startup. Keep compilation on demand.
@@ -47,8 +48,10 @@ class SxPlayActivity : Activity(), SurfaceHolder.Callback, InputManager.InputDev
                 ) arrayOf("DM_VK_COMPUTE_WARM_MAX=0") else emptyArray()
                 Native.start(pack.pack.path, SxGuest.scope(this).path, pack.titleId,
                     resources.displayMetrics.densityDpi, environment, this)
-            }.getOrDefault(false)) {
-            Toast.makeText(this, "Switch 原生宿主启动失败，请重新转换或查看设备日志", Toast.LENGTH_LONG).show()
+            }.onFailure { android.util.Log.e("Horizon", "Switch launch failed", it) }.getOrDefault(false)) {
+            val reason = if (pack != null && SxDirect.folder(pack) != null)
+                "直读游戏启动失败，请检查固定目录、存储权限和运行库" else "Switch 原生宿主启动失败，请检查运行库或设备日志"
+            Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
             end()
             return
         }

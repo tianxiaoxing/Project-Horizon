@@ -1,6 +1,6 @@
 # Project Horizon
 
-Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidDeck 的基础上整理了游戏与应用入口，并提供内置 nx2Arm 和可选装的 Peanuts Native 两套 Switch 运行环境。
+Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidDeck 的基础上整理了游戏与应用入口，正式版提供内置 nx2Arm 和可选装的 Peanuts Native。3.2.0.36 预览版新增 nx2Arm 固定目录直读和内置 HNR 0.40 实验入口。
 
 **[Horizon 主线下载与更新](#android-下载与更新)** · [主线更新记录](#更新记录)
 
@@ -19,15 +19,16 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 
 ## Android 下载与更新
 
-**[3.2.0.31 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.31)** 支持 Android 8.0 及以上 ARM64 设备。首次安装请[下载 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.31/Project-Horizon-3.2.0.31-arm64.apk)。已安装用户可从「更多 → 更新」选择「稳定版」检查更新。
+**[3.2.0.34 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.34)** 支持 Android 8.0 及以上 ARM64 设备。首次安装请[下载 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.34/Project-Horizon-3.2.0.34-arm64.apk)。已安装用户可从「更多 → 更新」选择「稳定版」检查更新。
 
-**[3.2.0.34 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.34-preview)** 新增启动器快捷菜单、5 英寸掌机布局、外接屏设置和运行环境修复入口。[下载预览版 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.34-preview/Project-Horizon-3.2.0.34-arm64.apk)，或在「更多 → 更新」选择「预览版」检查更新。安装后无法直接覆盖降级到旧版。
+**[3.2.0.36 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.36-preview)** 支持将 nx2Arm 游戏移到固定目录直接运行，新增内置 HNR 0.40 实验入口，合并 3.2.0.35 的备份恢复与组件更新。[下载预览版 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.36-preview/Project-Horizon-3.2.0.36-arm64.apk)，或在「更多 → 更新」选择「预览版」。安装后无法直接覆盖降级。
 
-3.2.0.31 正式版与 [3.2.0.31 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.31-preview) 使用同一份签名 APK，已安装该预览版的用户无需重装。升级前请先恢复需要保留的 Steam 快照，在游戏内存档并结束会话。
+3.2.0.34 正式版与 [3.2.0.34 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.34-preview) 使用同一份签名 APK，已安装该预览版的用户无需重装。升级前请先恢复需要保留的 Steam 快照，在游戏内存档并结束会话。
 
 | 版本与下载 | 本版主要变化 |
 | --- | --- |
-| [3.2.0.34 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.34-preview) | 按 Start 打开快捷菜单，新增 5 英寸掌机预设、外接屏缩放和安全边距，改进运行环境管理、下载续传和故障修复。 |
+| [3.2.0.36 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.36-preview) | nx2Arm 固定目录直读、旧游戏迁移、重装后接入原目录，含 HNR 实验入口和组件更新。 |
+| [3.2.0.34 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.34) | 按 Start 打开快捷菜单，新增 5 英寸掌机预设、外接屏缩放和安全边距，改进运行环境管理、下载续传和故障修复。 |
 | [3.2.0.33 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.33-preview) | 新增沉浸式首页和手柄校准，优化 Steam 中文封面、首页流畅度和检测状态。 |
 | [3.2.0.31 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.31) | 手机默认横屏、6 / 7 英寸掌机布局、手柄导航和 16 KB 音频库对齐修复。 |
 | [3.2.0.29 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.29-preview) | Steam 会话快照、骁龙 NPU 辅助插帧、ZeroFG 和默认只读的功耗面板。 |
@@ -39,7 +40,20 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 
 ## 更新记录
 
-### 3.2.0.34 预览版
+### 3.2.0.36 预览版
+
+- **固定目录直读**　在 Switch 的内置 nx2Arm 游戏库打开「环境设置」，选择直读目录。新游戏转换后从本机或 SD 卡读取 RomFS 和 DLC。原生运行库、模块、设置和存档留在应用内。Android 11 及以上需要手动允许管理所有文件。普通备份模式无需这项权限。
+- **旧游戏迁移**　游戏卡片点「移到固定目录」。首次移动需要临时空间，逐文件校验成功后清理内部资源副本。旧 XCI 和已有备份不会自动删除。
+- **重装接入**　请单独保存直读恢复码、备份存档并保留整个游戏目录。在「接入目录 / 恢复备份」选择目录中的`Horizon.hzdir`。原有 .hznx 备份可直接展开到固定目录。详见[固定目录直读指南](docs/horizon-game-library.md#固定目录直读)。
+- **验证范围**　177 项自动化测试通过，包括模拟迁移、目录断开与重接、文件内容校验和小屏入口。大型游戏、SD 卡读速和 HNR 出帧尚未实机验证。
+
+#### 一并发布的 3.2.0.35 功能
+
+- **内置 HNR 0.40**　在 Switch 运行环境导入个人运行资料和固件后，可添加 XCI / NSP 原文件，跳过 nx2Arm 预转换。HNR 需保留原文件，存档独立。同一游戏可切换 HNR、nx2Arm、花生入口。
+- **备份与恢复**　可将已转换的游戏导出为 .hznx 并恢复，支持固定目录自动备份。备份验证后，可自行确认删除符合条件的原 XCI。已关联 HNR 的原文件受保护。
+- **上游组件**　修复花生四段版本号识别，支持 0.2.2.1。PC 运行环境与商店组件分别显示更新信息。
+
+### 3.2.0.34 正式版
 
 - **快捷菜单**　在启动器按 Start、F10 或长按导航标签。可恢复会话、打开手柄校准、调节全屏和壁纸声音。沉浸式首页选中封面后，X 启动、A 查看详情、Y 切换收藏。修复返回时焦点丢失，改进扳机行程显示和会话菜单的摇杆校准。
 - **掌机与外接屏**　新增 5 英寸预设，支持手选 5、6、7 英寸布局。独立外接屏可单独调节缩放和安全边距。详见[快捷菜单与掌机设置](docs/horizon-game-library.md#快捷菜单)。

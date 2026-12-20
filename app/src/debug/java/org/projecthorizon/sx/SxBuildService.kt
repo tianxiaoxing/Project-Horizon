@@ -31,16 +31,21 @@ import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
 
 class SxBuildService : Service() {
-    data class State(
+    internal data class State(
         val running: Boolean = false,
         val text: String = "",
         val percent: Int? = null,
         val operation: String = "",
         val succeeded: Boolean = false,
+        val receipt: SxTransfer.Receipt? = null,
     )
 
     companion object {
-        val state = MutableStateFlow(State())
+        internal val state = MutableStateFlow(State())
+        const val EXPORT = "export-game"
+        const val MOVE = "move-game"
+        const val RESTORE = "restore-game"
+        const val DELETE_XCI = "delete-original-xci"
         val extensions = setOf("xci", "nsp", "nsz", "xcz")
         private const val CHANNEL = "switch-builds"
         private const val NOTIFICATION = 3202
@@ -84,6 +89,10 @@ class SxBuildService : Service() {
         val ext = intent?.getStringExtra("extension")
         val prepare = intent?.action == "prepare"
         val operation = when {
+            intent?.action == EXPORT -> EXPORT
+            intent?.action == MOVE -> MOVE
+            intent?.action == RESTORE -> RESTORE
+            intent?.action == DELETE_XCI -> DELETE_XCI
             intent?.action == RESTORE_PROFILES -> RESTORE_PROFILES
             intent?.action == BUNDLED_PROFILES -> BUNDLED_PROFILES
             profiles != null -> "profiles"
@@ -100,7 +109,8 @@ class SxBuildService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Switch 转换", NotificationManager.IMPORTANCE_LOW),
         )
-        state.value = State(true, "准备移植环境", operation = operation)
+        val previous = state.value.receipt?.takeIf { operation == DELETE_XCI && it.hash == intent?.getStringExtra("receipt") }
+        state.value = State(true, "正在准备任务", operation = operation)
         try {
             startForeground(NOTIFICATION, notification(state.value))
         } catch (_: IllegalStateException) {
@@ -109,7 +119,7 @@ class SxBuildService : Service() {
             return START_NOT_STICKY
         }
         SxSessionState.converting = true
-        Thread({ build(game, keys, ext, profiles, firmware, experiment, edge, operation) }, "HorizonSwitchPort").start()
+        Thread({ build(game, keys, ext, profiles, firmware, experiment, edge, operation, intent, previous) }, "HorizonSwitchPort").start()
         return START_NOT_STICKY
     }
 
@@ -286,11 +296,37 @@ class SxBuildService : Service() {
     @OptIn(ExperimentalPathApi::class)
     private fun build(
         game: Uri?, keys: Uri?, ext: String?, profiles: Uri?, firmware: Uri?, experimental: Boolean, edge: Boolean, operation: String,
+        request: Intent?, previous: SxTransfer.Receipt?,
     ) {
         var input: File? = null
         var summary = "Switch 移植任务已中断"
         var succeeded = false
+        var receipt: SxTransfer.Receipt? = null
+        val transfer = SxTransfer(this, { cancel }) { update(it) }
         try {
+            when (operation) {
+                EXPORT, MOVE -> {
+                    val port = SxLibrary.resolve(this, request?.getStringExtra("pack").orEmpty(),
+                        request?.getStringExtra("id").orEmpty()) ?: error("已转换的游戏不存在")
+                    receipt = if (operation == MOVE) transfer.move(port) else transfer.export(port)
+                    summary = (if (operation == MOVE) "已移到固定目录 · " else "备份已验证 · ") + receipt.name
+                    succeeded = true
+                    return
+                }
+                RESTORE -> {
+                    summary = transfer.restore(requireNotNull(game), request?.getStringExtra("code").orEmpty(),
+                        request?.getBooleanExtra("fromIndex", false) == true)
+                    succeeded = true
+                    return
+                }
+                DELETE_XCI -> {
+                    transfer.deleteOriginal(requireNotNull(previous) { "确认已过期，请重新导出" })
+                    receipt = previous.copy(source = null)
+                    summary = "已删除原 XCI，已转换的游戏仍保留"
+                    succeeded = true
+                    return
+                }
+            }
             val scope = SxGuest.scope(this)
             val paths = AppPaths(this)
             val profileSlots = SxProfileSlots(paths.nxHome)
@@ -379,11 +415,17 @@ class SxBuildService : Service() {
             verifyPortTools(env, keyFile)
             update("读取选定的游戏文件")
             val size = documentSize(game)
-            copy(game, gameFile) { bytes ->
+            val sourceDigest = if (ext == "xci") MessageDigest.getInstance("SHA-256") else null
+            copy(game, gameFile, digest = sourceDigest) { bytes ->
                 if (size > 0) {
                     val progress = (100.0 * bytes / size).toInt().coerceIn(0, 99)
                     if (state.value.percent != progress) update("读取选定的游戏文件", progress)
                 }
+            }
+            if (sourceDigest != null) {
+                val hash = SxArchive.hex(sourceDigest.digest())
+                File(job, "xci.json").writeText(JSONObject().put("uri", game.toString())
+                    .put("name", request?.getStringExtra("sourceName").orEmpty()).put("hash", hash).toString())
             }
             val systemContents = firmware?.let { prepareFirmware(it, inputs) }
             val ports = File(job, "ports").apply { check(mkdir()) }
@@ -442,14 +484,26 @@ class SxBuildService : Service() {
             check(marker.renameTo(File(job, "completed"))) { "无法登记游戏数据包" }
             summary = "已登记 ${port.name} · nx2Arm " + if (edge) "Edge" else "基础版"
             succeeded = true
+            inputs.deleteRecursively()
+            if (SxTransfer.directory(this) != null) {
+                val direct = SxTransfer.direct(this)
+                try {
+                    receipt = if (direct) transfer.move(port) else transfer.export(port)
+                    summary = (if (direct) "转换完成，已切换目录直读 · " else "转换完成，备份已验证 · ") + receipt.name
+                } catch (e: Exception) {
+                    summary = "转换完成，原文件已保留。" + (if (direct) "目录直读" else "备份") +
+                        "未完成 · " + (e.message ?: "写入失败")
+                }
+            }
         } catch (e: Exception) {
-            summary = if (cancel) "任务已取消" else (e.message ?: "Switch 移植失败").take(200)
+            if (operation == DELETE_XCI) receipt = previous
+            summary = if (cancel) "任务已取消" else (e.message ?: "文件处理失败，原游戏未改动").take(200)
         } finally {
             diagnosis = null
             runner = null
             input?.deleteRecursively()
             SxSessionState.converting = false
-            state.value = State(text = summary, operation = operation, succeeded = succeeded)
+            state.value = State(text = summary, operation = operation, succeeded = succeeded, receipt = receipt)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }

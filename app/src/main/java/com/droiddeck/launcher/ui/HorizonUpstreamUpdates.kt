@@ -136,7 +136,16 @@ internal fun HorizonUpstreamUpdates(s: FrontEndState, a: FrontEndActions) {
     HorizonWorkspaceSection(stringResource(R.string.horizon_component_pc)) {
         s.installed?.let { Text(stringResource(R.string.horizon_component_installed, it)) }
         s.available?.let { Text(stringResource(R.string.horizon_component_available, it)) }
-        ComponentRelease(catalog[HorizonComponents.PC])
+        val pc = catalog[HorizonComponents.PC]
+        if (pc?.error == true) Text(stringResource(R.string.horizon_component_catalog_error))
+        if (!pc?.packs.isNullOrEmpty()) {
+            Text("上游近期发布的商店组件", style = MaterialTheme.typography.titleSmall)
+            pc?.packs?.forEach { pack ->
+                SecondaryButton(pack.name + " · " + pack.date + if (pack.matchesHost) " · 与内置版本一致" else " · 版本不同，待适配") {
+                    openUrl(context, "https://github.com/${HorizonComponents.PC}/releases/tag/" + pack.tag)
+                }
+            }
+        }
         Text(stringResource(R.string.horizon_upstream_components_hint), style = MaterialTheme.typography.bodyMedium)
         PcComponentActions { a.onComponentsTab("dxvk") }
     }
@@ -148,7 +157,7 @@ internal fun HorizonUpstreamUpdates(s: FrontEndState, a: FrontEndActions) {
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
     }
     HorizonWorkspaceSection(stringResource(R.string.horizon_component_labs)) {
-        Text(stringResource(R.string.horizon_component_installed, "DroidDeck ${HorizonComponents.DECK_BASE}"))
+        Text("DroidDeck 宿主基线 " + HorizonComponents.DECK_BASE + " · 已选用 0.8.0085 的部分功能")
         Text(stringResource(R.string.horizon_ime_upstream), style = MaterialTheme.typography.bodySmall)
         ComponentRelease(catalog[HorizonComponents.DECK])
         Text(stringResource(R.string.horizon_upstream_source_hint), style = MaterialTheme.typography.bodySmall)

@@ -1,6 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <application>
+        <activity android:name="org.hnr.experimental.RetailActivity" android:exported="false"
+            android:process=":retail" android:screenOrientation="sensorLandscape"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|screenLayout|smallestScreenSize|density|uiMode" />
         <activity android:name="org.projecthorizon.sx.SxBuildActivity" android:exported="false" />
         <activity android:name="org.projecthorizon.sx.SxPlayActivity" android:exported="false" android:enableOnBackInvokedCallback="false" android:process=":play" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode" />
         <service android:name="org.projecthorizon.sx.SxBuildService" android:exported="false" android:foregroundServiceType="dataSync" />

@@ -139,8 +139,8 @@ android {
         buildConfigField 'String', 'HORIZON_LINK_SCHEME', '"' + horizonLinkScheme + '"'
         minSdkVersion 26
         targetSdkVersion 34
-        versionCode 34
-        versionName "3.2.0.34"
+        versionCode 36
+        versionName "3.2.0.36"
         buildConfigField "String", "BUILD_LABEL", "\"${escapedBuildLabel}\""
         buildConfigField "String", "SOURCE_COMMIT", "\"${sourceCommit}\""
         buildConfigField "String", "ANDROID_GRADLE_PLUGIN_VERSION", "\"${com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION}\""
@@ -314,6 +314,17 @@ if (uvcDir) {
 tasks.named('preBuild').configure { dependsOn(stageRuntimeAssets, verifyWattPayload) }
 
 android.sourceSets.main.java.srcDir(rootProject.file('shortcuts/src/protocol/java'))
+
+// Optional local HNR phone runtime, staged by tools/release/stage_hnr.py.
+def hnrDir = layout.buildDirectory.dir('generated/hnr').get().asFile
+def hnrStaged = new File(hnrDir, 'assets/phone-arm64-v8a.zip').isFile()
+android.sourceSets.release.java.srcDir('src/noHnr/java')
+android.sourceSets.debug.java.srcDir(hnrStaged ? 'src/hnr/java' : 'src/noHnr/java')
+if (hnrStaged) {
+    android.sourceSets.debug.java.srcDir(new File(hnrDir, 'java'))
+    android.sourceSets.debug.assets.srcDir(new File(hnrDir, 'assets'))
+    android.sourceSets.debug.jniLibs.srcDir(new File(hnrDir, 'jniLibs'))
+}
 def stageShortcuts = tasks.register('stageShortcuts', Copy) {
     dependsOn(':shortcuts:assembleRelease')
     from(project(':shortcuts').layout.buildDirectory.file('outputs/apk/release/shortcuts-release.apk'))

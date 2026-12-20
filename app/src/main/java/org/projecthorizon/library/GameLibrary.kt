@@ -72,6 +72,7 @@ internal class GameLibrary(
 
     private var handoff: Handoff? = null
     private var embeddedGameId: String? = null
+    private var hnrStarted = 0L
 
     private val pcGames by derivedStateOf {
         localPc().filterNot {
@@ -103,6 +104,19 @@ internal class GameLibrary(
     private val embeddedPlayer = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val game = games.firstOrNull { it.id == embeddedGameId }
         embeddedGameId = null
+        val started = hnrStarted
+        hnrStarted = 0L
+        if (started > 0L) {
+            val info = result.data
+            if (result.resultCode == Activity.RESULT_OK && info?.getBooleanExtra("frame", false) == true && game != null) {
+                val duration = (SystemClock.elapsedRealtime() - started).coerceAtLeast(0)
+                save(game.copy(lastPlayed = System.currentTimeMillis() - duration, playedMillis = game.playedMillis + duration))
+            }
+            if (info?.getBooleanExtra("cleanExit", false) != true) {
+                android.widget.Toast.makeText(activity, info?.getStringExtra("outcome") ?: "HNR 会话意外结束", android.widget.Toast.LENGTH_LONG).show()
+            }
+            return@registerForActivityResult
+        }
         if (result.resultCode == Activity.RESULT_OK && game != null) {
             val duration = result.data?.getLongExtra("horizon.playedMillis", 0L) ?: 0L
             save(game.copy(lastPlayed = System.currentTimeMillis() - duration, playedMillis = game.playedMillis + duration))
@@ -170,7 +184,12 @@ internal class GameLibrary(
             false -> EntryStatus.UNSUPPORTED
             null -> EntryStatus.MISSING
         }
-        GameRuntime.HNR, GameRuntime.PROJECT_ANYWHERE -> EntryStatus.UNSUPPORTED
+        GameRuntime.HNR -> when {
+            !org.hnr.experimental.HnrPlatform.available -> EntryStatus.UNSUPPORTED
+            HnrRuntime.source(entry) !in discovery?.documents.orEmpty() -> EntryStatus.MISSING
+            else -> EntryStatus.READY
+        }
+        GameRuntime.PROJECT_ANYWHERE -> EntryStatus.UNSUPPORTED
         }
     }
 
@@ -256,7 +275,13 @@ internal class GameLibrary(
                     embeddedGameId = game.id
                 }
                 GameRuntime.EMBEDDED_PC -> pcGames[entry.target]?.let(launchPc)
-                GameRuntime.HNR, GameRuntime.PROJECT_ANYWHERE -> error("Unavailable runtime dispatched")
+                GameRuntime.HNR -> {
+                    if (embeddedGameId != null) return
+                    embeddedPlayer.launch(HnrRuntime.intent(activity, game.title, entry))
+                    embeddedGameId = game.id
+                    hnrStarted = SystemClock.elapsedRealtime()
+                }
+                GameRuntime.PROJECT_ANYWHERE -> error("Unavailable runtime dispatched")
             }
         } catch (e: java.io.IOException) {
             message = R.string.horizon_peanuts_file_missing
@@ -296,9 +321,15 @@ internal class GameLibrary(
             ?.let { handoff = Handoff(it.id) }
     }
 
-    fun restoreEmbedded(state: Bundle?) { embeddedGameId = state?.getString("horizon.embeddedGame") }
+    fun restoreEmbedded(state: Bundle?) {
+        embeddedGameId = state?.getString("horizon.embeddedGame")
+        hnrStarted = state?.getLong("horizon.hnrStarted") ?: 0L
+    }
 
-    fun saveEmbedded(outState: Bundle) { outState.putString("horizon.embeddedGame", embeddedGameId) }
+    fun saveEmbedded(outState: Bundle) {
+        outState.putString("horizon.embeddedGame", embeddedGameId)
+        outState.putLong("horizon.hnrStarted", hnrStarted)
+    }
 
     fun pause() {
         val pending = handoff ?: return

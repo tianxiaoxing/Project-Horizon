@@ -21,7 +21,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         if (android.os.Build.VERSION.SDK_INT >= 28 &&
-            Application.getProcessName() in setOf("$packageName:switch_probe", "$packageName:switch_workload")) return
+            Application.getProcessName() in setOf("$packageName:switch_probe", "$packageName:switch_workload", "$packageName:retail")) return
         com.droiddeck.launcher.runtime.NativeGuest.init(this)
         com.droiddeck.launcher.input.PadTuning.init(this)
         com.droiddeck.launcher.session.Onboarding.attach(this)

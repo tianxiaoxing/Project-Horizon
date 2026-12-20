@@ -138,4 +138,22 @@ class RuntimeCenterTest {
         PeanutsRuntime.changeFolder(context, uri)
         assertTrue(resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission })
     }
+
+    @Test fun stagedHnrFileActionsAreReachableOnHandheldAndDisabledDuringPcSessions() {
+        org.junit.Assume.assumeTrue(org.hnr.experimental.HnrPlatform.available)
+        val host = Robolectric.buildActivity(ComponentActivity::class.java).create().get()
+        val library = GameLibrary(host, { emptyList() }, { true }) {}
+        val update = show(state(), library)
+        compose.onNodeWithText("Switch").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        val buttons = listOf("添加 XCI / NSP", "导入配置或固件")
+        for (name in buttons) {
+            val button = compose.onNodeWithText(name)
+            button.performScrollTo()
+            compose.mainClock.advanceTimeBy(500)
+            button.assertIsDisplayed().assertIsEnabled()
+        }
+        update(state(running = true))
+        for (name in buttons) compose.onNodeWithText(name).assertIsNotEnabled()
+    }
 }

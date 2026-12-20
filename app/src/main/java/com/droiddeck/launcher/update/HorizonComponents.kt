@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.BuildConfig
 import com.droiddeck.launcher.session.OfflineMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -39,7 +40,8 @@ internal object HorizonComponents {
 
     data class Release(val tag: String, val notes: String, val apk: AppUpdates.Apk? = null, val assets: List<String>)
     data class Feature(val title: String, val commit: String, val pr: Int?)
-    data class Result(val release: Release? = null, val error: Boolean = false)
+    data class StorePack(val name: String, val date: String, val matchesHost: Boolean, val tag: String)
+    data class Result(val release: Release? = null, val error: Boolean = false, val packs: List<StorePack> = emptyList())
 
     var policy by mutableStateOf(Policy.AUTO)
         private set
@@ -75,8 +77,10 @@ internal object HorizonComponents {
             for (repo in repositories) {
                 val result = withContext(Dispatchers.IO) {
                     catchLookup(repo) {
-                        val json = JSONObject(AppUpdates.get(context, "https://api.github.com/repos/$repo/releases/latest"))
-                        Result(readRelease(repo, json))
+                        val releases = "https://api.github.com/repos/$repo/releases"
+                        if (repo == PC) {
+                            Result(packs = storePacks(JSONArray(AppUpdates.get(context, "$releases?per_page=30"))))
+                        } else Result(readRelease(repo, JSONObject(AppUpdates.get(context, "$releases/latest"))))
                     } ?: Result(error = true)
                 }
                 results = results + (repo to result)
@@ -102,6 +106,29 @@ internal object HorizonComponents {
         null
     }
 
+    // Components publishes each pack independently. GitHub's latest tag is not a PC runtime version.
+    internal fun storePacks(releases: JSONArray): List<StorePack> {
+        val pins = mapOf("Ubisoft" to BuildConfig.PACK_UBISOFT_SHA256, "Rockstar" to BuildConfig.PACK_ROCKSTAR_SHA256,
+            "Epic" to BuildConfig.PACK_EPIC_SHA256, "Xbox" to BuildConfig.PACK_XBOX_SHA256)
+        val published = (0 until releases.length()).mapNotNull(releases::optJSONObject)
+            .filterNot { it.optBoolean("draft") || it.optBoolean("prerelease") }
+            .sortedByDescending { it.optString("published_at") }
+        return pins.mapNotNull { (label, pin) ->
+            val name = label.lowercase()
+            val release = published.firstOrNull { it.optString("tag_name").startsWith("pack-$name-") }
+                ?: return@mapNotNull null
+            val tag = release.getString("tag_name")
+            val assets = release.optJSONArray("assets") ?: return@mapNotNull null
+            val asset = (0 until assets.length()).mapNotNull(assets::optJSONObject).singleOrNull {
+                it.optString("name") == "$name.tar.zst" && it.optString("state") == "uploaded" &&
+                    it.optString("browser_download_url") == "https://github.com/$PC/releases/download/$tag/$name.tar.zst"
+            } ?: return@mapNotNull null
+            val sha = asset.optString("digest").removePrefix("sha256:")
+            if (!Regex("[a-f0-9]{64}").matches(sha) || tag != "pack-$name-" + sha.take(16)) return@mapNotNull null
+            StorePack(label, release.optString("published_at").take(10), sha == pin, tag)
+        }
+    }
+
     internal fun readRelease(repo: String, json: JSONObject): Release {
         val tag = json.getString("tag_name")
         val assets = json.optJSONArray("assets") ?: JSONArray()
@@ -111,13 +138,14 @@ internal object HorizonComponents {
     }
 
     private fun peanutsApk(tag: String, assets: List<JSONObject>): AppUpdates.Apk? {
-        val version = Regex("v(\\d{1,2})\\.(\\d{1,2})\\.(\\d{1,2})-(\\d{1,2})").matchEntire(tag)
+        val version = Regex("v(\\d{1,2})\\.(\\d{1,2})\\.(\\d{1,2})(?:\\.(\\d{1,2}))?-\\d{1,2}").matchEntire(tag)
             ?: return null
-        val (major, minor, patch) = version.destructured
-        // The release's suffix is a GitHub packaging revision. Android uses only the app version.
-        val code = major.toInt() * 10_000_000 + minor.toInt() * 100_000 + patch.toInt() * 100
+        val (major, minor, patch, hotfix) = version.destructured
+        // 0.2.2.1-1 is Android build 200201. The final dash suffix is packaging only.
+        val code = major.toInt() * 10_000_000 + minor.toInt() * 100_000 + patch.toInt() * 100 +
+            (hotfix.toIntOrNull() ?: 0)
         if (code < PEANUTS_MIN_BUILD) return null
-        val name = "PeanutsNative-$major.$minor.$patch.apk"
+        val name = "PeanutsNative-" + tag.substringBefore('-').removePrefix("v") + ".apk"
         val url = "https://github.com/$PEANUTS/releases/download/$tag/$name"
         val asset = assets.singleOrNull { it.optString("name") == name && it.optString("state") == "uploaded" &&
             it.optString("browser_download_url") == url } ?: return null

@@ -2,6 +2,16 @@
 
 「更多 → 更新」从 [Project Horizon Releases](https://github.com/tianxiaoxing/Project-Horizon/releases) 查询版本。在更新页可选择稳定版或预览版，并通过 Android 安装器确认覆盖安装。
 
+## 3.2.0.36 预览版
+
+新增 [nx2Arm 固定目录直读](horizon-game-library.md#固定目录直读)。升级保留已有游戏和备份策略，用户按需授权和迁移。启用后只保留一份大型游戏资源，手动导出的备份除外。若需要降级，请先在直读目录可访问时导出完整 .hznx 及存档，旧版不能识别 .hzdir。
+
+## 3.2.0.35 功能（随 3.2.0.36 一并发布）
+
+- [Peanuts Native 0.2.2.1](https://github.com/igawa6/peanuts-native/releases/tag/v0.2.2.1-1) 的 Android 版本号为 200201。更新页同时识别三段和四段版本号，继续核对官方资源、包名和签名。安装仍由 Android 确认。
+- nx2Arm 保留 v0.5.0-alpha01 和对应的 rolling r1 配置。新增[转换结果的导出与恢复](horizon-game-library.md#转换结果备份与恢复)。本次预览包内含 HNR 0.40 实验入口，直读原文件时需保留 XCI 或 NSP。
+- DroidDeck 宿主基线仍为 0.7.11。更新页区分已选用的 0.8.0085 功能、PC 运行环境版本与最近 30 条公开发布中的商店组件。组件按发布时间选取，比较官方资源摘要与当前构建锁定的摘要，差异项需适配后再替换。
+
 ## 运行环境与修复
 
 3.2.0.34 起，在启动器按 Start / F10 或进入更新页，选择「运行环境与修复」。

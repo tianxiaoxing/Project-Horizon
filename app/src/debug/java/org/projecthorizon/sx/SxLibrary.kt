@@ -6,6 +6,16 @@ import com.nx.android.domain.Ported
 import java.io.File
 
 object SxLibrary {
+    fun original(port: Ported): android.net.Uri? {
+        val file = File(port.pack.parentFile!!.parentFile, "xci.json")
+        if (!file.isFile) return null
+        return try {
+            android.net.Uri.parse(org.json.JSONObject(file.readText()).getString("uri"))
+        } catch (e: Exception) {
+            android.util.Log.w("Horizon", "Cannot read original document reference", e)
+            null
+        }
+    }
     private val TITLE_ID = Regex("[0-9A-Fa-f]{16}")
     private val JOB_ID = Regex("[0-9a-f-]{36}")
 
@@ -24,7 +34,9 @@ object SxLibrary {
         val dir = File(job, "ports").canonicalFile
         val pack = File(path).canonicalFile
         if (!pack.isDirectory || !pack.name.endsWith("-data") || pack.parentFile != dir) return null
-        LibraryFileScanner.portFromPack(pack, File(job, "runtimes"))
+        val port = LibraryFileScanner.portFromPack(pack, File(job, "runtimes")) ?: return null
+        val dirRoot = SxDirect.folder(port)
+        if (dirRoot == null) port else port.copy(romfsAt = File(dirRoot, "RomFS").path)
     }.getOrNull()
 
     fun resolve(context: Context, path: String, titleId: String): Ported? {
@@ -42,7 +54,9 @@ object SxLibrary {
         val runtime = File(runtimes, pack.titleId.lowercase()).canonicalFile
         if (runtime.parentFile != runtimes || runtimes.parentFile != job) return null
         val marker = pack.marker ?: return null
-        if (pack.romfsAt.isNotEmpty() && !File(pack.romfsAt).canonicalFile.toPath()
+        if (SxDirect.folder(pack) != null) {
+            if (!SxDirect.readable(pack)) return null
+        } else if (pack.romfsAt.isNotEmpty() && !File(pack.romfsAt).canonicalFile.toPath()
                 .startsWith(File(job, "work").canonicalFile.toPath())) return null
         val host = File(runtime, marker.hostName)
         if (host.canonicalFile != host || !host.isFile) return null
