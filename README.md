@@ -1,6 +1,6 @@
 # Project Horizon
 
-Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidDeck 的基础上整理了游戏与应用入口，正式版提供内置 nx2Arm 和可选装的 Peanuts Native。预览版还支持 nx2Arm 固定目录直读、独立副本恢复和内置 HNR 0.40 实验入口。
+Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidDeck 的基础上整理了游戏与应用入口，正式版提供内置 nx2Arm 和可选装的 Peanuts Native，并支持 nx2Arm 固定目录直读、独立副本恢复和内置 HNR 0.40 实验入口。
 
 **[Horizon 主线下载与更新](#android-下载与更新)** · [主线更新记录](#更新记录)
 
@@ -19,15 +19,15 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 
 ## Android 下载与更新
 
-**[3.2.0.34 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.34)** 支持 Android 8.0 及以上 ARM64 设备。首次安装请[下载 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.34/Project-Horizon-3.2.0.34-arm64.apk)。已安装用户可从「更多 → 更新」选择「稳定版」检查更新。
+**[3.2.0.38 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.38)** 支持 Android 8.0 及以上 ARM64 设备。首次安装请[下载 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.38/Project-Horizon-3.2.0.38-arm64.apk)。已安装用户可从「更多 → 更新」选择「稳定版」检查更新。
 
-**[3.2.0.38 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.38-preview)** 内置 nx2Arm 支持精简直读游戏占用、并行迁移和按需删除已编译游戏。[下载预览版 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.38-preview/Project-Horizon-3.2.0.38-arm64.apk)，或在「更多 → 更新」选择「预览版」。安装后无法直接覆盖降级。
+内置 nx2Arm 支持精简直读游戏占用、并行迁移和按需删除已编译游戏。**[3.2.0.38 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.38-preview)** 仍保留供预览渠道使用。[下载预览版 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.38-preview/Project-Horizon-3.2.0.38-arm64.apk)，或在「更多 → 更新」选择「预览版」。安装后无法直接覆盖降级。
 
-3.2.0.34 正式版与 [3.2.0.34 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.34-preview) 使用同一份签名 APK，已安装该预览版的用户无需重装。升级前请先恢复需要保留的 Steam 快照，在游戏内存档并结束会话。
+3.2.0.38 正式版与 [3.2.0.38 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.38-preview) 使用同一份签名 APK，已安装该预览版的用户无需重装。升级前请先恢复需要保留的 Steam 快照，在游戏内存档并结束会话。
 
 | 版本与下载 | 本版主要变化 |
 | --- | --- |
-| [3.2.0.38 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.38-preview) | nx2Arm 分组并行迁移、按需加载大型运行文件，删除游戏时可分别保留存档和配置。 |
+| [3.2.0.38 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.38) · [预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.38-preview) | nx2Arm 分组并行迁移、按需加载大型运行文件，删除游戏时可分别保留存档和配置。 |
 | [3.2.0.37 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.37-preview) | 修复 nx2Arm 备份无法重新导入的问题，支持恢复为独立副本、分组粘贴恢复码和临时改用应用内存储。 |
 | [3.2.0.36 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.36-preview) | nx2Arm 固定目录直读、旧游戏迁移、重装后接入原目录，含 HNR 实验入口和组件更新。 |
 | [3.2.0.34 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.34) | 按 Start 打开快捷菜单，新增 5 英寸掌机预设、外接屏缩放和安全边距，改进运行环境管理、下载续传和故障修复。 |
@@ -42,7 +42,7 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 
 ## 更新记录
 
-### 3.2.0.38 预览版
+### 3.2.0.38 正式版
 
 - **精简占用**　新迁移或重新接入的直读游戏按需加载大型模块，已有直读游戏点「精简占用」即可。保持原索引和恢复码不变。正常退出或导出后回收相同的临时文件。
 - **迁移与校验**　分组并行写入和回读，核验完成后才切换位置。迁移过程中仍需额外空间。
