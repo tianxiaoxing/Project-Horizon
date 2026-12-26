@@ -100,9 +100,21 @@ Steam 游戏详情和会话菜单的单个游戏配置中可以展开 **Steam �
 
 文件名中只有一个清晰的 16 位 Switch Title ID 时会合并至已有游戏卡。没有编号时可编辑游戏信息补上。同一游戏可指定默认入口，或在全局偏好中选择 HNR、nx2Arm、花生或每次询问。HNR 的实际游戏兼容性、手柄与存档待设备验证。
 
-使用 [HNR 0.40 对应源码](https://github.com/tianxiaoxing/Project-Horizon/tree/hnr-v0.40-test)和[同版本 HNR 安装包](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/hnr-v0.40-test)准备运行组件。本地构建时先运行 `python tools/release/stage_hnr.py <HNR仓库> <HNR-0.40-test.apk>`，再执行 Gradle debug 构建。脚本核对匹配的本地 APK，提取 ARM64 本机模式所需组件及声明，配合对应的 Java 源码。生成目录在 `app/build/generated/hnr`，执行 clean 后须重新准备。未准备时不提供此入口。
+### 内嵌 HNR 的构建
+
+在主工程目录操作。取 [HNR 0.40 源码](https://github.com/tianxiaoxing/Project-Horizon/tree/hnr-v0.40-test)对应的标签 `hnr-v0.40-test`，将下方路径替换为实际位置。要复现 .39 的内嵌版，在这份 HNR 源码上应用一次[配套补丁](../tools/release/hnr-y700.patch)，再从[本版 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.39-preview)提取运行组件。
+
+```sh
+git -C ../hnr apply --check "$PWD/tools/release/hnr-y700.patch"
+git -C ../hnr apply "$PWD/tools/release/hnr-y700.patch"
+python tools/release/stage_hnr.py ../hnr Project-Horizon-3.2.0.39-arm64.apk
+```
+
+脚本会核对安装包摘要，准备 Java 源文件、ARM64 原生库、手机运行模块及授权说明。也可以用未打补丁的 0.40 源码和[对应的独立版 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/hnr-v0.40-test)准备基础版，后者没有 Y700 专用优化。暂存位置为 `app/build/generated/hnr`。之后按原流程构建 Gradle debug 变体。执行 clean 后需重新准备，未准备时不提供此入口。
 
 ## Switch 运行环境
+
+从 .39 起，内置 nx2Arm 支持按编译副本校正镜像与倒置，详情也可以交给已安装的 Eden 打开原文件。参见[画面校正、Eden 和兼容记录](horizon-switch-compatibility.md)。
 
 打开 **Switch → 运行环境**。现有安装默认继续启用内置 nx2Arm，停用时保留已转换游戏、配置与存档。Peanuts Native 使用独立 APK，从同页检查官方版本并交给 Android 安装器确认。两个环境可分别启用或停用。
 

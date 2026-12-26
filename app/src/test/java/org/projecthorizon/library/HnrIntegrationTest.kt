@@ -3,6 +3,7 @@ package org.projecthorizon.library
 import android.net.Uri
 import android.provider.DocumentsContract
 import com.droiddeck.launcher.update.HorizonComponents
+import com.droiddeck.launcher.core.AppUiPrefs
 import org.hnr.experimental.HnrPlatform
 import org.json.JSONArray
 import org.json.JSONObject
@@ -53,6 +54,42 @@ class HnrIntegrationTest {
         assertTrue(info.processName.endsWith(":retail"))
         assertTrue(android.app.Activity::class.java.isAssignableFrom(Class.forName(info.name, false, ctx.classLoader)))
         ctx.assets.open("phone-arm64-v8a.zip").use { assertEquals(80, it.read()) }
+    }
+
+    @Test fun embeddedPlayerReceivesTheY700ChoiceEvenIfThePadArrivesMidGame() {
+        assumeTrue(HnrPlatform.available)
+        val ctx = RuntimeEnvironment.getApplication()
+        val entry = HnrRuntime.game(uri, "Example.xci").entries.single()
+        fun enabled() = HnrRuntime.intent(ctx, "Example", entry).getBooleanExtra("y700Handheld", false)
+        org.robolectric.shadows.ShadowBuild.setManufacturer("Lenovo")
+        org.robolectric.shadows.ShadowBuild.setModel("TB321FU")
+        assertTrue(enabled())
+        AppUiPrefs.setHandheldMode(ctx, AppUiPrefs.HANDHELD_OFF)
+        assertFalse(enabled())
+        org.robolectric.shadows.ShadowBuild.setModel("TB322FU")
+        AppUiPrefs.setHandheldMode(ctx, AppUiPrefs.HANDHELD_AUTO)
+        assertFalse(enabled())
+        AppUiPrefs.setHandheldMode(ctx, AppUiPrefs.HANDHELD_Y700)
+        assertTrue(enabled())
+    }
+
+    @Test fun embeddedPlayerReceivesHardwarePerformanceSeparatelyFromLayout() {
+        assumeTrue(HnrPlatform.available)
+        val ctx = RuntimeEnvironment.getApplication()
+        val entry = HnrRuntime.game(uri, "Example.xci").entries.single()
+        fun flag() = HnrRuntime.intent(ctx, "Example", entry).getBooleanExtra("y700Performance", false)
+        org.robolectric.shadows.ShadowBuild.setManufacturer("Lenovo")
+        org.robolectric.shadows.ShadowBuild.setModel("TB321FU")
+        org.robolectric.util.ReflectionHelpers.setStaticField(android.os.Build::class.java, "SOC_MODEL", "SM8650")
+        AppUiPrefs.setHandheldMode(ctx, AppUiPrefs.HANDHELD_OFF)
+        assertTrue(flag())
+        AppUiPrefs.setY700Performance(ctx, false)
+        assertFalse(flag())
+        AppUiPrefs.setY700Performance(ctx, true)
+        assertTrue(flag())
+        org.robolectric.shadows.ShadowBuild.setModel("TB322FU")
+        AppUiPrefs.setHandheldMode(ctx, AppUiPrefs.HANDHELD_Y700)
+        assertFalse(flag())
     }
 
     @Test fun officialPeanutsHotfixIsRecognisedWithoutWeakeningAssetChecks() {

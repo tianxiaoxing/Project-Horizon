@@ -1,0 +1,1721 @@
+HNR 0.40-test (daa794272335df8fb89fe070b49deb07875be052) to Horizon 3.2.0.39 embedded Y700 sources
+
+MIT License
+
+Copyright (c) 2026 HNR contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+diff --git a/android/Build.ps1 b/android/Build.ps1
+--- a/android/Build.ps1
++++ b/android/Build.ps1
+@@ -70,7 +70,7 @@
+ Run $java @('-cp',"$kotlinDir/lib/*",'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
+     '-kotlin-home',$kotlinDir,'-jvm-target','11','-classpath',"$classes;$jar",
+     '-d',$classes,"$PSScriptRoot/kotlin/org/hnr/experimental/NativeRuntime.kt")
+-Run $javac @('-encoding','UTF-8','--release','11','-classpath',"$classes;$jar;$stdlib",'-d',$classes,"$source/CatalogProgram.java","$source/MediaPlayback.java","$source/GuestSurface.java","$source/HomeArt.java","$source/Players.java","$source/PlayerPanel.java","$source/LaunchScreen.java","$source/VirtualPad.java","$source/MenuResources.java","$source/GameFolder.java","$source/TitleIcon.java","$source/NvnProgram.java","$source/CloudLibrary.java","$source/DriveDestination.java","$source/NetDrive.java","$source/DriveJob.java","$source/DriveService.java","$source/NetDiskActivity.java","$source/HomeFeedback.java","$source/HorizonHome.java","$source/HorizonPackage.java","$source/PackageCheck.java","$source/LibraryCheck.java","$source/Nsz.java","$source/GameTitle.java","$source/RunReport.java","$source/CoreDiagnosis.java","$source/PhoneRuntime.java","$source/FramePacing.java","$source/GamePrompt.java","$source/FrameSmoother.java","$source/FrameMeter.java","$source/RetailActivity.java","$source/RetailContent.java","$source/RetailKeys.java","$source/RetailFirmware.java","$source/RetailLibrary.java","$source/NsoImage.java","$source/HbMenuView.java","$source/MainActivity.java")
++Run $javac @('-encoding','UTF-8','--release','11','-classpath',"$classes;$jar;$stdlib",'-d',$classes,"$source/CatalogProgram.java","$source/MediaPlayback.java","$source/GuestSurface.java","$source/HomeArt.java","$source/Players.java","$source/PlayerPanel.java","$source/LaunchScreen.java","$source/VirtualPad.java","$source/Y700.java","$source/MenuResources.java","$source/GameFolder.java","$source/TitleIcon.java","$source/NvnProgram.java","$source/CloudLibrary.java","$source/DriveDestination.java","$source/NetDrive.java","$source/DriveJob.java","$source/DriveService.java","$source/NetDiskActivity.java","$source/HomeFeedback.java","$source/HorizonHome.java","$source/HorizonPackage.java","$source/PackageCheck.java","$source/LibraryCheck.java","$source/Nsz.java","$source/GameTitle.java","$source/RunReport.java","$source/CoreDiagnosis.java","$source/PhoneRuntime.java","$source/FramePacing.java","$source/GamePrompt.java","$source/FrameSmoother.java","$source/FrameMeter.java","$source/RetailActivity.java","$source/RetailContent.java","$source/RetailKeys.java","$source/RetailFirmware.java","$source/RetailLibrary.java","$source/NsoImage.java","$source/HbMenuView.java","$source/MainActivity.java")
+ Run $javac @('-encoding','UTF-8','--release','11','-classpath',"$classes;$jar",'-d',$testClasses,"$PSScriptRoot/tests/ReportSizeTest.java")
+ Run $java @('-cp',"$testClasses;$classes;$jar",'org.hnr.experimental.ReportSizeTest')
+ Run $javac @('-encoding','UTF-8','--release','11','-classpath',"$classes;$jar",'-d',$testClasses,"$PSScriptRoot/tests/PackageCheckTest.java")
+diff --git a/android/phone/Mobile.cs b/android/phone/Mobile.cs
+--- a/android/phone/Mobile.cs
++++ b/android/phone/Mobile.cs
+@@ -230,6 +230,7 @@
+             (renderer.OptimizeAdreno ? $" · Adreno 750 优化 {renderer.HnrOptimized} · 整屏清除 {renderer.HnrFullClears} · 区域清除 {renderer.HnrAreaClears}" : "") +
+             $" · Vulkan 管线 {renderer.HnrCache.Pipelines} · SPIR-V 优化/驱动建管线累计 {renderer.HnrCache.OptimizeMs}/{renderer.HnrCache.PipelineMs} ms · SPIR-V 复用 {renderer.HnrCache.Hits} · 合并并发 {renderer.HnrCache.Joined} · 新存 {renderer.HnrCache.Added}" +
+             $" · 实时优化/复用 {renderer.HnrCache.LiveCompiled}/{renderer.HnrCache.LiveReused}" +
++            (renderer.HnrCache.Y700Enabled ? $" · Y700 模块内存命中 {renderer.HnrCache.HotHits} · 占用 {renderer.HnrCache.HotBytes >> 10} KiB · 淘汰 {renderer.HnrCache.Evictions} · 描述符复用/准备 {renderer.HnrCache.ReusedWrites}/{renderer.HnrCache.PreparedWrites}" : "") +
+             (nativeJit ? $" · {Ryujinx.Cpu.LightningJit.LightningJitEngine.HnrStats()}" : "");
+         int renderTid=FrameHint.gettid();
+         ((IRenderer)renderer).RunLoop(() => {
+@@ -500,7 +501,10 @@
+                     Log("已载入匹配的游戏更新程序");
+                 }
+                 var application=device.Processes.ActiveApplication;
+-                cache = new AdrenoCache(Path.Combine(AppDataManager.GamesDirPath,application.ProgramId.ToString("x16"),"cache","vulkan"),Log);
++                bool y700=Environment.GetEnvironmentVariable("HNR_Y700_PERF")=="1";
++                bool keepModules=y700 && renderer.OptimizeAdreno;
++                if (y700) Log(keepModules ? "Y700 · Adreno 750 · 完整模块复用上限 8 MiB" : "Y700 · 当前驱动使用常规缓存");
++                cache = new AdrenoCache(Path.Combine(AppDataManager.GamesDirPath,application.ProgramId.ToString("x16"),"cache","vulkan"),Log,keepModules);
+                 renderer.UseProgramCache(cache);
+                 string version=new string((application.DisplayVersion??"").Where(c=>char.IsAsciiLetterOrDigit(c)||c=='.'||c=='-').Take(16).ToArray());
+                 string origin=config.EmbeddedUpdate?"包内更新":config.GameUpdateMatched?"关联更新":"本体";
+diff --git a/android/phone/build.py b/android/phone/build.py
+--- a/android/phone/build.py
++++ b/android/phone/build.py
+@@ -96,6 +96,7 @@
+                 target.write_bytes(data)
+     apply_patch(folder, 'vulkan')
+     shutil.copy(here/'vulkan/AdrenoCache.cs',folder)
++    shutil.copy(here/'vulkan/AdrenoWrites.cs',folder)
+     proj=(repo/'probes/kenji/HnrCpu.csproj').read_text().replace('ARMeilleure','Ryujinx.Graphics.Vulkan')
+     proj=proj.replace('Exclude="','Exclude="../kenlibs/Ryujinx.Graphics.Device.dll;../kenlibs/Ryujinx.Graphics.Gpu.dll;../kenlibs/Ryujinx.HLE.dll;')
+     proj=proj.replace('<AssemblyName>', '<RootNamespace>Ryujinx.Graphics.Vulkan</RootNamespace><AssemblyName>')
+@@ -214,6 +215,7 @@
+     folder=out/'cachetest'
+     folder.mkdir(exist_ok=True)
+     shutil.copy(here/'vulkan/AdrenoCache.cs',folder)
++    shutil.copy(here/'vulkan/AdrenoWrites.cs',folder)
+     for path in (here.parent/'tests').glob('AdrenoCacheTest.cs*'):
+         shutil.copy(path,folder)
+     build('cachetest/AdrenoCacheTest')
+diff --git a/android/phone/vulkan.patch b/android/phone/vulkan.patch
+--- a/android/phone/vulkan.patch
++++ b/android/phone/vulkan.patch
+@@ -97,69 +97,73 @@
+                  featuresPrimitiveTopologyListRestart.PrimitiveTopologyPatchListRestart,
+ --- a/DescriptorSetTemplate.cs
+ +++ b/DescriptorSetTemplate.cs
+-@@ -19,6 +19,7 @@
++@@ -19,6 +19,8 @@
+ 
+          public readonly DescriptorUpdateTemplate Template;
+          public readonly int Size;
+++        public readonly int SetIndex;
+ +        public readonly DescriptorUpdateTemplateEntry[] Entries;
+ 
+          public unsafe DescriptorSetTemplate(
+              VulkanRenderer gd,
+-@@ -84,6 +85,7 @@
+-                 }
+-             }
+-
++@@ -84,6 +86,8 @@
++                 }
++             }
++
+++            SetIndex = setIndex;
+ +            Entries = new ReadOnlySpan<DescriptorUpdateTemplateEntry>(entries, segments.Length).ToArray();
+              Size = (int)structureOffset;
+ 
+              var info = new DescriptorUpdateTemplateCreateInfo()
+ --- a/DescriptorSetTemplateUpdater.cs
+ +++ b/DescriptorSetTemplateUpdater.cs
+-@@ -61,7 +61,46 @@
++@@ -31,6 +31,7 @@
++
++         private DescriptorSetTemplate _activeTemplate;
++         private NativeArray<byte> _data;
+++        private AdrenoWrites _writes;
++
++         private void EnsureSize(int size)
++         {
++@@ -61,7 +62,40 @@
+ 
+          public void Commit(VulkanRenderer gd, Device device, DescriptorSet set)
+          {
+ -            gd.Api.UpdateDescriptorSetWithTemplate(device, set, _activeTemplate.Template, _data.Pointer);
+-+            // Android drivers and virtual GPUs can disagree about the layout of
+-+            // packed template data. Submit typed Vulkan descriptor writes instead.
+-+            // Keep typed writes but amortize the managed-to-driver call per set.
+-+            const int capacity = 32;
+++            // Typed writes avoid driver-specific template packing. Always submit the current set.
+++            var entries = _activeTemplate.Entries;
+++            if (entries.Length == 0) return;
+++            int slot = _activeTemplate.SetIndex;
+++            var cache = gd.HnrCache;
+++            if (cache?.Y700Enabled == true && (uint)slot < AdrenoWrites.SetCount)
+++            {
+++                _writes ??= new AdrenoWrites();
+++                var prepared = _writes.Prepare(slot, entries, (nint)_data.Pointer, set, out bool reused);
+++                if (reused) cache.ReusedWrites += prepared.Length;
+++                else cache.PreparedWrites += prepared.Length;
+++                fixed (WriteDescriptorSet* batch = prepared)
+++                {
+++                    gd.Api.UpdateDescriptorSets(device, (uint)prepared.Length, batch, 0, null);
+++                }
+++                if (prepared.Length < entries.Length)
+++                    CommitBatches(gd, device, set, entries.AsSpan(prepared.Length));
+++                return;
+++            }
+++
+++            CommitBatches(gd, device, set, entries);
+++        }
+++
+++        private void CommitBatches(VulkanRenderer gd, Device device, DescriptorSet set, ReadOnlySpan<DescriptorUpdateTemplateEntry> entries)
+++        {
+++            int capacity = Math.Min(AdrenoWrites.Capacity, entries.Length);
+ +            WriteDescriptorSet* batch = stackalloc WriteDescriptorSet[capacity];
+-+            uint count = 0;
+-+            foreach (ref readonly var entry in _activeTemplate.Entries.AsSpan())
+-+            {
+-+                var address = (byte*)_data.Pointer + entry.Offset;
+-+                var write = new WriteDescriptorSet
+-+                {
+-+                    SType = StructureType.WriteDescriptorSet,
+-+                    DstSet = set,
+-+                    DstBinding = entry.DstBinding,
+-+                    DstArrayElement = entry.DstArrayElement,
+-+                    DescriptorCount = entry.DescriptorCount,
+-+                    DescriptorType = entry.DescriptorType,
+-+                };
+-+                switch (entry.DescriptorType)
+-+                {
+-+                    case DescriptorType.UniformBuffer:
+-+                    case DescriptorType.StorageBuffer:
+-+                        write.PBufferInfo = (DescriptorBufferInfo*)address;
+-+                        break;
+-+                    case DescriptorType.UniformTexelBuffer:
+-+                    case DescriptorType.StorageTexelBuffer:
+-+                        write.PTexelBufferView = (BufferView*)address;
+-+                        break;
+-+                    default:
+-+                        write.PImageInfo = (DescriptorImageInfo*)address;
+-+                        break;
+-+                }
+-+                batch[count++] = write;
+-+                if (count == capacity)
+-+                {
+-+                    gd.Api.UpdateDescriptorSets(device, count, batch, 0, null);
+-+                    count = 0;
+-+                }
+-+            }
+-+            if (count != 0) gd.Api.UpdateDescriptorSets(device, count, batch, 0, null);
+++            while (!entries.IsEmpty)
+++            {
+++                int count = Math.Min(capacity, entries.Length);
+++                AdrenoWrites.Fill(new Span<WriteDescriptorSet>(batch, count), entries[..count], (nint)_data.Pointer, set);
+++                gd.Api.UpdateDescriptorSets(device, (uint)count, batch, 0, null);
+++                entries = entries[count..];
+++            }
+          }
+ 
+          public void CommitPushDescriptor(VulkanRenderer gd, CommandBufferScoped cbs, DescriptorSetTemplate template, PipelineLayout layout)
+diff --git a/android/phone/vulkan/AdrenoCache.cs b/android/phone/vulkan/AdrenoCache.cs
+--- a/android/phone/vulkan/AdrenoCache.cs
++++ b/android/phone/vulkan/AdrenoCache.cs
+@@ -4,6 +4,8 @@
+ using System.Collections.Generic;
+ using System.Diagnostics;
+ using System.IO;
++using System.Runtime.InteropServices;
++using Microsoft.Win32.SafeHandles;
+ using System.Security.Cryptography;
+ using System.Threading;
+ using Silk.NET.Vulkan;
+@@ -17,13 +19,28 @@
+         private const int Limit = 96 << 20;
+         private const int ModuleLimit = 4 << 20;
+         private const int Header = 4 + 32 + 32;
+-        private readonly Dictionary<string, long> _index = new();
++        // Store the full 32 bytes. Disk records keep their original SHA-256 layout.
++        private readonly record struct ModuleKey(ulong A, ulong B, ulong C, ulong D);
++        // The append-only file is scanned once on open. Keep its expected checksum,
++        // so reading an indexed module needs only one seek and one payload read.
++        private readonly record struct Record(int Offset, int Size, ModuleKey Checksum);
++        private readonly Dictionary<ModuleKey, Record> _index = new();
+         private readonly Action<string> _log;
+         private FileStream _file;
+-        private readonly Dictionary<string, Lazy<byte[]>> _pending = new();
++        private readonly Dictionary<ModuleKey, Lazy<byte[]>> _pending = new();
++        private const int HotLimit = 8 << 20, HotCount = 512;
++        private readonly Dictionary<ModuleKey, byte[]> _hot;
++        private readonly Queue<ModuleKey> _order;
++        private int _hotBytes, _hotHits, _evictions;
++        public int HotHits => Volatile.Read(ref _hotHits);
++        public bool Y700Enabled => _hot != null;
++        public long ReusedWrites { get; internal set; }
++        public long PreparedWrites { get; internal set; }
++        public int HotBytes => Volatile.Read(ref _hotBytes);
++        public int Evictions => Volatile.Read(ref _evictions);
+         // Short-pass output is only used in the current session. On the
+         // next boot, guest program replay produces full-quality disk entries.
+-        private readonly Dictionary<string, byte[]> _live = new();
++        private readonly Dictionary<ModuleKey, byte[]> _live = new();
+         private int _liveBytes, _compiled, _reused;
+         private volatile bool _playing;
+         public void BeginPlay() => _playing = true;
+@@ -160,10 +177,32 @@
+             }
+         }
+ 
+-        public AdrenoCache(string directory, Action<string> log)
++        public AdrenoCache(string directory, Action<string> log) : this(directory,log,false) { }
++
++        public AdrenoCache(string directory, Action<string> log, bool keepModules)
+         {
+             _log = log;
+             _directory=directory;
++            if (keepModules)
++            {
++                _hot = new(HotCount);
++                _order = new(HotCount);
++            }
++        }
++
++        // Only Shader consumes the returned arrays. It pins them read-only for vkCreateShaderModule.
++        private void Remember(ModuleKey name, byte[] payload)
++        {
++            if (_hot == null) return;
++            while (_hot.Count >= HotCount || _hotBytes + payload.Length > HotLimit)
++            {
++                _hot.Remove(_order.Dequeue(),out byte[] removed);
++                _hotBytes -= removed.Length;
++                _evictions++;
++            }
++            _hot.Add(name,payload);
++            _order.Enqueue(name);
++            _hotBytes += payload.Length;
+         }
+ 
+         internal unsafe void Open(PhysicalDeviceProperties properties, bool optimizeAdreno = true)
+@@ -182,16 +221,19 @@
+                 Directory.CreateDirectory(directory);
+                 if (!optimizeAdreno) return;
+                 // Bump the file version when changing the optimizer or its options.
++                // Publish only fully written records. Positional reads must see even small appends.
+                 _file = new FileStream(Path.Combine(directory, "spirv-v2.bin"),
+-                    FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
++                    FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read, bufferSize: 1);
+                 Span<byte> head = stackalloc byte[Header];
+                 long valid = 0;
+-                while (_file.Length <= Limit && valid + Header <= _file.Length)
++                long length = _file.Length;
++                while (length <= Limit && valid + Header <= length)
+                 {
+                     _file.ReadExactly(head);
+                     int size = BinaryPrimitives.ReadInt32LittleEndian(head);
+-                    if (!ValidSize(size) || valid + Header + size > _file.Length) break;
+-                    _index[Convert.ToHexString(head[4..36])] = valid;
++                    if (!ValidSize(size) || valid + Header + size > length) break;
++                    _index[MemoryMarshal.Read<ModuleKey>(head[4..36])] =
++                        new Record((int)valid + Header, size, MemoryMarshal.Read<ModuleKey>(head[36..]));
+                     valid += Header + size;
+                     _file.Position = valid;
+                 }
+@@ -210,11 +252,12 @@
+ 
+         private static bool ValidSize(int size) => size >= 20 && size <= ModuleLimit && (size & 3) == 0;
+ 
+-        // Serialise file operations only. Expensive cold optimizations run in parallel.
++        // Workers share a request for identical input. Independent reads and compilation can overlap.
+         internal byte[] Get(byte[] source, Func<byte[], byte[]> optimize, Func<byte[], byte[]> live = null)
+         {
+-            byte[] key = SHA256.HashData(source);
+-            string name = Convert.ToHexString(key);
++            Span<byte> key = stackalloc byte[32];
++            SHA256.HashData(source,key);
++            ModuleKey name = MemoryMarshal.Read<ModuleKey>(key);
+             Lazy<byte[]> request;
+             bool owner;
+             lock (_index)
+@@ -224,37 +267,17 @@
+                     _reused++;
+                     return quick;
+                 }
+-                if (_file != null && _index.TryGetValue(name, out long offset))
+-                {
+-                    try
+-                    {
+-                        _file.Position = offset;
+-                        Span<byte> head = stackalloc byte[Header];
+-                        _file.ReadExactly(head);
+-                        int size = BinaryPrimitives.ReadInt32LittleEndian(head);
+-                        if (ValidSize(size) && head[4..36].SequenceEqual(key))
+-                        {
+-                            byte[] payload = new byte[size];
+-                            _file.ReadExactly(payload);
+-                            if (BinaryPrimitives.ReadUInt32LittleEndian(payload) == 0x07230203 &&
+-                                head[36..].SequenceEqual(SHA256.HashData(payload)))
+-                            {
+-                                _hits++;
+-                                return payload;
+-                            }
+-                        }
+-                        _index.Remove(name);
+-                        _log("SPIR-V 缓存 · 模块校验失败，重新优化");
+-                    }
+-                    catch (IOException e) { Disable(e); }
+-                }
+-                // A single shader often belongs to many programs. Only workers
+-                // requesting identical input wait for each other on a cold start.
++                if (_hot != null && _hot.TryGetValue(name, out byte[] ready))
++                {
++                    _hotHits++;
++                    _hits++;
++                    return ready;
++                }
+                 owner = !_pending.TryGetValue(name, out request);
+                 if (owner)
+                 {
+                     bool fast = _playing && live != null;
+-                    request = new Lazy<byte[]>(() => OptimizeAndStore(source, key, name, fast ? live : optimize, fast));
++                    request = ModuleRequest(source,name,fast ? live : optimize,fast);
+                     _pending.Add(name, request);
+                 }
+                 else _joined++;
+@@ -266,7 +289,52 @@
+             }
+         }
+ 
+-        private byte[] OptimizeAndStore(byte[] source, byte[] key, string name, Func<byte[], byte[]> optimize, bool fast)
++        private Lazy<byte[]> ModuleRequest(byte[] source, ModuleKey name, Func<byte[], byte[]> optimize, bool fast) =>
++            new(() => Read(name) ?? OptimizeAndStore(source,name,optimize,fast));
++
++        private byte[] Read(ModuleKey name)
++        {
++            Record record;
++            SafeFileHandle file;
++            lock (_index)
++            {
++                if (_file == null || !_index.TryGetValue(name, out record)) return null;
++                file = _file.SafeFileHandle;
++            }
++            byte[] payload = new byte[record.Size];
++            try
++            {
++                int filled = 0;
++                while (filled < payload.Length)
++                {
++                    int n = RandomAccess.Read(file, payload.AsSpan(filled), record.Offset + filled);
++                    if (n == 0) throw new EndOfStreamException();
++                    filled += n;
++                }
++            }
++            catch (Exception e) when (e is IOException or ObjectDisposedException)
++            {
++                lock (_index) if (_file != null) Disable(e);
++                return null;
++            }
++            Span<byte> digest = stackalloc byte[32];
++            SHA256.HashData(payload,digest);
++            if (BinaryPrimitives.ReadUInt32LittleEndian(payload) == 0x07230203 &&
++                MemoryMarshal.Read<ModuleKey>(digest) == record.Checksum)
++            {
++                lock (_index)
++                {
++                    if (_file != null) Remember(name,payload);
++                    _hits++;
++                }
++                return payload;
++            }
++            lock (_index) _index.Remove(name);
++            _log("SPIR-V 缓存 · 模块校验失败，重新优化");
++            return null;
++        }
++
++        private byte[] OptimizeAndStore(byte[] source, ModuleKey name, Func<byte[], byte[]> optimize, bool fast)
+         {
+             long start=Stopwatch.GetTimestamp();
+             byte[] result = optimize(source);
+@@ -292,11 +360,12 @@
+                         _file.Position = offset;
+                         Span<byte> head = stackalloc byte[Header];
+                         BinaryPrimitives.WriteInt32LittleEndian(head, result.Length);
+-                        key.CopyTo(head[4..36]);
++                        MemoryMarshal.Write(head[4..36],in name);
+                         SHA256.HashData(result, head[36..]);
+                         _file.Write(head);
+                         _file.Write(result);
+-                        _index.Add(name, offset);
++                        _index.Add(name, new Record((int)offset + Header, result.Length, MemoryMarshal.Read<ModuleKey>(head[36..])));
++                        if (BinaryPrimitives.ReadUInt32LittleEndian(result)==0x07230203) Remember(name,result);
+                         _added++;
+                     }
+                     catch (IOException e) { Disable(e); }
+@@ -318,6 +387,9 @@
+                 try { _file?.Dispose(); }
+                 catch (IOException e) { _log("SPIR-V 缓存写回失败 · " + e.GetType().Name); }
+                 _file = null;
++                _hot?.Clear();
++                _order?.Clear();
++                _hotBytes = 0;
+             }
+         }
+     }
+diff --git a/android/phone/vulkan/AdrenoWrites.cs b/android/phone/vulkan/AdrenoWrites.cs
+new file mode 100644
+--- /dev/null
++++ b/android/phone/vulkan/AdrenoWrites.cs
+@@ -0,0 +1,77 @@
++// SPDX-License-Identifier: MIT
++using System;
++using Silk.NET.Vulkan;
++
++namespace Ryujinx.Graphics.Vulkan
++{
++    // Each updater has its own staging allocation. Neither descriptor sets nor resource
++    // contents are cached. A new layout or staging address invalidates the pointers.
++    internal sealed unsafe class AdrenoWrites
++    {
++        internal const int Capacity = 32, SetCount = 4;
++
++        private struct Slot
++        {
++            public DescriptorUpdateTemplateEntry[] Entries;
++            public nint Address;
++            public WriteDescriptorSet[] Writes;
++        }
++
++        private readonly Slot[] _slots = new Slot[SetCount];
++
++        internal Span<WriteDescriptorSet> Prepare(int index, DescriptorUpdateTemplateEntry[] entries,
++            nint address, DescriptorSet set, out bool reused)
++        {
++            ref Slot slot = ref _slots[index];
++            slot.Writes ??= new WriteDescriptorSet[Capacity];
++            // Cache the first batch even for large layouts. Keep the full array as the identity.
++            Span<WriteDescriptorSet> writes = slot.Writes.AsSpan(0, Math.Min(Capacity, entries.Length));
++            reused = ReferenceEquals(slot.Entries, entries) && slot.Address == address;
++            if (reused)
++            {
++                foreach (ref var write in writes) write.DstSet = set;
++            }
++            else
++            {
++                Fill(writes, entries.AsSpan(0, writes.Length), address, set);
++                slot.Address = address;
++                slot.Entries = entries;
++            }
++            return writes;
++        }
++
++        internal static void Fill(Span<WriteDescriptorSet> writes, ReadOnlySpan<DescriptorUpdateTemplateEntry> entries,
++            nint source, DescriptorSet set)
++        {
++            for (int i = 0; i < entries.Length; i++)
++            {
++                ref readonly var entry = ref entries[i];
++                byte* address = (byte*)source + entry.Offset;
++                ref var write = ref writes[i];
++                write = new WriteDescriptorSet
++                {
++                    SType = StructureType.WriteDescriptorSet,
++                    DstSet = set,
++                    DstBinding = entry.DstBinding,
++                    DstArrayElement = entry.DstArrayElement,
++                    DescriptorCount = entry.DescriptorCount,
++                    DescriptorType = entry.DescriptorType,
++                };
++                switch (entry.DescriptorType)
++                {
++                    case DescriptorType.UniformBuffer:
++                    case DescriptorType.StorageBuffer:
++                        write.PBufferInfo = (DescriptorBufferInfo*)address;
++                        break;
++                    case DescriptorType.UniformTexelBuffer:
++                    case DescriptorType.StorageTexelBuffer:
++                        write.PTexelBufferView = (BufferView*)address;
++                        break;
++                    default:
++                        write.PImageInfo = (DescriptorImageInfo*)address;
++                        break;
++                }
++            }
++        }
++    }
++}
+diff --git a/android/src/org/hnr/experimental/FrameMeter.java b/android/src/org/hnr/experimental/FrameMeter.java
+--- a/android/src/org/hnr/experimental/FrameMeter.java
++++ b/android/src/org/hnr/experimental/FrameMeter.java
+@@ -16,6 +16,8 @@
+     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+     private final long[] source=new long[512],output=new long[512];
+     private final int[] markers=new int[512];
++    private final float[] chartGaps=new float[48];
++    private final int[] chartKeys=new int[48];
+     private int pending;
+     private final boolean smooth;
+     private int next,out,held,action,pressCount;
+@@ -114,11 +116,26 @@
+                 count(source,next,from,to)*.5,low,worst(from,to)*1e-6);
+     }
+ 
+-    @Override protected synchronized void onDraw(Canvas c) {
++    synchronized int sourceFps() {
+         long now=System.nanoTime();
+-        int fps=count(source,next,now-SECOND,now);
+-        long ms=first==0?0:Math.round(worst(Math.max(first,now-SECOND),now)*1e-6);
+-        int shown=count(output,out,now-SECOND,now);
++        return first==0 || now-first<SECOND ? 0 : count(source,next,now-SECOND,now);
++    }
++
++    @Override protected void onDraw(Canvas c) {
++        int fps,shown,bars;
++        long ms;
++        // Snapshot only the visible intervals. The Vulkan producer never waits for Canvas.
++        synchronized(this) {
++            long now=System.nanoTime();
++            fps=count(source,next,now-SECOND,now);
++            ms=first==0?0:Math.round(worst(Math.max(first,now-SECOND),now)*1e-6);
++            shown=smooth?count(output,out,now-SECOND,now):0;
++            bars=Math.min(next-1,chartGaps.length);
++            for(int i=1;i<=bars;i++) {
++                chartGaps[i-1]=(source[(next-i)&511]-source[(next-i-1)&511])*1e-6f;
++                chartKeys[i-1]=markers[(next-i)&511];
++            }
++        }
+         float w=getWidth(),h=getHeight(),unit=Math.min(h/48f,w/180f);
+         paint.setColor(0xd50d1a20);
+         c.drawRoundRect(0,0,w,h,unit*9,unit*9,paint);
+@@ -135,13 +152,13 @@
+         paint.setTextAlign(Paint.Align.LEFT);
+         // Each bar measures one of the most recent 48 real-frame intervals.
+         float stride=(w-unit*16)/48f;
+-        for(int i=1;i<=Math.min(next-1,48);i++) {
+-            float gap=(source[(next-i)&511]-source[(next-i-1)&511])*1e-6f;
++        for(int i=1;i<=bars;i++) {
++            float gap=chartGaps[i-1];
+             paint.setColor(gap>66?0xffff8667:gap>42?0xffffcf69:0xff53d4bd);
+             float x=w-unit*8-stride*i;
+             c.drawRect(x,h*.84f-h*.35f*Math.min(1,gap/90f),x+stride*.8f,h*.84f,paint);
+             // Mark the interval containing the press, not a guessed animation start.
+-            int key=markers[(next-i)&511];
++            int key=chartKeys[i-1];
+             if ((key&(VirtualPad.X|VirtualPad.Y))!=0) {
+                 paint.setColor((key&VirtualPad.X)!=0?0xff68bbff:0xffff95d0);
+                 c.drawCircle(x+stride*.4f,h*.913f,stride*.76f,paint);
+diff --git a/android/src/org/hnr/experimental/HorizonHome.java b/android/src/org/hnr/experimental/HorizonHome.java
+--- a/android/src/org/hnr/experimental/HorizonHome.java
++++ b/android/src/org/hnr/experimental/HorizonHome.java
+@@ -6,6 +6,7 @@
+ import android.content.res.ColorStateList;
+ import android.graphics.*;
+ import android.graphics.drawable.*;
++import android.hardware.input.InputManager;
+ import android.os.BatteryManager;
+ import android.util.TypedValue;
+ import android.view.*;
+@@ -35,7 +36,13 @@
+     void close() { feedback.close(); }
+     private LinearLayout row;
+     private HorizontalScrollView rail;
+-    private TextView title,detail,battery,acceptCaption;
++    private TextView title,detail,battery,acceptCaption,handheldInfo;
++    private boolean observingPad;
++    private final InputManager.InputDeviceListener pads=new InputManager.InputDeviceListener() {
++        @Override public void onInputDeviceAdded(int id) { updatePad(); }
++        @Override public void onInputDeviceChanged(int id) { updatePad(); }
++        @Override public void onInputDeviceRemoved(int id) { updatePad(); }
++    };
+     private ImageView chargeIcon;
+     private View optionHint;
+     private final Runnable clearNotice=()->detail.setText("");
+@@ -49,6 +56,27 @@
+     private boolean dark;
+     private int ink,aqua,neutral,paper,button;
+     private int dp(int value) { return Math.round(value*getResources().getDisplayMetrics().density); }
++
++    @Override protected void onAttachedToWindow() {
++        super.onAttachedToWindow();
++        updatePad();
++    }
++    @Override protected void onDetachedFromWindow() {
++        if(observingPad) getContext().getSystemService(InputManager.class).unregisterInputDeviceListener(pads);
++        observingPad=false;
++        super.onDetachedFromWindow();
++    }
++    private void updatePad() {
++        boolean enabled=Y700.enabled(getContext());
++        if(isAttachedToWindow() && enabled!=observingPad) {
++            InputManager manager=getContext().getSystemService(InputManager.class);
++            if(enabled) manager.registerInputDeviceListener(pads,getHandler());
++            else manager.unregisterInputDeviceListener(pads);
++            observingPad=enabled;
++        }
++        handheldInfo.setVisibility(enabled?VISIBLE:GONE);
++        if(enabled) handheldInfo.setText(Y700.connected(getContext())?"Y700  ·  − 设置    Y 全部软件":"Y700  ·  触控");
++    }
+     // Use the short side as the design scale so phone and tablet layouts share the same proportions.
+     private int u(int value) { return Math.round(unit*value/720f); }
+ 
+@@ -177,6 +205,10 @@
+         name.setLetterSpacing(.055f);
+         name.setPadding(u(15),0,0,0);
+         head.addView(name,new LayoutParams(0,-2,1));
++        handheldInfo=label("",19,aqua,true);
++        handheldInfo.setPadding(0,0,u(28),0);
++        head.addView(handheldInfo);
++        updatePad();
+         TextClock time=new TextClock(getContext());
+         time.setFormat12Hour("HH:mm");
+         time.setFormat24Hour("HH:mm");
+@@ -330,17 +362,38 @@
+         list.setPadding(dp(17),dp(6),dp(17),dp(6));scroll.addView(list);
+         AlertDialog panel=dialog().setTitle("系统设置").setView(scroll)
+                 .setNegativeButton("关闭",(d,i)->cue(HomeFeedback.BACK)).create();
+-        String[] captions={"外观","菜单音效","按键触感","游戏震动","运动插帧","游戏目录","开发者设置"};
++        String[] captions={"外观","菜单音效","按键触感","游戏震动","运动插帧","游戏目录","开发者设置","Y700 掌机模式","Y700 性能优化"};
+         String[] keys={"","sound","haptic","rumble"};
+         for(int i=0;i<captions.length;i++) {
+             if(i==4 && PhoneRuntime.mode(getContext())!=PhoneRuntime.MODE) continue;
++            if(i==8 && (!Y700.SUPPORTED || PhoneRuntime.mode(getContext())!=PhoneRuntime.MODE)) continue;
+             final int choice=i;
+             LinearLayout item=line();item.setPadding(dp(9),0,dp(9),0);
+             item.addView(label(captions[i],22,ink,true),new LayoutParams(0,-2,1));
+             String value=i==0?(dark?"深色":"浅色"):i<4?(feedback.enabled(keys[i])?"开启":"关闭"):
+-                    i==4?(PhoneRuntime.smooth(getContext())?"开启":"原帧直出"):"›";
++                    i==4?(PhoneRuntime.smooth(getContext())?"开启":"原帧直出"):
++                    i==7?Y700.choice(Y700.mode(getContext())):
++                    i==8?(Y700.performance(getContext())?"开启":"关闭"):"›";
+             TextView state=label(value,21,aqua,true);item.addView(state);
+             tap(item,()->{
++                if(choice==8) {
++                    boolean enable=!Y700.performance(getContext());
++                    getContext().getSharedPreferences("desktop",0).edit().putBoolean(Y700.PERF,enable).apply();
++                    state.setText(enable?"开启":"关闭");
++                    cue(HomeFeedback.OK);
++                    Toast.makeText(getContext(),enable?"下次启动游戏时复用着色器并按原帧率匹配屏幕":"下次启动游戏使用常规性能设置",Toast.LENGTH_SHORT).show();
++                    return;
++                }
++                if(choice==7) {
++                    int mode=(Y700.mode(getContext())+1)%3;
++                    getContext().getSharedPreferences("desktop",0).edit().putInt(Y700.PREF,mode).apply();
++                    state.setText(Y700.choice(mode));
++                    updatePad();
++                    cue(HomeFeedback.OK);
++                    Toast.makeText(getContext(),Y700.enabled(getContext())?
++                            "接入手柄自动收起触控键，同时按住 − 和 + 约 0.7 秒可暂停":"使用默认触控布局",Toast.LENGTH_SHORT).show();
++                    return;
++                }
+                 if(choice>=1 && choice<=3) {
+                     feedback.toggle(keys[choice]);
+                     state.setText(feedback.enabled(keys[choice])?"开启":"关闭");
+@@ -544,6 +597,19 @@
+         });
+     }
+     void step(int delta) { move(current+delta); }
++
++    boolean handheldKey(KeyEvent event) {
++        if(!observingPad || !Y700.gamepad(event.getDevice())) return false;
++        int key=event.getKeyCode();
++        if(key!=KeyEvent.KEYCODE_BUTTON_SELECT && key!=KeyEvent.KEYCODE_BUTTON_Y &&
++                key!=KeyEvent.KEYCODE_BUTTON_L1 && key!=KeyEvent.KEYCODE_BUTTON_R1) return false;
++        if(event.getAction()==KeyEvent.ACTION_DOWN && event.getRepeatCount()==0 && actions.available()) {
++            if(key==KeyEvent.KEYCODE_BUTTON_SELECT) {cue(HomeFeedback.SETTINGS);settings();}
++            else if(key==KeyEvent.KEYCODE_BUTTON_Y) {cue(HomeFeedback.OK);library();}
++            else step(key==KeyEvent.KEYCODE_BUTTON_L1?-1:1);
++        }
++        return true;
++    }
+     void notice(String text) {
+         removeCallbacks(clearNotice);
+         detail.setText(text);
+diff --git a/android/src/org/hnr/experimental/MainActivity.java b/android/src/org/hnr/experimental/MainActivity.java
+--- a/android/src/org/hnr/experimental/MainActivity.java
++++ b/android/src/org/hnr/experimental/MainActivity.java
+@@ -1389,6 +1389,8 @@
+         Intent request=new Intent(this,RetailActivity.class).setData(game.source)
+                 .putExtra("format",game.format).putExtra("title",game.displayName())
+                 .putExtra("graphics",mode)
++                .putExtra(Y700.EXTRA,Y700.enabled(this))
++                .putExtra(Y700.PERF,Y700.performance(this))
+                 .putExtra("smooth",mode==PhoneRuntime.MODE && PhoneRuntime.smooth(this))
+                 .putExtra("rumble",getSharedPreferences("desktop",0).getBoolean("rumble",true))
+                 .putExtra("haptic",getSharedPreferences("desktop",0).getBoolean("haptic",true));
+@@ -1606,6 +1608,7 @@
+     }
+ 
+     @Override public boolean dispatchKeyEvent(KeyEvent event) {
++        if(onHome && home!=null && !toolsOpen && !inSession && !operationInProgress && home.handheldKey(event)) return true;
+         if (menu!=null && !onHome && !toolsOpen && !inSession && !operationInProgress) {
+             int key=event.getKeyCode();
+             int mask=key==KeyEvent.KEYCODE_DPAD_LEFT?LEFT:key==KeyEvent.KEYCODE_DPAD_RIGHT?RIGHT:
+diff --git a/android/src/org/hnr/experimental/RetailActivity.java b/android/src/org/hnr/experimental/RetailActivity.java
+--- a/android/src/org/hnr/experimental/RetailActivity.java
++++ b/android/src/org/hnr/experimental/RetailActivity.java
+@@ -40,6 +40,10 @@
+     private static native void requestStop();
+     private static native void pauseGuest(boolean pause);
+     private boolean paused;
++    private boolean handheld;
++    private final Runnable pauseChord=()->{
++        if(canPauseFromPad()) gameMenu();
++    };
+     private android.app.AlertDialog pausePanel;
+     private static native void screenPoint(int point);
+     private int screenFinger=-1;
+@@ -161,6 +165,7 @@
+     private final Runnable checkFrames=new Runnable() {
+         @Override public void run() {
+             if(stopping || finished) return;
++            updateCadence();
+             long now=android.os.SystemClock.elapsedRealtime();
+             if(resumed && !paused && activePrompt==null && !warmingShaders && surface!=null && now-lastFrameTime>=5000) {
+                 String reason=now-lastPulseTime>=3000?"等待核心响应":waitingReason;
+@@ -183,7 +188,8 @@
+         }
+     };
+     private VirtualPad overlay;
+-    private int keys, axes, hardwareLx, hardwareLy, hardwareRx, hardwareRy;
++    private int keys;
++    private final Axes sticks=new Axes();
+     private int keyDevice=-1, stickDevice=-1;
+ 
+     private volatile android.os.Vibrator motor;
+@@ -199,9 +205,12 @@
+         InputDevice device=id<0?null:InputDevice.getDevice(id);
+         if(device!=null && (device.supportsSource(InputDevice.SOURCE_GAMEPAD) ||
+                 device.supportsSource(InputDevice.SOURCE_JOYSTICK))) {
+-            android.os.Vibrator other=Build.VERSION.SDK_INT>=31 ?
+-                    device.getVibratorManager().getDefaultVibrator():device.getVibrator();
+-            if(other!=null && other.hasVibrator()) target=other;
++            @SuppressWarnings("deprecation") android.os.Vibrator single=device.getVibrator();
++            if(single.hasVibrator()) {
++                android.os.Vibrator other=Build.VERSION.SDK_INT>=31 ?
++                        device.getVibratorManager().getDefaultVibrator():single;
++                if(other.hasVibrator()) target=other;
++            }
+         }
+         rumbleDevice=id;
+         if(target!=motor) {
+@@ -243,6 +252,10 @@
+     }
+ 
+     private float targetHz;
++    private float advisedHz;
++    private boolean y700Performance;
++    private Y700.PadState padState;
++    private Y700.Cadence cadence;
+     private final Runnable lostSurface=()->stopSession("游戏显示窗口长时间不可用");
+     private final Runnable loadTimeout=()->{
+         if(!loaded) stopSession("核心加载超时");
+@@ -256,11 +269,41 @@
+         }
+     };
+ 
+-    // Requests a display cadence only when the core has negotiated one.
++    private void updateCadence() {
++        if(cadence==null || !receivedFrame || paused || !resumed || surface==null) return;
++        android.view.Display display=video.getDisplay();
++        if(display==null || display.getDisplayId()!=android.view.Display.DEFAULT_DISPLAY ||
++                activePrompt!=null || warmingShaders) {
++            resetCadence();
++            return;
++        }
++        int rate=cadence.sample(overlay.meter.sourceFps());
++        if(targetHz!=rate) {
++            targetHz=rate;
++            refreshRate();
++        }
++    }
++
++    private void resetCadence() {
++        if(cadence==null) return;
++        cadence.reset();
++        if(targetHz!=0) {
++            targetHz=0;
++            refreshRate();
++        }
++    }
++
+     private void refreshRate() {
+-        if(Build.VERSION.SDK_INT>=30 && targetHz>0 && surface!=null && surface.isValid()) {
++        if(cadence!=null && targetHz==advisedHz) return;
++        if(Build.VERSION.SDK_INT>=30 && (targetHz>0 || cadence!=null) && surface!=null && surface.isValid()) {
+             try {
+-                surface.setFrameRate(targetHz,Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
++                if(cadence!=null && Build.VERSION.SDK_INT>=31) {
++                    surface.setFrameRate(targetHz,Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
++                    advisedHz=targetHz;
++                    String event=targetHz>0 ? "Y700 · 原帧刷新率提示 "+(int)targetHz+" Hz" : "Y700 · 已撤销刷新率提示";
++                    android.util.Log.i("HNR.Phone",event);
++                    RunReport.event(this,event);
++                } else surface.setFrameRate(targetHz,Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+             } catch(IllegalStateException | IllegalArgumentException e) {
+                 RunReport.event(this,"系统未接受刷新率请求，沿用默认刷新率");
+             }
+@@ -303,6 +346,7 @@
+         // High-rate counters must never wait for a filesystem sync on a
+         // render or display thread. Keep startup and failure stages durable.
+         if(step.startsWith("已提交画面 ") || step.startsWith("Vulkan 已提交 ") ||
++                step.startsWith("原帧间隔 ") || step.startsWith("Android 性能提示 · 原帧目标 ") ||
+                 step.startsWith("原帧长间隔 ") || (step.startsWith("运动插帧 · ") && step.contains(" ms · 游戏提交 ") && !a.stopping))
+             RunReport.event(a,step);
+         else RunReport.local(a,step);
+@@ -315,6 +359,8 @@
+         a.main.post(()->{
+             if(a.finished || a.stopping) return;
+             a.loaded=a.warning=a.warmingShaders=false;
++            a.resetCadence();
++            if(a.overlay.meter!=null) a.overlay.meter.resetSamples();
+             a.frames=a.black=a.repeats=0;
+             a.shaderReady=a.waitingReason="";
+             a.main.removeCallbacks(a.firstFrameTimeout);
+@@ -416,6 +462,12 @@
+         overlay=new VirtualPad(this,getIntent().getIntExtra("padSize",1),
+                 getIntent().getIntExtra("padOpacity",1),getIntent().getBooleanExtra("haptic",true),
+                 this::sendInput,this::gameMenu);
++        handheld=phoneMode() && getIntent().getBooleanExtra(Y700.EXTRA,false);
++        y700Performance=phoneMode() && Y700.SUPPORTED && getIntent().getBooleanExtra(Y700.PERF,false);
++        if(y700Performance) {
++            padState=new Y700.PadState();
++            if(!smoothMode()) cadence=new Y700.Cadence();
++        }
+         if(phoneMode()) overlay.meter=new FrameMeter(this,smoothMode());
+         overlay.setVisibility(View.INVISIBLE);
+         root.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
+@@ -488,6 +540,7 @@
+         startWhenReady();
+     }
+     @Override public void surfaceDestroyed(SurfaceHolder holder) {
++        resetCadence();
+         surface=null;
+         if(gameLayer!=null) {
+             try(SurfaceControl.Transaction t=new SurfaceControl.Transaction()) {
+@@ -516,6 +569,7 @@
+     @Override protected void onResume() {
+         super.onResume();
+         resumed=true;
++        syncHandheld();
+         if(started && surface==null && !finished && !stopping) main.postDelayed(lostSurface,15_000);
+         allowMotor=pausePanel==null;
+         syncPause();
+@@ -544,6 +598,7 @@
+         boolean next=!resumed || pausePanel!=null || surface==null;
+         if(next==paused) return;
+         paused=next;
++        if(next) resetCadence();
+         clearInput();
+         if(overlay.meter!=null) overlay.meter.resetSamples();
+         if(next) {
+@@ -570,7 +625,8 @@
+         android.app.AlertDialog.Builder menu=new android.app.AlertDialog.Builder(this,dark?
+                 android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert);
+         menu.setTitle(getIntent().getStringExtra("title"))
+-            .setMessage("暂停游戏   ·   现场仅保留在内存中，请及时在游戏内保存。")
++            .setMessage("暂停游戏   ·   现场仅保留在内存中，请及时在游戏内保存。"+
++                    (handheld?"\nY700 · 同时按住 − 和 + 约 0.7 秒可暂停。":""))
+             .setPositiveButton("继续游戏",null)
+             .setNegativeButton("退出到 HNR",(d,i)->exitGame());
+         if(gameLayer!=null) menu.setNeutralButton("切到后台",(d,i)->{
+@@ -581,6 +637,7 @@
+         pausePanel.setOnDismissListener(d->{ pausePanel=null; syncPause(); });
+         syncPause();
+         pausePanel.show();
++        if(handheld) pausePanel.getButton(android.app.AlertDialog.BUTTON_POSITIVE).requestFocus();
+     }
+ 
+     private void exitGame() {
+@@ -618,7 +675,9 @@
+                 });
+                 int player=getIntent().getIntExtra("player",0);
+                 if(phoneMode()) {
+-                    RunReport.local(this,"本机 Vulkan · HNR / Kenji-NX · 独立存档");
++                    android.system.Os.setenv("HNR_Y700_PERF",y700Performance?"1":"0",true);
++                    RunReport.local(this,"本机 Vulkan · HNR / Kenji-NX · 独立存档"+
++                            (Y700.SUPPORTED?(y700Performance?" · Y700 性能优化开启":" · Y700 性能优化关闭"):""));
+                     try (FrameSmoother smooth=smoothMode() && !stopping
+                             ? FrameSmoother.open(this,target, ()->main.post(()->stopSession("插帧输出中断"))) : null) {
+                         presentation=smooth;
+@@ -678,6 +737,7 @@
+ 
+     private void stopSession(String message) {
+         if(stopping || finished) return;
++        resetCadence();
+         if(!started) {
+             report("已取消载入");
+             return;
+@@ -727,6 +787,7 @@
+     }
+ 
+     @Override protected void onDestroy() {
++        main.removeCallbacks(pauseChord);
+         if(current==this) {
+             getSystemService(InputManager.class).unregisterInputDeviceListener(this);
+             // On recreation keep the watchdog alive until the worker returns.
+@@ -757,12 +818,15 @@
+ 
+     private void sendInput() {
+         if(!started || stopping || finished) return;
+-        int mask=keys|overlay.touch|axes;
+-        int lx=overlay.lx(hardwareLx),ly=overlay.ly(hardwareLy),rx=overlay.rx(hardwareRx),ry=overlay.ry(hardwareRy);
++        int mask=keys|overlay.touch|sticks.buttons;
++        int lx=overlay.lx(sticks.lx),ly=overlay.ly(sticks.ly),rx=overlay.rx(sticks.rx),ry=overlay.ry(sticks.ry);
++        if(padState!=null && !padState.changed(mask,lx,ly,rx,ry)) return;
+         controls(mask,lx,ly,rx,ry);
+         if(overlay.meter!=null) overlay.meter.input(mask,lx,ly,rx,ry);
+     }
+     private void clearInput() {
++        if(padState!=null) padState.reset();
++        main.removeCallbacks(pauseChord);
+         if(screenFinger>=0) { screenPoint(-1); screenFinger=-1; }
+         keys=0;
+         keyDevice=-1;
+@@ -773,41 +837,28 @@
+     }
+     private void resetAxes() {
+         stickDevice=-1;
+-        axes=hardwareLx=hardwareLy=hardwareRx=hardwareRy=0;
+-    }
+-    @Override public void onInputDeviceAdded(int id) { }
++        sticks.clear();
++    }
++    private void syncHandheld() {
++        if(handheld && !stopping && !finished) overlay.handheldPad(Y700.connected(this));
++    }
++
++    private boolean canPauseFromPad() {
++        return handheld && resumed && receivedFrame && !paused && !stopping && !finished &&
++                activePrompt==null && pausePanel==null && hasWindowFocus() &&
++                (keys & (PLUS|MINUS))==(PLUS|MINUS);
++    }
++
++    @Override public void onInputDeviceAdded(int id) { syncHandheld(); }
+     @Override public void onInputDeviceChanged(int id) {
+         if(id==rumbleDevice) selectMotor(-1);
+-        if(id!=keyDevice && id!=stickDevice) return;
+-        if(id==keyDevice) { keys=0; keyDevice=-1; }
++        boolean wasActive=id==keyDevice || id==stickDevice;
++        if(id==keyDevice) { main.removeCallbacks(pauseChord); keys=0; keyDevice=-1; }
+         if(id==stickDevice) resetAxes();
+-        sendInput();
++        syncHandheld();
++        if(wasActive) sendInput();
+     }
+     @Override public void onInputDeviceRemoved(int id) { onInputDeviceChanged(id); }
+-
+-    private static int button(int code) {
+-        switch(code) {
+-            case KeyEvent.KEYCODE_DPAD_UP: return UP;
+-            case KeyEvent.KEYCODE_DPAD_DOWN: return DOWN;
+-            case KeyEvent.KEYCODE_DPAD_LEFT: return LEFT;
+-            case KeyEvent.KEYCODE_DPAD_RIGHT: return RIGHT;
+-            case KeyEvent.KEYCODE_DPAD_CENTER:
+-            case KeyEvent.KEYCODE_ENTER:
+-            case KeyEvent.KEYCODE_BUTTON_A: return A;
+-            case KeyEvent.KEYCODE_BUTTON_B: return B;
+-            case KeyEvent.KEYCODE_BUTTON_X: return X;
+-            case KeyEvent.KEYCODE_BUTTON_Y: return Y;
+-            case KeyEvent.KEYCODE_BUTTON_L1: return L;
+-            case KeyEvent.KEYCODE_BUTTON_R1: return R;
+-            case KeyEvent.KEYCODE_BUTTON_L2: return ZL;
+-            case KeyEvent.KEYCODE_BUTTON_R2: return ZR;
+-            case KeyEvent.KEYCODE_BUTTON_THUMBL: return LS;
+-            case KeyEvent.KEYCODE_BUTTON_THUMBR: return RS;
+-            case KeyEvent.KEYCODE_BUTTON_SELECT: return MINUS;
+-            case KeyEvent.KEYCODE_BUTTON_START: return PLUS;
+-            default: return 0;
+-        }
+-    }
+ 
+     @Override public boolean dispatchKeyEvent(KeyEvent e) {
+         if(e.getKeyCode()==KeyEvent.KEYCODE_BUTTON_MODE || e.getKeyCode()==KeyEvent.KEYCODE_ESCAPE) {
+@@ -818,17 +869,20 @@
+         int mask=button(e.getKeyCode());
+         if(mask==0) return super.dispatchKeyEvent(e);
+         if(e.getAction()==KeyEvent.ACTION_DOWN) {
+-            if(keyDevice!=e.getDeviceId()) keys=0;
++            if(keyDevice!=e.getDeviceId()) { main.removeCallbacks(pauseChord); keys=0; }
+             keyDevice=e.getDeviceId();
+             selectMotor(keyDevice);
+             keys|=mask;
+-        } else if(e.getAction()==KeyEvent.ACTION_UP && keyDevice==e.getDeviceId()) keys&=~mask;
++            if((mask==PLUS || mask==MINUS) && e.getRepeatCount()==0 && canPauseFromPad() && Y700.gamepad(e.getDevice())) {
++                main.removeCallbacks(pauseChord);
++                main.postDelayed(pauseChord,Y700.HOLD_MS);
++            }
++        } else if(e.getAction()==KeyEvent.ACTION_UP && keyDevice==e.getDeviceId()) {
++            keys&=~mask;
++            if(mask==PLUS || mask==MINUS) main.removeCallbacks(pauseChord);
++        }
+         sendInput();
+         return true;
+-    }
+-    private static boolean centered(InputDevice pad,int axis) {
+-        InputDevice.MotionRange range=pad.getMotionRange(axis,InputDevice.SOURCE_JOYSTICK);
+-        return range!=null && range.getMin()<0 && range.getMax()>0;
+     }
+ 
+     @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
+@@ -842,20 +896,7 @@
+         if(e.getActionMasked()!=MotionEvent.ACTION_MOVE) return super.dispatchGenericMotionEvent(e);
+         stickDevice=e.getDeviceId();
+         selectMotor(stickDevice);
+-        float horizontal=e.getAxisValue(MotionEvent.AXIS_HAT_X);
+-        float vertical=e.getAxisValue(MotionEvent.AXIS_HAT_Y);
+-        axes=(horizontal<-.5f?LEFT:horizontal>.5f?RIGHT:0) | (vertical<-.5f?UP:vertical>.5f?DOWN:0);
+-        if(Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER),e.getAxisValue(MotionEvent.AXIS_BRAKE))>.5f) axes|=ZL;
+-        if(Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER),e.getAxisValue(MotionEvent.AXIS_GAS))>.5f) axes|=ZR;
+-        hardwareLx=analog(e.getAxisValue(MotionEvent.AXIS_X));
+-        hardwareLy=analog(e.getAxisValue(MotionEvent.AXIS_Y));
+-        InputDevice pad=e.getDevice();
+-        // Some controllers expose Z as a one-sided trigger and RX/RY as
+-        // the right stick. A Z axis alone does not identify a stick pair.
+-        boolean useRx=pad!=null && centered(pad,MotionEvent.AXIS_RX) && centered(pad,MotionEvent.AXIS_RY)
+-                && !(centered(pad,MotionEvent.AXIS_Z) && centered(pad,MotionEvent.AXIS_RZ));
+-        hardwareRx=analog(e.getAxisValue(useRx?MotionEvent.AXIS_RX:MotionEvent.AXIS_Z));
+-        hardwareRy=analog(e.getAxisValue(useRx?MotionEvent.AXIS_RY:MotionEvent.AXIS_RZ));
++        sticks.read(e);
+         sendInput();
+         return true;
+     }
+diff --git a/android/src/org/hnr/experimental/VirtualPad.java b/android/src/org/hnr/experimental/VirtualPad.java
+--- a/android/src/org/hnr/experimental/VirtualPad.java
++++ b/android/src/org/hnr/experimental/VirtualPad.java
+@@ -5,10 +5,11 @@
+ import android.content.*;
+ import android.graphics.*;
+ import android.graphics.drawable.GradientDrawable;
++import android.hardware.input.InputManager;
+ import android.view.*;
+ import android.widget.*;
+ 
+-/** The practice screen and the game process use exactly the same touch controls. */
++/** Practice and gameplay share touch controls, physical button mapping and stick decoding. */
+ final class VirtualPad extends FrameLayout {
+     // RETRO_DEVICE_ID_JOYPAD_* positions (X/Y analog axes point right/down).
+     static final int B=1, Y=2, MINUS=4, PLUS=8, UP=16, DOWN=32, LEFT=64, RIGHT=128,
+@@ -19,14 +20,65 @@
+         return Math.round(32767*Math.max(-1f,Math.min(1f,value)));
+     }
+ 
++    static int button(int code) {
++        switch(code) {
++            case KeyEvent.KEYCODE_DPAD_UP: return UP;
++            case KeyEvent.KEYCODE_DPAD_DOWN: return DOWN;
++            case KeyEvent.KEYCODE_DPAD_LEFT: return LEFT;
++            case KeyEvent.KEYCODE_DPAD_RIGHT: return RIGHT;
++            case KeyEvent.KEYCODE_DPAD_CENTER:
++            case KeyEvent.KEYCODE_ENTER:
++            case KeyEvent.KEYCODE_BUTTON_A: return A;
++            case KeyEvent.KEYCODE_BUTTON_B: return B;
++            case KeyEvent.KEYCODE_BUTTON_X: return X;
++            case KeyEvent.KEYCODE_BUTTON_Y: return Y;
++            case KeyEvent.KEYCODE_BUTTON_L1: return L;
++            case KeyEvent.KEYCODE_BUTTON_R1: return R;
++            case KeyEvent.KEYCODE_BUTTON_L2: return ZL;
++            case KeyEvent.KEYCODE_BUTTON_R2: return ZR;
++            case KeyEvent.KEYCODE_BUTTON_THUMBL: return LS;
++            case KeyEvent.KEYCODE_BUTTON_THUMBR: return RS;
++            case KeyEvent.KEYCODE_BUTTON_SELECT: return MINUS;
++            case KeyEvent.KEYCODE_BUTTON_START: return PLUS;
++            default: return 0;
++        }
++    }
++
++    static final class Axes {
++        int buttons,lx,ly,rx,ry;
++        void clear() { buttons=lx=ly=rx=ry=0; }
++        private static boolean centered(InputDevice pad,int axis) {
++            InputDevice.MotionRange range=pad.getMotionRange(axis,InputDevice.SOURCE_JOYSTICK);
++            return range!=null && range.getMin()<0 && range.getMax()>0;
++        }
++        void read(MotionEvent e) {
++            float horizontal=e.getAxisValue(MotionEvent.AXIS_HAT_X);
++            float vertical=e.getAxisValue(MotionEvent.AXIS_HAT_Y);
++            buttons=(horizontal<-.5f?LEFT:horizontal>.5f?RIGHT:0) | (vertical<-.5f?UP:vertical>.5f?DOWN:0);
++            if(Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER),e.getAxisValue(MotionEvent.AXIS_BRAKE))>.5f) buttons|=ZL;
++            if(Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER),e.getAxisValue(MotionEvent.AXIS_GAS))>.5f) buttons|=ZR;
++            lx=analog(e.getAxisValue(MotionEvent.AXIS_X));
++            ly=analog(e.getAxisValue(MotionEvent.AXIS_Y));
++            InputDevice pad=e.getDevice();
++            // Some controllers expose Z as a one-sided trigger and RX/RY as
++            // the right stick. A Z axis alone does not identify a stick pair.
++            boolean useRx=pad!=null && centered(pad,MotionEvent.AXIS_RX) && centered(pad,MotionEvent.AXIS_RY)
++                    && !(centered(pad,MotionEvent.AXIS_Z) && centered(pad,MotionEvent.AXIS_RZ));
++            rx=analog(e.getAxisValue(useRx?MotionEvent.AXIS_RX:MotionEvent.AXIS_Z));
++            ry=analog(e.getAxisValue(useRx?MotionEvent.AXIS_RY:MotionEvent.AXIS_RZ));
++        }
++    }
+ 
+     private static final float[] SIZES={.86f,1,1.14f},OPACITY={.42f,.73f,1};
+     private final Runnable changed,exit;
+     private final boolean touchFeedback,preview;
+     private boolean visible=true;
++    private boolean handheld,connected;
+     private int size,opacity;
+     private Stick left,right;
+     private TextView readout;
++    private Axes sample;
++    private int sampleDevice=-1,sampleKeys;
+     int touch;
+     FrameMeter meter;
+ 
+@@ -45,16 +97,73 @@
+     int rx(int hardware) {return right!=null && right.held?right.x:hardware;}
+     int ry(int hardware) {return right!=null && right.held?right.y:hardware;}
+ 
++    void handheldPad(boolean attached) {
++        if(preview || (handheld && connected==attached)) return;
++        handheld=true;
++        connected=attached;
++        visible=!attached;
++        if(getWidth()>0 && getHeight()>0) arrange();
++    }
++
+     static void practice(Context c,boolean dark) {
+         Dialog d=new Dialog(c,android.R.style.Theme_Material_NoActionBar_Fullscreen);
+         SharedPreferences prefs=c.getSharedPreferences("desktop",0);
+         VirtualPad pad=new VirtualPad(c,prefs.getInt("padSize",1),prefs.getInt("padOpacity",1),
+                 prefs.getBoolean("haptic",true),null,d::dismiss);
++        pad.handheld=Y700.enabled(c);
++        if(pad.handheld) pad.enablePadTest(d);
+         pad.setBackgroundColor(dark?0xff1c252e:0xff345266);
+         d.setContentView(pad);
+         d.getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY |
+                 View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
+         d.show();
++        if(pad.handheld) pad.requestFocus();
++    }
++    private void enablePadTest(Dialog dialog) {
++        sample=new Axes();
++        setFocusableInTouchMode(true);
++        InputManager input=getContext().getSystemService(InputManager.class);
++        InputManager.InputDeviceListener listener=new InputManager.InputDeviceListener() {
++            public void onInputDeviceAdded(int id) {}
++            public void onInputDeviceChanged(int id) {
++                if(sampleDevice==id) { sampleFrom(-1); sendInput(); }
++            }
++            public void onInputDeviceRemoved(int id) { onInputDeviceChanged(id); }
++        };
++        input.registerInputDeviceListener(listener,null);
++        dialog.setOnDismissListener(d->input.unregisterInputDeviceListener(listener));
++    }
++    private void sampleFrom(int id) {
++        if(sampleDevice==id) return;
++        sampleDevice=id;
++        sampleKeys=0;
++        sample.clear();
++    }
++    @Override public boolean dispatchKeyEvent(KeyEvent e) {
++        if(sample==null || !Y700.gamepad(e.getDevice())) return super.dispatchKeyEvent(e);
++        int mask=button(e.getKeyCode());
++        if(mask==0) return super.dispatchKeyEvent(e);
++        if(e.getAction()==KeyEvent.ACTION_DOWN) {
++            if(e.getRepeatCount()!=0) return true;
++            sampleFrom(e.getDeviceId());
++            sampleKeys|=mask;
++        } else if(e.getAction()==KeyEvent.ACTION_UP && sampleDevice==e.getDeviceId()) {
++            sampleKeys&=~mask;
++        }
++        sendInput();
++        return true;
++    }
++    @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
++        if(sample==null || !e.isFromSource(InputDevice.SOURCE_JOYSTICK) || !Y700.gamepad(e.getDevice()))
++            return super.dispatchGenericMotionEvent(e);
++        if(e.getActionMasked()==MotionEvent.ACTION_MOVE) {
++            sampleFrom(e.getDeviceId());
++            sample.read(e);
++        } else if(e.getActionMasked()==MotionEvent.ACTION_CANCEL && sampleDevice==e.getDeviceId()) {
++            sample.clear();
++        } else return super.dispatchGenericMotionEvent(e);
++        sendInput();
++        return true;
+     }
+     void clearPad() {
+         touch=0;
+@@ -70,7 +179,11 @@
+     }
+     @Override public void onWindowFocusChanged(boolean focused) {
+         super.onWindowFocusChanged(focused);
+-        if(!focused && preview) {clearPad();sendInput();}
++        if(!focused && preview) {
++            if(sample!=null) sampleFrom(-1);
++            clearPad();
++            sendInput();
++        }
+     }
+     private TextView label(String caption,float px) {
+         TextView v=new TextView(getContext());
+@@ -79,7 +192,7 @@
+         v.setShadowLayer(3,0,1,0x99000000);return v;
+     }
+     private void showReadout(float w,float h,float u) {
+-        place(label("虚拟手柄",u*.48f),w/2,h*.29f,u*5,u*.7f);
++        place(label(handheld?"Y700 · 手柄测试":"虚拟手柄",u*.48f),w/2,h*.29f,u*5,u*.7f);
+         readout=label("",u*.31f);
+         place(readout,w/2,h*.47f,Math.min(u*6,w-u*7.5f),u*1.8f);
+         for(int i=0;i<2;i++) {
+@@ -98,20 +211,26 @@
+             });
+             place(choice,w/2,h*(scale?.655f:.785f),u*3.4f,u*.78f);
+         }
+-        sendInput();
+     }
+     private void sendInput() {
+         if(!preview) {changed.run();return;}
+         if(readout==null) return;
++        int active=touch|sampleKeys|(sample==null?0:sample.buttons);
+         StringBuilder held=new StringBuilder();
+         for(int i=0;i<getChildCount();i++) {
+             View v=getChildAt(i);
+-            if(v.getTag() instanceof Integer && (touch & (Integer)v.getTag())!=0)
+-                held.append(((TextView)v).getText()).append("  ");
+-        }
+-        if(held.length()==0) held.append("按键或拖动摇杆");
+-        readout.setText(held+"\n左  "+lx(0)*100/32767+" , "+ly(0)*100/32767+
+-                "     右  "+rx(0)*100/32767+" , "+ry(0)*100/32767);
++            if(!(v.getTag() instanceof Integer)) continue;
++            boolean down=(active & (Integer)v.getTag())!=0;
++            if(down) held.append(((TextView)v).getText()).append("  ");
++            if(sample!=null) {
++                v.setAlpha(down?1f:OPACITY[opacity]);
++                ((GradientDrawable)v.getBackground()).setColor(down?0xce00847c:0x69203341);
++            }
++        }
++        if(held.length()==0) held.append(sample!=null?"按实体键或触摸屏幕":"按键或拖动摇杆");
++        readout.setText(held+"\n左  "+lx(sample==null?0:sample.lx)*100/32767+" , "+ly(sample==null?0:sample.ly)*100/32767+
++                "     右  "+rx(sample==null?0:sample.rx)*100/32767+" , "+ry(sample==null?0:sample.ry)*100/32767);
++        if(sample!=null && left!=null) {left.invalidate();right.invalidate();}
+     }
+ 
+     private void place(View control,float x,float y,float w,float h) {
+@@ -169,19 +288,28 @@
+         float unit=Math.min(Math.min(w/12.8f,h/7.3f),
+                 Math.min(getResources().getDisplayMetrics().density*62,h/8.2f)*SIZES[size]);
+         if(unit<=0) return;
+-        padButton(visible?"隐藏":"手柄",0,w/2-.72f*unit,.58f*unit,1.33f*unit,.79f*unit);
+-        padButton(preview?"返回":meter!=null?"暂停":"退出",0,w/2+.72f*unit,.58f*unit,1.33f*unit,.79f*unit);
++        // Match RetailActivity's centered 16:9 SurfaceView, including integer rounding.
++        float band=(getHeight()-getWidth()*9/16)/2;
++        boolean inBars=handheld && band>=28*getResources().getDisplayMetrics().density && w>h;
++        float barY=inBars ? band/2 : .58f*unit;
++        float barH=inBars ? Math.min(band,.89f*unit) : .79f*unit;
++        padButton(visible?"隐藏":handheld?"触控":"手柄",0,w/2-.72f*unit,barY,1.33f*unit,barH);
++        padButton(preview?"返回":meter!=null?"暂停":"退出",0,w/2+.72f*unit,barY,1.33f*unit,barH);
+         if(preview) showReadout(w,h,unit);
+         boolean wide=w>=2f*h;
+         if(meter!=null) {
+             float space=w/2-6.4f*unit;
+-            if(space>=2.3f*unit) {
++            if(inBars) place(meter,w/2,h-band/2,4.1f*unit,Math.min(band,unit));
++            else if(space>=2.3f*unit) {
+                 float center=4.84f*unit+space/2;
+                 place(meter,wide?w-center:center,.64f*unit,Math.min(space,3.65f*unit),.99f*unit);
+             }
+             else place(meter,w/2,1.57f*unit,3.65f*unit,.96f*unit);
+         }
+-        if(!visible) return;
++        if(!visible) {
++            if(preview) sendInput();
++            return;
++        }
+         float x=2.12f*unit,top=h-4.65f*unit,bottom=h-1.96f*unit,d=.91f*unit;
+         left=new Stick("左摇杆");
+         right=new Stick("右摇杆");
+@@ -191,21 +319,23 @@
+         padButton("▼",DOWN,x,bottom+d,d,d);
+         padButton("◀",LEFT,x-d,bottom,d,d);
+         padButton("▶",RIGHT,x+d,bottom,d,d);
+-        padButton("X",X,w-x,top-d,d,d);
+-        padButton("B",B,w-x,top+d,d,d);
+-        padButton("Y",Y,w-x-d,top,d,d);
+-        padButton("A",A,w-x+d,top,d,d);
++        padButton("X",X,handheld?w-x-d:w-x,handheld?top:top-d,d,d);
++        padButton("B",B,handheld?w-x+d:w-x,handheld?top:top+d,d,d);
++        padButton("Y",Y,handheld?w-x:w-x-d,handheld?top-d:top,d,d);
++        padButton("A",A,handheld?w-x:w-x+d,handheld?top+d:top,d,d);
+         // Leave the top HUD clear on wide phones. Keep the row above X even at large pad size.
+         float shoulder=.73f*unit;
+         if(wide) shoulder=Math.max(shoulder,Math.min(.16f*h,top-2.1f*d));
+-        padButton("ZL",ZL,x-.82f*unit,shoulder,1.54f*unit,d);
+-        padButton("L",L,x+.82f*unit,shoulder,1.54f*unit,d);
+-        padButton("ZR",ZR,w-x+.82f*unit,shoulder,1.54f*unit,d);
+-        padButton("R",R,w-x-.82f*unit,shoulder,1.54f*unit,d);
++        float offset=(handheld?-.82f:.82f)*unit;
++        padButton("ZL",ZL,x-offset,shoulder,1.54f*unit,d);
++        padButton("L",L,x+offset,shoulder,1.54f*unit,d);
++        padButton("ZR",ZR,w-x+offset,shoulder,1.54f*unit,d);
++        padButton("R",R,w-x-offset,shoulder,1.54f*unit,d);
+         padButton("−",MINUS,4.28f*unit,shoulder,d,d);
+         padButton("+",PLUS,w-4.28f*unit,shoulder,d,d);
+         padButton("L3",LS,4.36f*unit,h-.79f*unit,d,d);
+         padButton("R3",RS,w-4.36f*unit,h-.79f*unit,d,d);
++        if(preview) sendInput();
+     }
+ 
+     private final class Stick extends View {
+@@ -238,16 +368,23 @@
+         }
+         @Override protected void onDraw(Canvas canvas) {
+             float r=getWidth()/2f;
++            int dx=x,dy=y;
++            if(sample!=null && !held) {
++                dx=this==left?sample.lx:sample.rx;
++                dy=this==left?sample.ly:sample.ry;
++            }
++            boolean active=held || dx!=0 || dy!=0;
+             paint.setStyle(Paint.Style.FILL);
+             paint.setColor(0x821b2d39);
+             canvas.drawCircle(r,r,r,paint);
+             paint.setStyle(Paint.Style.STROKE);
+-            paint.setColor(held?0xcc57eee0:0x80ffffff);
++            paint.setColor(active?0xcc57eee0:0x80ffffff);
+             paint.setStrokeWidth(Math.max(2,r*.025f));
+             canvas.drawCircle(r,r,r*.976f,paint);
+             paint.setStyle(Paint.Style.FILL);
+-            paint.setColor(held?0xff34d8c8:0xc9e9f2f5);
+-            canvas.drawCircle(r+x*r*.62f/32767,r+y*r*.62f/32767,r*.37f,paint);
++            paint.setColor(active?0xff34d8c8:0xc9e9f2f5);
++            float scale=r*.62f/Math.max(32767f,(float)Math.hypot(dx,dy));
++            canvas.drawCircle(r+dx*scale,r+dy*scale,r*.37f,paint);
+         }
+     }
+ }
+diff --git a/android/src/org/hnr/experimental/Y700.java b/android/src/org/hnr/experimental/Y700.java
+new file mode 100644
+--- /dev/null
++++ b/android/src/org/hnr/experimental/Y700.java
+@@ -0,0 +1,107 @@
++// SPDX-License-Identifier: MIT
++package org.hnr.experimental;
++
++import android.content.Context;
++import android.hardware.input.InputManager;
++import android.os.Build;
++import android.view.InputDevice;
++import java.util.Locale;
++
++final class Y700 {
++    static final int AUTO=0, ON=1, OFF=2;
++    static final String EXTRA="y700Handheld";
++    static final String PREF="y700Mode";
++    static final String PERF="y700Performance";
++    static final int HOLD_MS=700;
++
++    private static String id(String value) {
++        return value.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]","");
++    }
++
++    static boolean model(String maker,String brand,String model,String device,String product) {
++        if(!id(maker).equals("lenovo") && !id(brand).equals("lenovo")) return false;
++        for(String field:new String[]{model,device,product}) {
++            String code=id(field);
++            if(code.equals("tb321fu") || code.equals("lenovotb321fu")) return true;
++        }
++        return false;
++    }
++
++    private static final boolean DETECTED=model(Build.MANUFACTURER,Build.BRAND,Build.MODEL,Build.DEVICE,Build.PRODUCT);
++
++    static boolean gen3(String soc) {
++        String chip=id(soc);
++        return chip.isEmpty() || chip.equals("unknown") ||
++                chip.matches("(qualcomm)?(sm8650(ab|ac)?|snapdragon8gen3)");
++    }
++
++    static final boolean SUPPORTED=DETECTED && Build.VERSION.SDK_INT>=31 && gen3(Build.SOC_MODEL);
++    static boolean performance(Context context) {
++        return SUPPORTED && context.getSharedPreferences("desktop",0).getBoolean(PERF,true);
++    }
++
++    static final class PadState {
++        private boolean valid;
++        private int buttons,lx,ly,rx,ry;
++        void reset() { valid=false; }
++        boolean changed(int mask,int x,int y,int u,int v) {
++            if(valid && buttons==mask && lx==x && ly==y && rx==u && ry==v) return false;
++            valid=true;
++            buttons=mask;
++            lx=x;
++            ly=y;
++            rx=u;
++            ry=v;
++            return true;
++        }
++    }
++
++    static final class Cadence {
++        private static final int[] RATES={24,30,40,45,50,60,90,120};
++        private int active,candidate,samples,misses;
++
++        int sample(int fps) {
++            if(active>0 && Math.abs(active-fps)<=2) {
++                samples=misses=0;
++                return active;
++            }
++            int rate=0;
++            for(int hz:RATES) if(Math.abs(hz-fps)<=1) { rate=hz;break; }
++            if(rate!=candidate) { candidate=rate;samples=0; }
++            if(rate>0 && ++samples>=3) {
++                active=rate;
++                samples=misses=0;
++            } else if(active!=0 && ++misses>=3) {
++                active=0;
++                misses=0;
++            }
++            return active;
++        }
++        void reset() { active=candidate=samples=misses=0; }
++    }
++
++    static int mode(Context context) {
++        int value=context.getSharedPreferences("desktop",0).getInt(PREF,AUTO);
++        return value==ON || value==OFF ? value : AUTO;
++    }
++    static boolean enabled(Context context) {
++        int value=mode(context);
++        return value==ON || (value==AUTO && DETECTED);
++    }
++    static String choice(int mode) {
++        if(mode==ON) return "始终适配";
++        if(mode==OFF) return "关闭";
++        return DETECTED ? "自动 · 已识别" : "自动";
++    }
++
++    static boolean gamepad(InputDevice device) {
++        if(device==null || device.isVirtual() || !device.supportsSource(InputDevice.SOURCE_GAMEPAD)) return false;
++        String name=device.getName().trim().toLowerCase(Locale.ROOT);
++        return !name.startsWith("uinput-") && !name.startsWith("uinput_");
++    }
++    static boolean connected(Context context) {
++        InputManager manager=context.getSystemService(InputManager.class);
++        for(int id:manager.getInputDeviceIds()) if(gamepad(manager.getInputDevice(id))) return true;
++        return false;
++    }
++}
+diff --git a/android/tests/AdrenoCacheTest.cs b/android/tests/AdrenoCacheTest.cs
+--- a/android/tests/AdrenoCacheTest.cs
++++ b/android/tests/AdrenoCacheTest.cs
+@@ -9,8 +9,8 @@
+ var f=Path.Combine(dir,"spirv-v2.bin");
+ var p=Path.Combine(dir,"pipeline-v1.bin");
+ var props=new PhysicalDeviceProperties { DriverVersion=41, DeviceID=750, VendorID=42 };
+-AdrenoCache Open() {
+-    var cache=new AdrenoCache(dir,Console.WriteLine);
++AdrenoCache Open(bool keep=false) {
++    var cache=new AdrenoCache(dir,Console.WriteLine,keep);
+     cache.Open(props);
+     return cache;
+ }
+@@ -19,22 +19,77 @@
+     Console.WriteLine("PASS "+label);
+ }
+ int calls=0;
++unsafe void CheckDescriptors() {
++    var state=new AdrenoWrites();
++    byte* host=stackalloc byte[1024];
++    var a=new DescriptorSet(11);
++    var b=new DescriptorSet(42);
++    DescriptorUpdateTemplateEntry[] entries=[
++        new() { DescriptorType=DescriptorType.UniformBuffer, DstBinding=2, DstArrayElement=1, DescriptorCount=2 },
++        new() { DescriptorType=DescriptorType.StorageTexelBuffer, DstBinding=3, DescriptorCount=1, Offset=64 },
++        new() { DescriptorType=DescriptorType.CombinedImageSampler, DstBinding=4, DescriptorCount=1, Offset=96 },
++    ];
++    var s=state.Prepare(0,entries,(nint)host,a,out bool hit);
++    check(!hit && s.Length==3 && s[0].SType==StructureType.WriteDescriptorSet &&
++        s[0].DstSet.Handle==11 && s[0].DstBinding==2 && s[0].DstArrayElement==1 && s[0].DescriptorCount==2 &&
++        s[0].PBufferInfo==(DescriptorBufferInfo*)host && s[1].PTexelBufferView==(BufferView*)(host+64) &&
++        s[2].PImageInfo==(DescriptorImageInfo*)(host+96),"typed writes and offsets");
++    state.Prepare(3,entries,(nint)host,a,out hit);
++    check(!hit,"sets indexed separately");
++    ((DescriptorBufferInfo*)host)->Offset=1234;
++    s=state.Prepare(0,entries,(nint)host,b,out hit);
++    check(hit && s[0].PBufferInfo->Offset==1234 && s[0].DstSet.Handle==42 &&
++        s[1].DstSet.Handle==42 && s[2].DstSet.Handle==42,"reused metadata reads current data and destination");
++    s=state.Prepare(0,entries,(nint)(host+256),b,out hit);
++    check(!hit && s[0].PBufferInfo==(DescriptorBufferInfo*)(host+256) &&
++        s[2].PImageInfo==(DescriptorImageInfo*)(host+352),"staging relocation rebuilds pointers");
++    s=state.Prepare(0,[entries[2]],(nint)(host+256),a,out hit);
++    check(!hit && s.Length==1 && s[0].PBufferInfo==null && s[0].PTexelBufferView==null &&
++        s[0].PImageInfo==(DescriptorImageInfo*)(host+352) && s[0].PNext==null,
++        "layout change does not retain old type or trailing entries");
++    var full=Enumerable.Repeat(entries[1],AdrenoWrites.Capacity).ToArray();
++    state.Prepare(1,full,(nint)host,b,out hit);
++    s=state.Prepare(1,full,(nint)host,a,out hit);
++    check(hit && s.Length==32 && s[31].DstSet.Handle==11,"full 32-write batch");
++    foreach(int count in new[]{33,64,65}) {
++        var large=Enumerable.Range(0,count).Select(i=>new DescriptorUpdateTemplateEntry {
++            DstBinding=(uint)i,DescriptorType=DescriptorType.StorageBuffer,DescriptorCount=1
++        }).ToArray();
++        state.Prepare(1,large,(nint)host,b,out hit);
++        if(hit) throw new Exception("stale prefix");
++        s=state.Prepare(1,large,(nint)host,a,out hit);
++        if(!hit || s.Length!=32 || s[31].DstBinding!=31 || s[31].DstSet.Handle!=11)
++            throw new Exception("invalid prefix");
++        var tail=new WriteDescriptorSet[32];
++        int validated=s.Length;
++        for(int i=s.Length;i<count;i+=32) {
++            int n=Math.Min(count-i,32);
++            AdrenoWrites.Fill(tail.AsSpan(0,n),large.AsSpan(i,n),(nint)host,a);
++            for(int j=0;j<n;j++) if(tail[j].DstBinding!=i+j || tail[j].DstSet.Handle!=11)
++                throw new Exception("bad batch boundary");
++            validated+=n;
++        }
++        check(validated==count,$"cached prefix and complete {count}-entry layout");
++    }
++}
++CheckDescriptors();
+ byte[] opt(byte[] data){++calls;return data;}
+ byte[] src=new byte[20];BitConverter.GetBytes(0x07230203).CopyTo(src,0);
+ using(var a=Open()){
+     a.Get(src,opt);a.Get(src,opt);
+-    check(calls==1&&a.Hits==1&&a.Added==1,"cold and repeated");
++    check(calls==1&&a.Hits==1&&a.Added==1&&a.HotHits==0&&a.HotBytes==0,"cold and repeated, hot cache disabled");
+ }
+ using(var tail=File.Open(f,FileMode.Append))tail.Write(new byte[17]);
+ using(var a=Open()){
+     a.Get(src,opt);check(a.Hits==1&&calls==1&&new FileInfo(f).Length==88,"partial tail discarded, module intact");
+ }
+ var body=File.ReadAllBytes(f);body[79]^=0xff;File.WriteAllBytes(f,body);
++using(var a=Open(true)){
++    a.Get(src,opt);check(calls==2&&a.Added==1&&a.HotHits==0,"corrupt payload recompiled before admission");
++}
+ using(var a=Open()){
+-    a.Get(src,opt);check(calls==2&&a.Added==1,"corrupt payload recompiled");
+-}
+-using(var a=Open()){
+-    Parallel.For(0,2000,i=>a.Get(src,opt));check(calls==2&&a.Hits==2000,"parallel indexed reads");
++    Parallel.For(0,2000,i=>a.Get(src,opt));
++    check(calls==2&&a.Hits+a.Joined==2000&&a.Hits>=1,"parallel indexed reads");
+     var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+     var data=new byte[32];
+     BitConverter.GetBytes(32).CopyTo(data,0);
+@@ -90,6 +145,61 @@
+ using(var a=Open()) {
+     check(a.Get(fresh,opt,_=>throw new Exception()).SequenceEqual(fresh) && a.Added==1,"full rebuild next boot");
+ }
++using(var a=Open(true)) {
++    a.BeginPlay();
++    Parallel.For(0,2000,i=>{
++        if(!a.Get(src,_=>throw new Exception(),_=>throw new Exception()).SequenceEqual(src))
++            throw new Exception("invalid warm payload");
++    });
++    check(a.HotHits+a.Joined==1999 && a.Hits-a.HotHits==1 && a.HotBytes==src.Length,
++        "one validated disk read across workers");
++    var another=(byte[])src.Clone();
++    another[17]=4;
++    a.Get(another,opt,_=>quick);
++    check(a.Get(another,opt,_=>throw new Exception()).SequenceEqual(quick) &&
++          a.HotBytes==src.Length && a.LiveReused==1,"short pass stays session-only");
++}
++byte[] Blob(int id,int size) {
++    var d=new byte[size];
++    src.CopyTo(d,0);
++    BitConverter.GetBytes(id).CopyTo(d,8);
++    return d;
++}
++using(var a=Open(true)) {
++    for(int i=1;i<=513;i++) a.Get(Blob(i,20),opt);
++    check(a.HotBytes==512*20&&a.Evictions==1,"entry budget");
++    var one=Blob(1,20);
++    check(a.Get(one,_=>throw new Exception()).SequenceEqual(one)&&a.HotHits==0&&a.Evictions==2,
++        "evicted module recovers from disk");
++    check(a.Get(one,_=>throw new Exception()).SequenceEqual(one)&&a.HotHits==1,"recovered module reused");
++}
++using(var a=Open(true)) {
++    for(int i=1;i<=3;i++) a.Get(Blob(i,4<<20),opt);
++    check(a.HotBytes==(8<<20)&&a.Evictions==1,"byte budget");
++    a.Dispose();
++    check(a.HotBytes==0,"per-title memory released");
++}
++var modules=Enumerable.Range(0,384).Select(i=>Blob(10000+i,20+((i*563)%8192)*4)).ToArray();
++using(var a=Open()) {
++    for(int i=0;i<modules.Length;i+=2) a.Get(modules[i],opt);
++}
++using(var a=Open(true)) {
++    Parallel.For(0,modules.Length,i=>{
++        var input=modules[i];
++        byte[] cold(byte[] data)=>i%2==0 ? throw new Exception("missing record") : data;
++        if(!a.Get(input,cold).AsSpan().SequenceEqual(input)) throw new Exception("mixed read/write");
++    });
++    check(a.Hits==192 && a.Added==192 && a.HotBytes==modules.Sum(x=>x.Length),
++        "positioned reads overlap appends without mixing modules");
++}
++using(var a=Open()) {
++    Parallel.For(0,modules.Length,i=>{
++        var input=modules[modules.Length-1-i];
++        if(!a.Get(input,_=>throw new Exception("lost append")).AsSpan().SequenceEqual(input))
++            throw new Exception("wrong offset");
++    });
++    check(a.Hits==modules.Length && a.Added==0,"reopened mixed-size modules all verified");
++}
+ File.Delete(f);
+ File.Delete(p);
+ Directory.Delete(dir);
+diff --git a/android/tests/VirtualPadCheck.java b/android/tests/VirtualPadCheck.java
+--- a/android/tests/VirtualPadCheck.java
++++ b/android/tests/VirtualPadCheck.java
+@@ -40,9 +40,31 @@
+         try {check(pad.dispatchTouchEvent(e),"unhandled input "+action);}
+         finally {e.recycle();}
+     }
++    private static void performance() {
++        check(Y700.gen3("SM8650") && Y700.gen3("Qualcomm SM8650-AB") && Y700.gen3("unknown") &&
++                !Y700.gen3("SM8750") && !Y700.gen3("SM86500"),"SoC scope");
++        Y700.PadState input=new Y700.PadState();
++        check(input.changed(0,0,0,0,0),"initial state");
++        for(int n=0;n<1000;n++) check(!input.changed(0,0,0,0,0),"unchanged state");
++        check(input.changed(1,0,0,0,0) && input.changed(0,0,0,0,0),"short tap");
++        check(input.changed(0,1,0,0,0) && input.changed(0,1,-1,0,0) &&
++                input.changed(0,1,-1,1,0) && input.changed(0,1,-1,1,-1),"single step on every axis");
++        check(input.changed(0,0,0,0,0),"return to neutral");
++        input.reset();
++        check(input.changed(0,0,0,0,0),"resume and disconnect");
++        Y700.Cadence cadence=new Y700.Cadence();
++        check(cadence.sample(60)==0 && cadence.sample(59)==0 && cadence.sample(61)==60,"stable 60");
++        check(cadence.sample(20)==60 && cadence.sample(60)==60,"transient dip");
++        check(cadence.sample(30)==60 && cadence.sample(30)==60 && cadence.sample(30)==30,"switch to 30");
++        check(cadence.sample(0)==30 && cadence.sample(14)==30 && cadence.sample(0)==0,"release hint");
++        check(cadence.sample(40)==0 && cadence.sample(40)==0,"observe cadence");
++        cadence.reset();
++        check(cadence.sample(40)==0,"reset during pause");
++    }
+     @Override public void onStart() {
+         Bundle output=new Bundle();
+         try {
++            performance();
+             Activity a=startActivitySync(new Intent(getTargetContext(),MainActivity.class)
+                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+             AtomicReference<VirtualPad> ref=new AtomicReference<>();
+@@ -80,14 +102,50 @@
+                     check(pad.getChildCount()==2 && pad.touch==0,"hidden input reset");
+                     child(pad,"手柄").performClick();
+                     check(pad.getChildCount()==20 && events[0]>=8,"restored pad");
++                    check(Y700.model("LENOVO","Lenovo","Lenovo TB321FU","",""),"third generation");
++                    check(Y700.model("other","Lenovo","Legion Tab","TB-321FU",""),"device identifier");
++                    for(String model:new String[]{"TB320FC","TB322FU","TB323FU","TB324ZC","Y700","TB321FU2"})
++                        check(!Y700.model("Lenovo","Lenovo",model,"",""),"unrelated "+model);
++                    check(!Y700.model("OPPO","OPPO","TB321FU","",""),"not a Lenovo");
++                    pad.meter=new FrameMeter(a,false);
++                    pad.meter.toggle();
++                    pad.handheldPad(false);
++                    fit(pad);
++                    check(child(pad,"A").getTop()>child(pad,"B").getTop(),"A below B");
++                    check(child(pad,"X").getLeft()<child(pad,"Y").getLeft(),"X left of Y");
++                    check(child(pad,"L").getLeft()<child(pad,"ZL").getLeft(),"left shoulder order");
++                    check(child(pad,"R").getLeft()>child(pad,"ZR").getLeft(),"right shoulder order");
++                    point(pad,t,MotionEvent.ACTION_DOWN,"A");
++                    check(pad.touch==VirtualPad.A,"new A mapping");
++                    pad.handheldPad(true);
++                    fit(pad);
++                    check(pad.touch==0 && pad.getChildCount()==3,"docking clears pressed keys");
++                    int band=(pad.getHeight()-pad.getWidth()*9/16)/2;
++                    if(band>=28*pad.getResources().getDisplayMetrics().density && pad.getWidth()>pad.getHeight()) {
++                        check(child(pad,"暂停").getBottom()<=band && child(pad,"触控").getBottom()<=band,"top letterbox");
++                        check(pad.meter.getTop()>=pad.getHeight()-band,"bottom letterbox");
++                    }
++                    child(pad,"触控").performClick();
++                    pad.handheldPad(true);
++                    check(pad.getChildCount()==21,"same input state preserves manual override");
++                    child(pad,"隐藏").performClick();
++                    pad.handheldPad(false);
++                    check(pad.getChildCount()==21 && pad.touch==0,"disconnect restores virtual pad");
++                    output.putString("layout",pad.getWidth()+"x"+pad.getHeight()+" band="+band);
+                 } catch(Throwable error){fault.set(error);}
+             });
+             if(fault.get()!=null) throw fault.get();
+-            output.putString("stream","PASS game pad: both sticks + A + ZR, independent release, cancel, hardware fallback, hide/show");
++            output.putString("stream","PASS game pad: multi-touch, release, model, Y700 layout, docking, manual override, SoC, input edges and cadence");
+             finish(Activity.RESULT_OK,output);
+         } catch(Throwable error) {
+             output.putString("stream",android.util.Log.getStackTraceString(error));
+             finish(Activity.RESULT_CANCELED,output);
+         }
+     }
++    private static void fit(VirtualPad pad) {
++        int w=pad.getWidth(),h=pad.getHeight();
++        pad.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
++                View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
++        pad.layout(pad.getLeft(),pad.getTop(),pad.getLeft()+w,pad.getTop()+h);
++    }
+ }

@@ -117,6 +117,7 @@ internal fun SwitchShelf(modifier: Modifier, canTest: Boolean, maintenance: Bool
                 }
             }
         }
+        SwitchCompatibilitySection(canTest)
         Text(stringResource(R.string.horizon_upstream_notice), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

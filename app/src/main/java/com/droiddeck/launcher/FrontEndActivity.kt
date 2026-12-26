@@ -64,6 +64,7 @@ import com.droiddeck.launcher.session.SteamRepair
 import com.droiddeck.launcher.session.LaunchCoordinator
 import com.droiddeck.launcher.session.LaunchTicket
 import com.droiddeck.launcher.core.CpuCores
+import com.droiddeck.launcher.core.AppUiPrefs
 import com.droiddeck.launcher.core.DownloadSource
 import com.droiddeck.launcher.core.PhantomProcessLimit
 import com.droiddeck.launcher.core.PhantomProcessStatus
@@ -1491,8 +1492,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             }
             val windowSize = androidx.compose.ui.platform.LocalConfiguration.current
             val dual = dualDisplayId >= 0 && com.droiddeck.launcher.ui.DualScreenPanel.available
+            val activeHandheldMode = if (handheldMode == AppUiPrefs.HANDHELD_AUTO && AppUiPrefs.isY700()) {
+                AppUiPrefs.resolveHandheld(handheldMode, com.droiddeck.launcher.ui.connectedPads().any(AppUiPrefs::y700Pad))
+            } else handheldMode
             val suggestedScale = if (dual || shortcutPicker) 100 else com.droiddeck.launcher.core.AppUiPrefs.handheldScale(
-                handheldMode, windowSize.screenWidthDp, windowSize.screenHeightDp,
+                activeHandheldMode, windowSize.screenWidthDp, windowSize.screenHeightDp,
             )
             val appScale = if (scaleChoice == com.droiddeck.launcher.core.AppUiPrefs.SCALE_AUTO) suggestedScale else scaleChoice
             LauncherDisplayTheme(theme, appScale, ownScreen?.id, dual || shortcutPicker) {
@@ -1573,6 +1577,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         showPhantomGate = showPhantomGate,
                         orientation = orientation,
                         handheldMode = handheldMode,
+                        activeHandheldMode = activeHandheldMode,
                         launcherOrientation = launcherOrientation,
                         homePage = homePage,
                         launcherFullscreen = launcherFullscreen,

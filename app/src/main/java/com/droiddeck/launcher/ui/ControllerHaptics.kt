@@ -7,6 +7,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.InputDevice
 import android.view.KeyEvent
+import com.droiddeck.launcher.core.AppUiPrefs
 
 object ControllerHaptics {
     private val navKeys = setOf(
@@ -21,6 +22,23 @@ object ControllerHaptics {
         val fromController = event.isFromSource(InputDevice.SOURCE_GAMEPAD) ||
             event.isFromSource(InputDevice.SOURCE_DPAD) || event.isFromSource(InputDevice.SOURCE_JOYSTICK)
         if (!fromController) return
+        if (event.repeatCount == 0 && AppUiPrefs.y700Profile(AppUiPrefs.handheldMode(context))) {
+            val pad = event.device
+            if (pad != null && AppUiPrefs.y700Pad(pad)) {
+                // InputDevice can report a motorless board without opening the per-device manager.
+                @Suppress("DEPRECATION") val single = pad.vibrator
+                val motor = if (!single.hasVibrator()) null else if (Build.VERSION.SDK_INT >= 31)
+                    pad.vibratorManager.defaultVibrator else single
+                if (motor?.hasVibrator() == true) {
+                    val confirm = event.keyCode == KeyEvent.KEYCODE_BUTTON_A
+                    val amplitude = if (motor.hasAmplitudeControl()) {
+                        if (confirm) 108 else 65
+                    } else VibrationEffect.DEFAULT_AMPLITUDE
+                    motor.vibrate(VibrationEffect.createOneShot(if (confirm) 22L else 12L, amplitude))
+                    return
+                }
+            }
+        }
         tick(context)
     }
 

@@ -19,6 +19,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performClick
@@ -400,6 +401,7 @@ class NavTabsTest {
         advance()
         compose.onNodeWithTag("quick-menu").assertExists()
         advance()
+        compose.onNodeWithText(com.droiddeck.launcher.BuildConfig.VERSION_NAME).assertExists()
         val first = compose.onNodeWithTag("quick-pad")
         compose.runOnIdle {
             val decor = org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView
@@ -416,7 +418,10 @@ class NavTabsTest {
         rail.assertIsSelected().assertIsFocused()
         val handled = rail.performKeyPress(pad(android.view.KeyEvent.KEYCODE_BUTTON_START))
         assertTrue("Start not consumed after dismiss. View focus ${view.hasFocus()}, window ${view.hasWindowFocus()}", handled)
-        advance()
+        // Allow the dialog window to attach between frames after the raw key-down.
+        compose.mainClock.advanceTimeUntil(900) {
+            compose.onAllNodesWithTag("quick-menu").fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithTag("quick-menu").assertExists()
         advance()
         first.assertIsDisplayed().assertIsFocused()

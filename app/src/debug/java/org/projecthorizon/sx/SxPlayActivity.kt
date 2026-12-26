@@ -11,24 +11,49 @@ import android.os.Looper
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.SurfaceHolder
-import android.view.SurfaceView
 import android.view.View
 import android.widget.Toast
 import android.widget.EditText
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.droiddeck.launcher.core.AppUiPrefs
 import com.nx.android.game.Native
 import com.nx.android.input.PadAxes
 import org.json.JSONObject
+import org.projecthorizon.library.PresentationCorrection
+import java.io.File
+import java.io.IOException
 
-class SxPlayActivity : Activity(), SurfaceHolder.Callback, InputManager.InputDeviceListener {
+class SxPlayActivity : Activity(), InputManager.InputDeviceListener {
+    private lateinit var presentation: SxPresentation
+    private lateinit var correctionFile: File
+    private var correctionDialog: AlertDialog? = null
     private var started = false
     private var legacyHost = false
     private var shuttingDown = false
     private var quitDialog: AlertDialog? = null
     private var textDialog: AlertDialog? = null
+    private var padValues: FloatArray? = null
+    private var touches: TouchPoints? = null
+    private val noIds = IntArray(0)
+    private val noCoords = FloatArray(0)
+    private val noAxes = FloatArray(PadAxes.COUNT)
+
+    internal class TouchPoints(count: Int) {
+        val ids = IntArray(count)
+        val x = FloatArray(count)
+        val y = FloatArray(count)
+
+        fun read(event: MotionEvent, correction: PresentationCorrection = PresentationCorrection.NORMAL,
+                 width: Int = 0, height: Int = 0) {
+            for (i in ids.indices) {
+                ids[i] = event.getPointerId(i)
+                x[i] = correction.guestX(event.getX(i), width)
+                y[i] = correction.guestY(event.getY(i), height)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,38 +81,48 @@ class SxPlayActivity : Activity(), SurfaceHolder.Callback, InputManager.InputDev
             return
         }
         started = true
+        if (AppUiPrefs.y700Performance(this)) padValues = FloatArray(PadAxes.COUNT)
         if (legacyHost) {
             getSystemService(InputManager::class.java).registerInputDeviceListener(this, Handler(Looper.getMainLooper()))
             refreshControllers()
         }
-        val surface = SurfaceView(this).apply {
-            holder.addCallback(this@SxPlayActivity)
-            isFocusableInTouchMode = true
-            setOnTouchListener { _: View, event: MotionEvent ->
+        correctionFile = File(pack.pack, SxPresentation.FILE)
+        presentation = SxPresentation(this, { if (started) Native.setSurface(it) },
+            View.OnTouchListener { view, event ->
                 val n = event.pointerCount
-                Native.motion(event.source, event.deviceId, event.action,
-                    IntArray(n) { event.getPointerId(it) }, FloatArray(n) { event.getX(it) },
-                    FloatArray(n) { event.getY(it) }, FloatArray(PadAxes.COUNT))
-            }
-        }
-        setContentView(surface)
-        surface.requestFocus()
+                val points = touches?.takeIf { it.ids.size == n } ?: TouchPoints(n).also {
+                    if (padValues != null) touches = it
+                }
+                points.read(event, presentation.correction ?: PresentationCorrection.NORMAL, view.width, view.height)
+                Native.motion(event.source, event.deviceId, event.action, points.ids, points.x, points.y, noAxes)
+            })
+        setContentView(presentation)
+        presentation.display(SxPresentation.readCorrection(correctionFile))
     }
 
-    override fun surfaceCreated(holder: SurfaceHolder) {
-        if (started) Native.setSurface(holder.surface)
+    private fun chooseCorrection() {
+        val choices = PresentationCorrection.values()
+        val current = presentation.correction ?: PresentationCorrection.NORMAL
+        val labels = arrayOf("原始画面", "左右镜像", "上下翻转", "旋转 180°")
+        correctionDialog = AlertDialog.Builder(this).setTitle("画面和触控 · 仅当前构建")
+            .setSingleChoiceItems(labels, current.ordinal) { d, i ->
+                val next = choices[i]
+                presentation.display(next)
+                try {
+                    SxDirect.atomicText(correctionFile, next.name)
+                } catch (e: IOException) {
+                    android.util.Log.w("Horizon", "Cannot save display correction", e)
+                    Toast.makeText(this, "校正已生效，未能保存到本次构建。", Toast.LENGTH_LONG).show()
+                }
+                d.dismiss()
+            }.setNegativeButton("取消", null).setOnDismissListener { correctionDialog = null }.show()
     }
 
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        if (started) Native.setSurface(holder.surface)
-    }
-
-    override fun surfaceDestroyed(holder: SurfaceHolder) {
-        if (started) Native.setSurface(null)
-    }
+    private val acceptsGameInput get() = started && !shuttingDown && quitDialog == null &&
+        textDialog == null && correctionDialog == null
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (started && quitDialog == null && textDialog == null && (event.isFromSource(InputDevice.SOURCE_GAMEPAD) ||
+        if (acceptsGameInput && (event.isFromSource(InputDevice.SOURCE_GAMEPAD) ||
                 event.isFromSource(InputDevice.SOURCE_DPAD))) {
             val handled = if (legacyHost) {
                 Native.keyScan(event.deviceId, event.source, event.keyCode, event.scanCode, event.action,
@@ -101,9 +136,9 @@ class SxPlayActivity : Activity(), SurfaceHolder.Callback, InputManager.InputDev
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-        if (started && quitDialog == null && textDialog == null && event.isFromSource(InputDevice.SOURCE_JOYSTICK) &&
-            Native.motion(event.source, event.deviceId, event.action, intArrayOf(), floatArrayOf(),
-                floatArrayOf(), PadAxes.read(event))) return true
+        if (acceptsGameInput && event.isFromSource(InputDevice.SOURCE_JOYSTICK) &&
+            Native.motion(event.source, event.deviceId, event.action, noIds, noCoords, noCoords,
+                PadAxes.read(event, padValues ?: FloatArray(PadAxes.COUNT)))) return true
         return super.dispatchGenericMotionEvent(event)
     }
 
@@ -200,6 +235,7 @@ class SxPlayActivity : Activity(), SurfaceHolder.Callback, InputManager.InputDev
             return
         }
         quitDialog?.dismiss()
+        correctionDialog?.dismiss()
         Native.padReleaseAll()
         val input = EditText(this)
         val max = request.optInt("max").coerceIn(0, 16384)
@@ -227,26 +263,28 @@ class SxPlayActivity : Activity(), SurfaceHolder.Callback, InputManager.InputDev
             end()
             return
         }
-        if (quitDialog != null) return
+        if (!acceptsGameInput) return
         if (legacyHost) Native.padReleaseAll()
         val dialog = AlertDialog.Builder(this)
-            .setTitle("停止游戏")
-            .setMessage("请先在游戏内保存进度。")
+            .setTitle("游戏菜单")
+            .setItems(arrayOf("画面方向 / 镜像校正")) { _, _ -> chooseCorrection() }
             .setNegativeButton("返回游戏", null)
-            .setPositiveButton("停止") { _, _ -> exitGame() }
+            .setPositiveButton("停止（不会自动存档）") { _, _ -> exitGame() }
             .setOnDismissListener { quitDialog = null }
         if (legacyHost) dialog.setNeutralButton("创建私有存档备份") { _, _ -> Native.menuExport() }
         quitDialog = dialog.show()
     }
 
     override fun onDestroy() {
+        quitDialog?.dismiss()
+        correctionDialog?.dismiss()
         textDialog?.dismiss()
         if (started) {
             if (legacyHost) {
                 getSystemService(InputManager::class.java).unregisterInputDeviceListener(this)
                 Native.padReleaseAll()
             }
-            Native.setSurface(null)
+            if (::presentation.isInitialized) presentation.detachTarget() else Native.setSurface(null)
         }
         super.onDestroy()
         if (isFinishing) end()

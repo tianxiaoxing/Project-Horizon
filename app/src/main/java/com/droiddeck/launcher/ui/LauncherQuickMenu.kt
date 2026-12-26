@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import com.droiddeck.launcher.BuildConfig
 import com.droiddeck.launcher.R
 
 internal val LocalQuickMenu = staticCompositionLocalOf<(() -> Unit)?> { null }
@@ -96,7 +97,8 @@ internal fun LauncherQuickMenu(
                         if ("downloads" !in NavTabs.hidden) QuickRow("downloads", Icons.Filled.Download,
                             stringResource(R.string.stores_tab_downloads), detail = s.storeDownloadsActive.takeIf { it > 0 }?.toString()) { go("downloads") }
                         if ("updates" !in NavTabs.hidden) QuickRow("updates", Icons.Filled.SystemUpdate, stringResource(R.string.rail_updates),
-                            detail = if (s.updates.hasUpdate) stringResource(R.string.hz_quick_update) else s.buildLabel) { go("updates") }
+                            detail = if (s.updates.hasUpdate) stringResource(R.string.hz_quick_update)
+                                else BuildConfig.VERSION_NAME) { go("updates") }
                         Spacer(Modifier.padding(vertical = 5.dp).fillMaxWidth().height(1.dp).background(pal.line2))
                         QuickRow("fullscreen", Icons.Filled.Fullscreen, stringResource(R.string.setup_fullscreen),
                             checked = s.launcherFullscreen) { a.onLauncherFullscreen(!s.launcherFullscreen) }

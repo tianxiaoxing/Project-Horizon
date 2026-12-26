@@ -174,7 +174,9 @@ internal fun SetupPanel(
     val host = rememberMenuHost()
     val ctx = LocalContext.current
     var hideHomeFromRecents by remember { mutableStateOf(com.droiddeck.launcher.core.AppUiPrefs.hideHomeFromRecents(ctx)) }
-    var controllerSearchKeyboard by remember(ctx, s.handheldMode) { mutableStateOf(AppUiPrefs.controllerSearchKeyboard(ctx)) }
+    var controllerSearchKeyboard by remember(ctx, s.handheldMode, s.activeHandheldMode) { mutableStateOf(AppUiPrefs.controllerSearchKeyboard(ctx)) }
+    val y700Supported = remember { AppUiPrefs.y700PerformanceSupported() }
+    var y700Performance by remember(ctx) { mutableStateOf(AppUiPrefs.y700Performance(ctx)) }
     var processLimitBusy by remember { mutableStateOf(false) }
     var processLimitMessage by remember { mutableStateOf<String?>(null) }
     val setProcessLimit: (Boolean) -> Unit = { enabled ->
@@ -522,15 +524,27 @@ internal fun SetupPanel(
                                 }
                                 ChoiceRow(
                                     host, "handheld-mode", stringResource(R.string.horizon_handheld_mode),
-                                    stringResource(R.string.horizon_handheld_hint),
+                                    stringResource(when {
+                                        !AppUiPrefs.y700Profile(s.handheldMode) -> R.string.horizon_handheld_hint
+                                        s.activeHandheldMode == AppUiPrefs.HANDHELD_OFF -> R.string.horizon_y700_waiting
+                                        else -> R.string.horizon_y700_active
+                                    }),
                                     listOf(
                                         AppUiPrefs.HANDHELD_AUTO to stringResource(R.string.horizon_handheld_auto),
                                         AppUiPrefs.HANDHELD_FIVE to stringResource(R.string.horizon_handheld_five),
                                         AppUiPrefs.HANDHELD_SIX to stringResource(R.string.horizon_handheld_six),
                                         AppUiPrefs.HANDHELD_SEVEN to stringResource(R.string.horizon_handheld_seven),
+                                        AppUiPrefs.HANDHELD_Y700 to stringResource(R.string.horizon_handheld_y700),
                                         AppUiPrefs.HANDHELD_OFF to stringResource(R.string.widgets_off),
                                     ), s.handheldMode, onPick = a.onHandheldMode,
                                 )
+                                if (y700Supported) ToggleRow(
+                                    host, "y700-performance", stringResource(R.string.horizon_y700_performance),
+                                    stringResource(R.string.horizon_y700_performance_hint), y700Performance,
+                                ) {
+                                    AppUiPrefs.setY700Performance(ctx, it)
+                                    y700Performance = it
+                                }
                                 ChoiceRow(
                                     host, "launcher-orientation", stringResource(R.string.setup_launcher_orientation), null,
                                     com.droiddeck.launcher.core.AppUiPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) },

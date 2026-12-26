@@ -29,6 +29,7 @@ internal data class EmbeddedPort(
     val ready: Boolean,
     val builtAt: Long = 0L,
     val edge: Boolean = false,
+    val original: android.net.Uri? = null,
 ) {
     val entry = LaunchEntry(GameRuntime.EMBEDDED_SWITCH, pack.absolutePath)
 }

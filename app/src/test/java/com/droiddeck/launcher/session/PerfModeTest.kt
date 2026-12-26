@@ -17,6 +17,18 @@ class PerfModeTest {
         ShadowDisplayManager.ModeBuilder.modeBuilder(id)
             .setWidth(width).setHeight(2520).setRefreshRate(hz).build()
 
+    @Test fun y700PreservesContentCadenceAndHonorsSystemCapsAndPanelHold() {
+        val modes = arrayOf(mode(1, 60f), mode(2, 90f), mode(3, 120f), mode(4, 165f))
+        val top = modes.last()
+        assertEquals(modes[2], PerfMode.selectMode(modes, top, 60, 165f))
+        assertEquals(modes[2], PerfMode.selectMode(modes, top, 30, 165f))
+        assertEquals(modes[1], PerfMode.selectMode(modes, top, 45, 165f))
+        assertEquals(modes[0], PerfMode.selectMode(modes, top, 60, 90f))
+        assertEquals(top, PerfMode.selectMode(modes, modes[0], 0, 165f))
+        assertEquals(listOf(60, 90), PerfMode.panelRates(modes, top, 90f).toList())
+        assertEquals(listOf(165), PerfMode.panelRates(modes, top, 90f, true).toList())
+    }
+
     @Test fun sixtyHzMirrorChoosesSixtyEvenThoughOneTwentyHasMatchingCadence() {
         val low = mode(1, 60f)
         val high = mode(2, 120f)

@@ -759,6 +759,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val current = if (Build.VERSION.SDK_INT >= 30) display?.displayId ?: currentActivityDisplayId()
             else currentActivityDisplayId()
         val changed = sessionActivityDisplayId != current
+        if (changed) cachedPanelRates = null
         sessionActivityDisplayId = current
         SessionState.activityDisplayId = current
         return changed
@@ -828,6 +829,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        y700Performance = com.droiddeck.launcher.core.AppUiPrefs.y700Performance(this)
         AgentGuest.readyListener = agentReadyListener
         com.droiddeck.launcher.agent.AgentAttachments.gameFrame = gameFrame
         if (com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.isRemoving() ||
@@ -3143,6 +3145,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         SessionPrefs.compositorFpsLimit(mirrorRefreshLimit(), if (noSteamSession()) SessionState.fpsLimit else 0, pip)
 
     private var panelHeld = false
+    private var y700Performance = false
+    private var cachedPanelRates: IntArray? = null
     private val panelHeldCheck = Runnable {
         if (!panelHeld && hasWindowFocus() && PerfMode.panelHeld(this)) {
             panelHeld = true
@@ -3166,14 +3170,17 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             PerfMode.pacedRate(ownLimit, guestFrameRate, guestRefresh, contentCadence.rate),
             frameGen?.outputFactor ?: 1, frameGen?.target ?: 0,
         )
-        Log.i(TAG, "perf: " + PerfMode.apply(this, content, mirrorRefreshLimit(), if (ownLimit > 0) 0 else guestRefresh, panelHeld))
+        val cap = mirrorRefreshLimit()
+        Log.i(TAG, "perf: " + PerfMode.apply(this, content, cap, if (ownLimit > 0) 0 else guestRefresh, panelHeld))
+        cachedPanelRates = null
         uiHandler.removeCallbacks(panelHeldCheck)
         if (!panelHeld) uiHandler.postDelayed(panelHeldCheck, PANEL_HELD_CHECK_MS)
         if (CompositorHost.isStarted) {
-            WaylandCompositor.nativeSetPanelRates(
-                if (glassesScreen == null && !bottomOutputActive) PerfMode.panelRates(this, mirrorRefreshLimit(), panelHeld)
-                else IntArray(0),
-            )
+            val rates = if (glassesScreen == null && !bottomOutputActive) PerfMode.panelRates(this, cap, panelHeld)
+                else IntArray(0)
+            if (y700Performance && sessionActivityDisplayId == Display.DEFAULT_DISPLAY &&
+                !panelHeld && cap == 0 && rates.isNotEmpty()) cachedPanelRates = rates
+            WaylandCompositor.nativeSetPanelRates(rates)
             val hz = refreshHz()
             val changed = kotlin.math.abs(SessionState.refreshHz - hz) > 0.1f
             CompositorHost.updatePacing(hz, outputFpsLimit())
@@ -3999,8 +4006,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val contentRateListener = WaylandCompositor.ContentRateListener { fps ->
         runOnUiThread {
             if (isDestroyed) return@runOnUiThread
-            val changed = if (fps > 0) contentCadence.note(fps, PerfMode.panelRates(this, mirrorRefreshLimit(), panelHeld))
-                          else contentCadence.reset()
+            val changed = if (fps > 0) {
+                val cap = mirrorRefreshLimit()
+                // Display and refresh setting changes repopulate the compositor's rates.
+                val rates = cachedPanelRates?.takeIf {
+                    cap == 0 && !panelHeld && glassesScreen == null && !bottomOutputActive
+                } ?: PerfMode.panelRates(this, cap, panelHeld)
+                contentCadence.note(fps, rates)
+            } else contentCadence.reset()
             if (changed) {
                 Log.i(TAG, "perf: steady content rate " + contentCadence.rate + " fps")
                 applyOutputPacing()
@@ -6038,6 +6051,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     override fun onStop() {
+        cachedPanelRates = null
         if (runtimeRemovalBlocked) { super.onStop(); return }
         started = false
         if (::hud.isInitialized) hud.setBackgrounded(true)

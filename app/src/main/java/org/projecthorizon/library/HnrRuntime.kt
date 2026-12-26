@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import org.hnr.experimental.HnrPlatform
+import com.droiddeck.launcher.core.AppUiPrefs
 
 internal object HnrRuntime {
     private val idInName = Regex("(?i)(?<![a-f0-9])01[a-f0-9]{14}(?![a-f0-9])")
@@ -41,5 +42,7 @@ internal object HnrRuntime {
             .setData(source(entry)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             .putExtra("format", format).putExtra("title", title).putExtra("graphics", 3)
             .putExtra("player", 0).putExtra("dark", true)
+            .putExtra("y700Handheld", AppUiPrefs.y700Profile(AppUiPrefs.handheldMode(context)))
+            .putExtra("y700Performance", AppUiPrefs.y700Performance(context))
     }
 }

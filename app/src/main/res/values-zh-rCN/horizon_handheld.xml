@@ -1,6 +1,11 @@
 <resources>
     <string name="horizon_handheld_mode">掌机模式</string>
-    <string name="horizon_handheld_auto">自动识别奥丁</string>
+    <string name="horizon_handheld_auto">自动识别奥丁和 Y700 三代</string>
+    <string name="horizon_handheld_y700">Y700 · 8.8 英寸</string>
+    <string name="horizon_y700_performance">Y700 性能优化</string>
+    <string name="horizon_y700_performance_hint">精简输入处理，按帧率匹配屏幕。HNR 在 Adreno 750 上复用着色器。下次启动游戏时生效。</string>
+    <string name="horizon_y700_waiting">已识别 Y700 三代。连接手柄后自动切换到掌机布局，断开后恢复平板布局。</string>
+    <string name="horizon_y700_active">Y700 · 16∶10 掌机布局。手动缩放优先。HNR 游戏中同时按住 − 和 + 可暂停。</string>
     <string name="horizon_handheld_hint">横屏按尺寸放大界面，显示按键提示。手动缩放和键盘设置优先。</string>
     <string name="horizon_short_runtime">桌面环境</string>
     <string name="horizon_short_stores">商店</string>

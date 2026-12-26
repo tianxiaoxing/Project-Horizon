@@ -1,6 +1,11 @@
 <resources>
     <string name="horizon_handheld_mode">Handheld mode</string>
-    <string name="horizon_handheld_auto">Auto · AYN Odin</string>
+    <string name="horizon_handheld_auto">Auto · AYN Odin and Y700 Gen 3</string>
+    <string name="horizon_handheld_y700">Y700 · 8.8-inch</string>
+    <string name="horizon_y700_performance">Y700 performance optimizations</string>
+    <string name="horizon_y700_performance_hint">Reduces input overhead and matches display cadence. HNR reuses shaders on Adreno 750. Takes effect on the next game launch.</string>
+    <string name="horizon_y700_waiting">Y700 Gen 3 detected. Connect a gamepad for handheld mode. Disconnect it to return to the tablet layout.</string>
+    <string name="horizon_y700_active">Y700 · 16:10 handheld layout. Manual scale takes priority. Hold − and + together to pause HNR games.</string>
     <string name="horizon_handheld_hint">Sizes controls for landscape play. Controller search is on by default unless already set.</string>
     <string name="horizon_short_runtime">Desktop</string>
     <string name="horizon_short_stores">Stores</string>

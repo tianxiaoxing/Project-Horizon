@@ -563,11 +563,11 @@ public final class PadBridge {
         boolean signedLeft = signedZTriggers(event, device, wired, rxRyStick, true);
         boolean signedRight = signedZTriggers(event, device, wired, rxRyStick, false);
         if (signedLeft || hasAxis(device, source, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE)) {
-            lt = axisTrigger(triggerValue(event, device, wired, rxRyStick, true), keyTriggers[slot], 0);
+            lt = axisTrigger(readTrigger(event, device, wired, signedLeft, true), keyTriggers[slot], 0);
             pad.leftTrigger = lt;
         }
         if (signedRight || hasAxis(device, source, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS)) {
-            rt = axisTrigger(triggerValue(event, device, wired, rxRyStick, false), keyTriggers[slot], 1);
+            rt = axisTrigger(readTrigger(event, device, wired, signedRight, false), keyTriggers[slot], 1);
             pad.rightTrigger = rt;
         }
         if (hasAxis(device, source, MotionEvent.AXIS_HAT_X)) {
@@ -625,6 +625,14 @@ public final class PadBridge {
         return false;
     }
 
+    static boolean hasAxis(InputDevice device, int source, int axis) {
+        return device != null && device.getMotionRange(axis, source) != null;
+    }
+
+    static boolean hasAxis(InputDevice device, int source, int axis, int alternate) {
+        return hasAxis(device, source, axis) || hasAxis(device, source, alternate);
+    }
+
     static boolean rightStickUsesRxRy(MotionEvent event, InputDevice device, Map<Integer, Boolean> layouts) {
         int source = event.getSource();
         if (wiredXboxLayout(device, source)) return true;
@@ -658,7 +666,11 @@ public final class PadBridge {
     }
 
     static float triggerValue(MotionEvent event, InputDevice device, boolean wired, boolean rxRyStick, boolean left) {
-        if (signedZTriggers(event, device, wired, rxRyStick, left)) {
+        return readTrigger(event, device, wired, signedZTriggers(event, device, wired, rxRyStick, left), left);
+    }
+
+    private static float readTrigger(MotionEvent event, InputDevice device, boolean wired, boolean signed, boolean left) {
+        if (signed) {
             int axis = left ? MotionEvent.AXIS_Z : MotionEvent.AXIS_RZ;
             float value = event.getAxisValue(axis);
             if (!wired && device != null) {

@@ -14,6 +14,7 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.projecthorizon.library.PresentationCorrection
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -416,16 +417,20 @@ class SxArchiveTest {
         val device = File(scope, "save/" + id + "_device/slot").apply { parentFile!!.mkdirs(); writeText("device") }
         val history = File(scope, "save-backups/$id/old.zip").apply { parentFile!!.mkdirs(); writeText("backup") }
         File(a.pack, "settings.txt").writeText("layout=left")
+        SxDirect.atomicText(File(a.pack, SxPresentation.FILE), PresentationCorrection.MIRROR_Y.name)
+        assertEquals(PresentationCorrection.NORMAL, SxPresentation.readCorrection(File(b.pack, SxPresentation.FILE)))
         SxRemoval.remove(app, a, false, true, false) {}
         assertEquals("live", save.readText())
         assertTrue(b.pack.exists())
         val c = install()
         assertEquals("layout=left", File(c.pack, "settings.txt").readText())
+        assertEquals(PresentationCorrection.MIRROR_Y, SxPresentation.readCorrection(File(c.pack, SxPresentation.FILE)))
         SxRemoval.remove(app, b, true, false, false) {}
         SxRemoval.remove(app, c, true, false, false) {}
         assertEquals("live", save.readText())
         val d = install()
         assertFalse(File(d.pack, "settings.txt").exists())
+        assertEquals(PresentationCorrection.NORMAL, SxPresentation.readCorrection(File(d.pack, SxPresentation.FILE)))
         SxRemoval.remove(app, d, false, false, false) {}
         assertFalse(save.exists())
         assertFalse(device.exists())

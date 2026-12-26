@@ -10,6 +10,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.projecthorizon.library.PresentationCorrection
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -19,6 +20,31 @@ import org.robolectric.shadows.InputDeviceBuilder
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE, shadows = [PadBridgeRoutingTest.RegisteredMotionEvent::class])
 class SxPadAxesTest {
+    @Test fun y700TouchBuffersTrackPointerIdReordering() {
+        val points = SxPlayActivity.TouchPoints(2)
+        val ids = points.ids
+        for (order in listOf(intArrayOf(2, 5), intArrayOf(5, 2))) {
+            val event = MotionEvent.obtain(0L, 1L, MotionEvent.ACTION_MOVE, 2,
+                Array(2) { i -> MotionEvent.PointerProperties().apply { id = order[i] } },
+                Array(2) { i -> MotionEvent.PointerCoords().apply { x = order[i] * 6f; y = order[i] * 3f } },
+                0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            try {
+                points.read(event)
+                assertSame(ids, points.ids)
+                assertArrayEquals(order, points.ids)
+                assertArrayEquals(FloatArray(2) { order[it] * 6f }, points.x, 0f)
+                assertArrayEquals(FloatArray(2) { order[it] * 3f }, points.y, 0f)
+                for (mode in PresentationCorrection.values()) {
+                    points.read(event, mode, 1280, 720)
+                    assertSame(ids, points.ids)
+                    assertArrayEquals(order, points.ids)
+                    assertArrayEquals(FloatArray(2) { if (mode.flipX) 1280 - order[it] * 6f else order[it] * 6f }, points.x, 0f)
+                    assertArrayEquals(FloatArray(2) { if (mode.flipY) 720 - order[it] * 3f else order[it] * 3f }, points.y, 0f)
+                }
+            } finally { event.recycle() }
+        }
+    }
+
     @Test fun shiftedSticksReachTheNativeSlotsAndReleaseAtRest() {
         val pairs = listOf(MotionEvent.AXIS_Z to MotionEvent.AXIS_RZ, MotionEvent.AXIS_RX to MotionEvent.AXIS_RY)
         for ((index, pair) in pairs.withIndex()) {
@@ -55,7 +81,11 @@ class SxPadAxesTest {
             0, 0, 1f, 1f, device.id, 0, InputDevice.SOURCE_JOYSTICK, 0)
         return try {
             assertSame(device, event.device)
-            PadAxes.read(event)
+            val expected = PadAxes.read(event)
+            val reused = FloatArray(PadAxes.COUNT) { Float.NaN }
+            assertSame(reused, PadAxes.read(event, reused))
+            assertArrayEquals(expected, reused, 0f)
+            reused
         } finally {
             event.recycle()
         }

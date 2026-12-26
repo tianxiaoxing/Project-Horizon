@@ -178,6 +178,7 @@ class FrontEndState(
     val showPhantomGate: Boolean = false,
     val orientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
     val handheldMode: Int = com.droiddeck.launcher.core.AppUiPrefs.HANDHELD_AUTO,
+    val activeHandheldMode: Int = handheldMode,
     val launcherOrientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
     val homePage: String = HORIZON_HOME,
     val launcherFullscreen: Boolean = true,
@@ -487,7 +488,7 @@ fun FrontEndScreen(s: FrontEndState, a: FrontEndActions, page: (@Composable () -
         if (wallpaperVisible) LauncherWallpaperLayer(wallpaper)
         CompositionLocalProvider(
             LocalHandheld provides (!LocalExternalLauncher.current && !s.dualScreen && !s.shortcutPicker && maxWidth > maxHeight &&
-                remember(s.handheldMode) { com.droiddeck.launcher.core.AppUiPrefs.handheldEnabled(s.handheldMode) }),
+                remember(s.activeHandheldMode) { com.droiddeck.launcher.core.AppUiPrefs.handheldEnabled(s.activeHandheldMode) }),
             androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground,
             LocalFrontFocus provides frontFocus,
             LocalNarrowPane provides (maxWidth < NarrowPaneWidth),

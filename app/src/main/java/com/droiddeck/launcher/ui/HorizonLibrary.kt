@@ -503,6 +503,9 @@ private fun HorizonGameDetail(game: Game, library: GameLibrary, a: FrontEndActio
                         }
                     }
                 }
+                if (game.platform == GamePlatform.SWITCH) {
+                    EdenEntryButton(game, library.discovery?.ports.orEmpty())
+                }
                 Actions {
                     SecondaryButton(stringResource(R.string.horizon_game_bind_apk)) { open(GameDialog.APK) }
                     SecondaryButton(stringResource(R.string.horizon_game_bind_droiddeck)) { open(GameDialog.DROIDDECK) }

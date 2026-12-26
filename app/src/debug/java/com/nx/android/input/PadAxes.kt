@@ -29,8 +29,10 @@ object PadAxes {
     )
 
     /** 从事件里读出整组轴（App 与手柄中心共用这一个构造，两边看到的是同一份）。 */
-    fun read(event: MotionEvent): FloatArray {
-        val values = read { event.getAxisValue(it) }
+    fun read(event: MotionEvent): FloatArray = read(event, FloatArray(COUNT))
+
+    internal fun read(event: MotionEvent, values: FloatArray): FloatArray {
+        for (slot in 0 until COUNT) values[slot] = event.getAxisValue(SLOT_AXES[slot])
         val device = event.device ?: return values
         val source = event.source
         val zStick = device.getMotionRange(AXIS_Z, source)?.let { it.min < 0f && it.max > 0f } == true &&

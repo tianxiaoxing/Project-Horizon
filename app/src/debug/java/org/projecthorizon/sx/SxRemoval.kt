@@ -12,7 +12,7 @@ import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
 
 internal object SxRemoval {
-    private val names = listOf("settings.txt", "drivers.txt")
+    private val names = listOf("settings.txt", "drivers.txt", SxPresentation.FILE)
     private fun settings(scope: File, port: Ported): File {
         val variant = if (port.edge) "edge" else "base"
         return File(scope, "retained-settings/" + port.titleId.uppercase() + "-$variant.json")

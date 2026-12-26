@@ -21,12 +21,13 @@ Project Horizon 是给 Android 手机和平板做的游戏桌面。它在 DroidD
 
 **[3.2.0.38 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.38)** 支持 Android 8.0 及以上 ARM64 设备。首次安装请[下载 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.38/Project-Horizon-3.2.0.38-arm64.apk)。已安装用户可从「更多 → 更新」选择「稳定版」检查更新。
 
-内置 nx2Arm 支持精简直读游戏占用、并行迁移和按需删除已编译游戏。**[3.2.0.38 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.38-preview)** 仍保留供预览渠道使用。[下载预览版 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.38-preview/Project-Horizon-3.2.0.38-arm64.apk)，或在「更多 → 更新」选择「预览版」。安装后无法直接覆盖降级。
+**[3.2.0.39 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.39-preview)** 新增 nx2Arm 镜像和倒置校正、Eden 原文件入口及可筛选的兼容记录，适配联想 Y700 三代掌机布局，优化手柄操作和内嵌 HNR 图形缓存。[下载预览版 APK](https://github.com/tianxiaoxing/Project-Horizon/releases/download/v3.2.0.39-preview/Project-Horizon-3.2.0.39-arm64.apk)，或从「更多 → 更新」切换到预览版。[查看操作说明](docs/horizon-switch-compatibility.md)。安装后无法直接覆盖降级。
 
 3.2.0.38 正式版与 [3.2.0.38 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.38-preview) 使用同一份签名 APK，已安装该预览版的用户无需重装。升级前请先恢复需要保留的 Steam 快照，在游戏内存档并结束会话。
 
 | 版本与下载 | 本版主要变化 |
 | --- | --- |
+| [3.2.0.39 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.39-preview) | nx2Arm 按副本校正画面和触控，Eden 只读打开原文件，新增兼容记录、Y700 三代适配及快捷菜单版本显示。 |
 | [3.2.0.38 正式版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.38) · [预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.38-preview) | nx2Arm 分组并行迁移、按需加载大型运行文件，删除游戏时可分别保留存档和配置。 |
 | [3.2.0.37 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.37-preview) | 修复 nx2Arm 备份无法重新导入的问题，支持恢复为独立副本、分组粘贴恢复码和临时改用应用内存储。 |
 | [3.2.0.36 预览版](https://github.com/tianxiaoxing/Project-Horizon/releases/tag/v3.2.0.36-preview) | nx2Arm 固定目录直读、旧游戏迁移、重装后接入原目录，含 HNR 实验入口和组件更新。 |
